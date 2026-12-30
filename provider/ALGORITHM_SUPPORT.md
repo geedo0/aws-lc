@@ -52,6 +52,7 @@ $ openssl list -digest-algorithms -provider awslc
 | Family | Variants |
 |---|---|
 | EC | `P-224`, `P-256`, `P-384`, `P-521`, `secp256k1` |
+| Ed25519 | `ED25519` |
 | ML-DSA | `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` |
 | ML-KEM | `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024` |
 | RSA | `RSA`, `RSA-PSS` |
@@ -74,5 +75,6 @@ The provider's `random_bytes` hook serves `RAND_bytes` and `RAND_priv_bytes` whe
 | Family | Variants |
 |---|---|
 | EC | `ECDSA` |
+| Ed25519 | `ED25519`, `ED25519ph` |
 | ML-DSA | `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` |
 | RSA | `RSA` |

@@ -66,6 +66,7 @@ add_library(awslc_provider_front OBJECT
   frontend/operations/keymgmt/mlkem.c
   frontend/operations/keymgmt/rsa.c
   frontend/operations/macs/hmac.c
+  frontend/operations/signature/ed25519.c
   frontend/operations/signature/signature.c
   frontend/operations/signature/ecdsa.c
   frontend/operations/signature/mldsa.c
@@ -107,6 +108,7 @@ add_library(awslc_provider_back OBJECT
   backend/operations/keymgmt/rsa.c
   backend/operations/macs/hmac.c
   backend/operations/signature/ecdsa.c
+  backend/operations/signature/ed25519.c
   backend/operations/signature/mldsa.c
   backend/operations/signature/rsa.c)
 set_target_properties(awslc_provider_back PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -198,6 +200,7 @@ if(BUILD_TESTING AND NOT ANDROID)
     test/frontend/operations/keymgmt/rsa_test.cc
     test/frontend/operations/macs/hmac_test.cc
     test/frontend/operations/signature/ecdsa_test.cc
+    test/frontend/operations/signature/ed25519_test.cc
     test/frontend/operations/signature/mldsa_test.cc
     test/frontend/operations/signature/rsa_test.cc)
 

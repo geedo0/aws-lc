@@ -4,7 +4,7 @@
 #ifndef AWSLC_PROVIDER_TEST_FRONTEND_OPERATIONS_ECX_TEST_H
 #define AWSLC_PROVIDER_TEST_FRONTEND_OPERATIONS_ECX_TEST_H
 
-// Helpers shared by the X25519 key management and key exchange suites.
+// Helpers shared by the X25519 and Ed25519 suites.
 
 #include "test/test_fixture.h"
 
@@ -15,11 +15,13 @@
 namespace awslc_provider_test {
 
 constexpr char kX25519[] = "X25519";
+constexpr char kEd25519[] = "ED25519";
 
 class EcxTest : public ProviderTest {
  protected:
-  PkeyPtr Generate(const char *propq, int *fips_indicator = nullptr) {
-    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), kX25519, propq));
+  PkeyPtr Generate(const char *propq, int *fips_indicator = nullptr,
+                   const char *type = kX25519) {
+    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), type, propq));
     EVP_PKEY *pkey = nullptr;
     if (!ctx || EVP_PKEY_keygen_init(ctx.get()) <= 0 ||
         EVP_PKEY_generate(ctx.get(), &pkey) <= 0) {
