@@ -56,6 +56,9 @@ constexpr ReachabilityCell kReachabilityCells[] = {
     {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_768},
     {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_1024},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_RSA},
+    {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_ML_DSA_44},
+    {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_ML_DSA_65},
+    {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_ML_DSA_87},
 };
 
 std::vector<std::string> SplitNames(const std::string &names) {

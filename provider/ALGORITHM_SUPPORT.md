@@ -56,4 +56,5 @@ None yet.
 
 | Family | Variants |
 |---|---|
+| ML-DSA | `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` |
 | RSA | `RSA` |
