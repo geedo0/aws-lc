@@ -1,11 +1,13 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0 OR ISC
 
-// Front side: the AES cipher rows, each over the generic cipher slots.
+// Front side: the AES cipher rows, each over the generic or the AEAD cipher
+// slots.
 
 #include <openssl/evp.h>
 
 #include "boundary/operations/aes.h"
+#include "frontend/operations/ciphers/aead.h"
 #include "frontend/operations/ciphers/ciphers.h"
 
 // AES-128-ECB
@@ -187,3 +189,66 @@ static int awslc_prov_aes_256_ctr_get_params(OSSL_PARAM params[]) {
 }
 
 AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_ctr);
+
+// AES-128-GCM
+
+static const AWSLC_PROV_CIPHER awslc_prov_aes_128_gcm = {
+    .name = "AES-128-GCM",
+    .evp_cipher = awslc_prov_be_aes_128_gcm_evp_cipher,
+    .mode = EVP_CIPH_GCM_MODE,
+    .aead = 1,
+};
+
+AWSLC_PROV_DECLARE_CIPHER_SLOTS(aes_128_gcm);
+
+static void *awslc_prov_aes_128_gcm_newctx(void *provctx) {
+  return awslc_prov_aead_newctx(provctx, &awslc_prov_aes_128_gcm);
+}
+
+static int awslc_prov_aes_128_gcm_get_params(OSSL_PARAM params[]) {
+  return awslc_prov_cipher_get_params(params, &awslc_prov_aes_128_gcm);
+}
+
+AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_128_gcm, gcm);
+
+// AES-192-GCM
+
+static const AWSLC_PROV_CIPHER awslc_prov_aes_192_gcm = {
+    .name = "AES-192-GCM",
+    .evp_cipher = awslc_prov_be_aes_192_gcm_evp_cipher,
+    .mode = EVP_CIPH_GCM_MODE,
+    .aead = 1,
+};
+
+AWSLC_PROV_DECLARE_CIPHER_SLOTS(aes_192_gcm);
+
+static void *awslc_prov_aes_192_gcm_newctx(void *provctx) {
+  return awslc_prov_aead_newctx(provctx, &awslc_prov_aes_192_gcm);
+}
+
+static int awslc_prov_aes_192_gcm_get_params(OSSL_PARAM params[]) {
+  return awslc_prov_cipher_get_params(params, &awslc_prov_aes_192_gcm);
+}
+
+AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_192_gcm, gcm);
+
+// AES-256-GCM
+
+static const AWSLC_PROV_CIPHER awslc_prov_aes_256_gcm = {
+    .name = "AES-256-GCM",
+    .evp_cipher = awslc_prov_be_aes_256_gcm_evp_cipher,
+    .mode = EVP_CIPH_GCM_MODE,
+    .aead = 1,
+};
+
+AWSLC_PROV_DECLARE_CIPHER_SLOTS(aes_256_gcm);
+
+static void *awslc_prov_aes_256_gcm_newctx(void *provctx) {
+  return awslc_prov_aead_newctx(provctx, &awslc_prov_aes_256_gcm);
+}
+
+static int awslc_prov_aes_256_gcm_get_params(OSSL_PARAM params[]) {
+  return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_gcm);
+}
+
+AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_256_gcm, gcm);

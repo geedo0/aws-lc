@@ -130,9 +130,10 @@ int awslc_prov_cipher_get_params(OSSL_PARAM params[],
          awslc_prov_param_set_size_t(
              NULL, params, OSSL_CIPHER_PARAM_BLOCK_SIZE,
              awslc_prov_be_cipher_block_size(evp_cipher)) &&
-         awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_AEAD, 0) &&
+         awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_AEAD,
+                                  cipher->aead) &&
          awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_CUSTOM_IV,
-                                  0) &&
+                                  cipher->aead) &&
          awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_CTS, 0) &&
          awslc_prov_param_set_int(NULL, params,
                                   OSSL_CIPHER_PARAM_TLS1_MULTIBLOCK, 0) &&
@@ -145,20 +146,16 @@ const OSSL_PARAM *awslc_prov_cipher_gettable_params(void *provctx) {
   return awslc_prov_cipher_gettable;
 }
 
-static int awslc_prov_cipher_set_iv_param(const AWSLC_PROV_CIPHER_CTX *ctx,
-                                          OSSL_PARAM params[], const char *key,
-                                          int updated) {
+int awslc_prov_cipher_set_iv_param(const AWSLC_PROV_CTX *provctx,
+                                   OSSL_PARAM params[], const char *key,
+                                   const unsigned char *iv, size_t len) {
   OSSL_PARAM *p = OSSL_PARAM_locate(params, key);
-  const unsigned char *iv = NULL;
-  size_t len = 0;
 
   if (p == NULL) {
     return 1;
   }
-  iv = awslc_prov_be_cipher_iv(ctx->state, updated);
-  len = awslc_prov_be_cipher_iv_length(ctx->cipher->evp_cipher());
   if (iv == NULL) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER, key);
+    AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, key);
     return 0;
   }
   // Dispatching on the type, rather than trying each setter, keeps the failed
@@ -166,29 +163,33 @@ static int awslc_prov_cipher_set_iv_param(const AWSLC_PROV_CIPHER_CTX *ctx,
   if (p->data_type == OSSL_PARAM_OCTET_PTR) {
     return OSSL_PARAM_set_octet_ptr(p, iv, len);
   }
-  return awslc_prov_param_set_octet_string(ctx->provctx, params, key, iv, len);
+  return awslc_prov_param_set_octet_string(provctx, params, key, iv, len);
 }
 
 int awslc_prov_cipher_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
   AWSLC_PROV_CIPHER_CTX *ctx = (AWSLC_PROV_CIPHER_CTX *)vctx;
   const void *evp_cipher = NULL;
+  size_t ivlen = 0;
 
   if (ctx == NULL) {
     return 0;
   }
   evp_cipher = ctx->cipher->evp_cipher();
+  ivlen = awslc_prov_be_cipher_iv_length(evp_cipher);
   return awslc_prov_param_set_size_t(
              ctx->provctx, params, OSSL_CIPHER_PARAM_KEYLEN,
              awslc_prov_be_cipher_key_length(evp_cipher)) &&
-         awslc_prov_param_set_size_t(
-             ctx->provctx, params, OSSL_CIPHER_PARAM_IVLEN,
-             awslc_prov_be_cipher_iv_length(evp_cipher)) &&
+         awslc_prov_param_set_size_t(ctx->provctx, params,
+                                     OSSL_CIPHER_PARAM_IVLEN, ivlen) &&
          awslc_prov_param_set_uint(ctx->provctx, params,
                                    OSSL_CIPHER_PARAM_PADDING,
                                    awslc_prov_be_cipher_padding(ctx->state)) &&
-         awslc_prov_cipher_set_iv_param(ctx, params, OSSL_CIPHER_PARAM_IV, 0) &&
-         awslc_prov_cipher_set_iv_param(ctx, params,
-                                        OSSL_CIPHER_PARAM_UPDATED_IV, 1) &&
+         awslc_prov_cipher_set_iv_param(
+             ctx->provctx, params, OSSL_CIPHER_PARAM_IV,
+             awslc_prov_be_cipher_iv(ctx->state, 0), ivlen) &&
+         awslc_prov_cipher_set_iv_param(
+             ctx->provctx, params, OSSL_CIPHER_PARAM_UPDATED_IV,
+             awslc_prov_be_cipher_iv(ctx->state, 1), ivlen) &&
          awslc_prov_param_set_uint(ctx->provctx, params, OSSL_CIPHER_PARAM_NUM,
                                    awslc_prov_be_cipher_num(ctx->state)) &&
          awslc_prov_param_set_int(ctx->provctx, params,

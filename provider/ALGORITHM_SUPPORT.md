@@ -14,7 +14,7 @@ None yet.
 
 | Family | Variants |
 |---|---|
-| AES | `AES-128-ECB`, `AES-192-ECB`, `AES-256-ECB`, `AES-128-CBC`, `AES-192-CBC`, `AES-256-CBC`, `AES-128-CTR`, `AES-192-CTR`, `AES-256-CTR` |
+| AES | `AES-128-ECB`, `AES-192-ECB`, `AES-256-ECB`, `AES-128-CBC`, `AES-192-CBC`, `AES-256-CBC`, `AES-128-CTR`, `AES-192-CTR`, `AES-256-CTR`, `AES-128-GCM`, `AES-192-GCM`, `AES-256-GCM` |
 
 ## Digests (`OSSL_OP_DIGEST`)
 

@@ -5,9 +5,12 @@
 #define AWSLC_PROVIDER_FRONTEND_OPERATIONS_CIPHERS_CIPHERS_H
 
 // The frontend contract for the cipher operation: one generic implementation
-// over boundary/ciphers.h, driven by a per-algorithm AWSLC_PROV_CIPHER row.
+// over boundary/ciphers.h, driven by a per-algorithm AWSLC_PROV_CIPHER row. The
+// AEAD ciphers share the rows and get_params, and take the rest from aead.h.
 
 #include <openssl/core_dispatch.h>
+
+#include "frontend/provider.h"
 
 #if defined(__cplusplus)
 extern "C" {
@@ -22,11 +25,18 @@ typedef struct {
   const void *(*evp_cipher)(void);
   // OpenSSL's EVP_CIPH_*_MODE, which AWS-LC numbers differently past CTR.
   unsigned int mode;
+  int aead;
 } AWSLC_PROV_CIPHER;
 
 void *awslc_prov_cipher_newctx(void *provctx, const AWSLC_PROV_CIPHER *cipher);
 int awslc_prov_cipher_get_params(OSSL_PARAM params[],
                                  const AWSLC_PROV_CIPHER *cipher);
+
+// Answers |key|, if requested, with the |len| bytes at |iv|, raising when there
+// is no IV. Takes both parameter types that EVP reads an IV through.
+int awslc_prov_cipher_set_iv_param(const AWSLC_PROV_CTX *provctx,
+                                   OSSL_PARAM params[], const char *key,
+                                   const unsigned char *iv, size_t len);
 
 OSSL_FUNC_cipher_freectx_fn awslc_prov_cipher_freectx;
 OSSL_FUNC_cipher_dupctx_fn awslc_prov_cipher_dupctx;
@@ -87,6 +97,9 @@ AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_cbc);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_128_ctr);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_192_ctr);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_ctr);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_128_gcm);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_192_gcm);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_gcm);
 
 #if defined(__cplusplus)
 }  // extern "C"

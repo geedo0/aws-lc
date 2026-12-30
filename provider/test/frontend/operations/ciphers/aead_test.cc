@@ -1,0 +1,697 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0 OR ISC
+
+// The AEAD rows, and the slots they share.
+
+#include "test/frontend/operations/ciphers/ciphers_test.h"
+
+#include <openssl/core_dispatch.h>
+#include <openssl/core_names.h>
+#include <openssl/evp.h>
+#include <openssl/params.h>
+#include <openssl/provider.h>
+
+#include <cctype>
+#include <functional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "boundary.h"
+
+namespace awslc_provider_test {
+namespace {
+
+// Test cases 4, 10, and 16 of the GCM specification.
+constexpr char kPlaintext[] =
+    "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
+    "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39";
+constexpr char kAad[] = "feedfacedeadbeeffeedfacedeadbeefabaddad2";
+constexpr char kIv[] = "cafebabefacedbaddecaf888";
+
+struct AeadCase {
+  const char *name;
+  const char *key;
+  const char *ciphertext;
+  const char *tag;
+};
+
+constexpr AeadCase kAeadCases[] = {
+    {"AES-128-GCM", "feffe9928665731c6d6a8f9467308308",
+     "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e"
+     "21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091",
+     "5bc94fbc3221a5db94fae95ae7121a47"},
+    {"AES-192-GCM", "feffe9928665731c6d6a8f9467308308feffe9928665731c",
+     "3980ca0b3c00e841eb06fac4872a2757859e1ceaa6efd984628593b40ca1e19c"
+     "7d773d00c144c525ac619d18c84a3f4718e2448b2fe324d9ccda2710",
+     "2519498e80f1478f37ba55bd6d27618c"},
+    {"AES-256-GCM",
+     "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+     "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa"
+     "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",
+     "76fc6ece0f4e1768cddf8853bb2d551b"},
+};
+
+// How the provider tags AWS-LC's reasons.
+constexpr int kAwslcLibCipher = 30;
+constexpr int kAwslcCipherBadDecrypt = 101;
+constexpr int kAwslcCipherInputNotInitialized = 108;
+
+unsigned long CipherReason(int reason) {
+  return AWSLC_PROV_ERROR_REASON(kAwslcLibCipher, reason);
+}
+
+// Starts a message, sending the IV length and tag length first as libssl does.
+CipherCtxPtr Start(EVP_CIPHER *cipher, int encrypt, const Bytes &key,
+                   const Bytes &iv) {
+  CipherCtxPtr ctx(EVP_CIPHER_CTX_new());
+  if (!ctx ||
+      !EVP_CipherInit_ex2(ctx.get(), cipher, nullptr, nullptr, encrypt,
+                          nullptr) ||
+      (!iv.empty() &&
+       EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_AEAD_SET_IVLEN,
+                           static_cast<int>(iv.size()), nullptr) <= 0) ||
+      !EVP_CipherInit_ex2(ctx.get(), nullptr, DataOrNull(key), DataOrNull(iv),
+                          encrypt, nullptr)) {
+    return nullptr;
+  }
+  return ctx;
+}
+
+bool AddAad(EVP_CIPHER_CTX *ctx, const Bytes &aad) {
+  int len = 0;
+  return EVP_CipherUpdate(ctx, nullptr, &len, aad.data(),
+                          static_cast<int>(aad.size()));
+}
+
+bool SetTag(EVP_CIPHER_CTX *ctx, const Bytes &tag) {
+  return EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG,
+                             static_cast<int>(tag.size()),
+                             const_cast<unsigned char *>(tag.data())) > 0;
+}
+
+bool GetTag(EVP_CIPHER_CTX *ctx, Bytes *tag, size_t len = 16) {
+  tag->assign(len, 0);
+  return EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, static_cast<int>(len),
+                             tag->data()) > 0;
+}
+
+bool GetIv(EVP_CIPHER_CTX *ctx, Bytes *iv) {
+  iv->assign(EVP_CIPHER_CTX_get_iv_length(ctx), 0);
+  return EVP_CIPHER_CTX_get_original_iv(ctx, iv->data(), iv->size());
+}
+
+bool GetUpdatedIv(EVP_CIPHER_CTX *ctx, Bytes *iv) {
+  iv->assign(EVP_CIPHER_CTX_get_iv_length(ctx), 0);
+  return EVP_CIPHER_CTX_get_updated_iv(ctx, iv->data(), iv->size());
+}
+
+int IvGenerated(EVP_CIPHER_CTX *ctx) {
+  unsigned int generated = 2;
+  OSSL_PARAM params[] = {OSSL_PARAM_construct_uint(
+                             OSSL_CIPHER_PARAM_AEAD_IV_GENERATED, &generated),
+                         OSSL_PARAM_construct_end()};
+  return EVP_CIPHER_CTX_get_params(ctx, params) ? static_cast<int>(generated)
+                                                : -1;
+}
+
+class AeadTest : public ProviderTest {
+ protected:
+  void SetUp() override {
+    ProviderTest::SetUp();
+    ours_ = Fetch("AES-256-GCM", kRequireAwslc);
+    theirs_ = Fetch("AES-256-GCM", kRequireDefault);
+    ASSERT_TRUE(ours_);
+    ASSERT_TRUE(theirs_);
+  }
+
+  CipherPtr Fetch(const char *name, const char *propq) {
+    return CipherPtr(EVP_CIPHER_fetch(libctx(), name, propq));
+  }
+
+  CipherPtr ours_, theirs_;
+  const Bytes key_ = Bytes(32, 0x2a);
+  const Bytes iv_ = FromHex(kIv);
+  const Bytes aad_ = FromHex(kAad);
+  const Bytes plaintext_ = FromHex(kPlaintext);
+};
+
+class AeadRowTest : public AeadTest,
+                    public ::testing::WithParamInterface<AeadCase> {};
+
+// Each row is bound to the AWS-LC cipher it names.
+TEST_P(AeadRowTest, EncryptsAndDecryptsKnownAnswer) {
+  CipherPtr cipher = Fetch(GetParam().name, kRequireAwslc);
+  ASSERT_TRUE(cipher);
+  const Bytes key = FromHex(GetParam().key);
+  const std::vector<size_t> chunks = {1, 0, 18};
+  Bytes out, tag;
+
+  CipherCtxPtr ctx = Start(cipher.get(), 1, key, iv_);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(AddAad(ctx.get(), aad_));
+  ASSERT_TRUE(Stream(ctx.get(), plaintext_, chunks, &out));
+  ASSERT_TRUE(GetTag(ctx.get(), &tag));
+  EXPECT_EQ(FromHex(GetParam().ciphertext), out);
+  EXPECT_EQ(FromHex(GetParam().tag), tag);
+
+  ctx = Start(cipher.get(), 0, key, iv_);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(AddAad(ctx.get(), aad_));
+  ASSERT_TRUE(SetTag(ctx.get(), tag));
+  ASSERT_TRUE(Stream(ctx.get(), FromHex(GetParam().ciphertext), chunks, &out));
+  EXPECT_EQ(plaintext_, out);
+  EXPECT_EQ(0ul, ERR_peek_error());
+}
+
+TEST_P(AeadRowTest, ReportsParametersLikeDefault) {
+  CipherPtr ours = Fetch(GetParam().name, kRequireAwslc);
+  CipherPtr theirs = Fetch(GetParam().name, kRequireDefault);
+  ASSERT_TRUE(ours);
+  ASSERT_TRUE(theirs);
+
+  ExpectReportsLike(theirs.get(), ours.get());
+}
+
+INSTANTIATE_TEST_SUITE_P(Aead, AeadRowTest, testing::ValuesIn(kAeadCases),
+                         [](const testing::TestParamInfo<AeadCase> &info) {
+                           std::string name = info.param.name;
+                           for (char &c : name) {
+                             c = isalnum(static_cast<unsigned char>(c)) ? c
+                                                                        : '_';
+                           }
+                           return name;
+                         });
+
+TEST_F(AeadTest, DeclaresParams) {
+  EXPECT_EQ((std::set<std::string>{
+                OSSL_CIPHER_PARAM_KEYLEN, OSSL_CIPHER_PARAM_IVLEN,
+                OSSL_CIPHER_PARAM_AEAD_TAGLEN, OSSL_CIPHER_PARAM_IV,
+                OSSL_CIPHER_PARAM_UPDATED_IV, OSSL_CIPHER_PARAM_AEAD_TAG,
+                OSSL_CIPHER_PARAM_AEAD_TLS1_AAD_PAD,
+                OSSL_CIPHER_PARAM_AEAD_TLS1_GET_IV_GEN,
+                OSSL_CIPHER_PARAM_AEAD_IV_GENERATED,
+                OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR}),
+            Names(EVP_CIPHER_gettable_ctx_params(ours_.get())));
+  EXPECT_EQ(
+      (std::set<std::string>{
+          OSSL_CIPHER_PARAM_AEAD_IVLEN, OSSL_CIPHER_PARAM_AEAD_TAG,
+          OSSL_CIPHER_PARAM_AEAD_TLS1_AAD, OSSL_CIPHER_PARAM_AEAD_TLS1_IV_FIXED,
+          OSSL_CIPHER_PARAM_AEAD_TLS1_SET_IV_INV}),
+      Names(EVP_CIPHER_settable_ctx_params(ours_.get())));
+}
+
+// The IV length and the shortened tag reach AWS-LC, or the peer rejects them.
+TEST_F(AeadTest, InteroperatesWithDefault) {
+  const Bytes iv(20, 0x17);
+  struct {
+    EVP_CIPHER *seal;
+    EVP_CIPHER *open;
+  } const kLegs[] = {{ours_.get(), theirs_.get()},
+                     {theirs_.get(), ours_.get()}};
+  for (const auto &leg : kLegs) {
+    SCOPED_TRACE(leg.seal == ours_.get() ? "awslc seals" : "default seals");
+    Bytes ciphertext, tag, out;
+    CipherCtxPtr seal = Start(leg.seal, 1, key_, iv);
+    ASSERT_TRUE(seal);
+    ASSERT_TRUE(AddAad(seal.get(), aad_));
+    ASSERT_TRUE(Stream(seal.get(), plaintext_, {}, &ciphertext));
+    ASSERT_TRUE(GetTag(seal.get(), &tag, 12));
+
+    CipherCtxPtr open = Start(leg.open, 0, key_, iv);
+    ASSERT_TRUE(open);
+    ASSERT_TRUE(SetTag(open.get(), tag));
+    EXPECT_EQ(12, EVP_CIPHER_CTX_get_tag_length(open.get()));
+    ASSERT_TRUE(AddAad(open.get(), aad_));
+    ASSERT_TRUE(Stream(open.get(), ciphertext, {}, &out));
+    EXPECT_EQ(plaintext_, out);
+  }
+  EXPECT_EQ(0ul, ERR_peek_error());
+}
+
+// OpenSSL's documented behavior for GCM given a key and no IV.
+TEST_F(AeadTest, GeneratesIvWhenGivenNone) {
+  Bytes ivs[2];
+  for (Bytes &iv : ivs) {
+    Bytes ciphertext, tag, out;
+    CipherCtxPtr seal = Start(ours_.get(), 1, key_, {});
+    ASSERT_TRUE(seal);
+    ASSERT_TRUE(Stream(seal.get(), plaintext_, {}, &ciphertext));
+    ASSERT_TRUE(GetTag(seal.get(), &tag));
+    ASSERT_TRUE(GetIv(seal.get(), &iv));
+    EXPECT_EQ(1, IvGenerated(seal.get()));
+
+    CipherCtxPtr open = Start(theirs_.get(), 0, key_, iv);
+    ASSERT_TRUE(open);
+    ASSERT_TRUE(SetTag(open.get(), tag));
+    ASSERT_TRUE(Stream(open.get(), ciphertext, {}, &out));
+    EXPECT_EQ(plaintext_, out);
+  }
+  EXPECT_NE(ivs[0], ivs[1]);
+}
+
+// Once a message has begun under an IV, nothing but a new IV starts another.
+TEST_F(AeadTest, RefusesToReuseAnIv) {
+  const auto rekey = [this](EVP_CIPHER_CTX *ctx) {
+    return EVP_EncryptInit_ex2(ctx, nullptr, key_.data(), nullptr, nullptr);
+  };
+  struct {
+    const char *name;
+    bool finish;
+    std::function<int(EVP_CIPHER_CTX *)> then;
+  } const kCases[] = {
+      {"finished", true, [](EVP_CIPHER_CTX *) { return 1; }},
+      {"finished, then given a key", true, rekey},
+      {"abandoned for a key", false, rekey},
+      {"abandoned for an IV length", false,
+       [](EVP_CIPHER_CTX *ctx) {
+         return EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, 16, nullptr);
+       }},
+  };
+  for (const auto &c : kCases) {
+    SCOPED_TRACE(c.name);
+    unsigned char out[64];
+    int len = 0;
+    CipherCtxPtr ctx = Start(ours_.get(), 1, key_, iv_);
+    ASSERT_TRUE(ctx);
+    ASSERT_TRUE(EVP_EncryptUpdate(ctx.get(), out, &len, plaintext_.data(), 16));
+    if (c.finish) {
+      ASSERT_TRUE(EVP_EncryptFinal_ex(ctx.get(), out, &len));
+    }
+    ASSERT_GT(c.then(ctx.get()), 0);
+
+    ERR_clear_error();
+    Bytes in_place = plaintext_;
+    EXPECT_FALSE(EVP_EncryptUpdate(ctx.get(), in_place.data(), &len,
+                                   in_place.data(), 16));
+    EXPECT_EQ(plaintext_, in_place);
+    const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+    ASSERT_EQ(1u, ours.size());
+    EXPECT_EQ(CipherReason(kAwslcCipherInputNotInitialized), ours[0].reason());
+
+    const Bytes fresh(EVP_CIPHER_CTX_get_iv_length(ctx.get()), 0x5c);
+    ASSERT_TRUE(EVP_EncryptInit_ex2(ctx.get(), nullptr, nullptr, fresh.data(),
+                                    nullptr));
+    EXPECT_TRUE(EVP_EncryptUpdate(ctx.get(), out, &len, plaintext_.data(), 16));
+  }
+}
+
+// AWS-LC alone would run the second key under the first IV, which it saved
+// because no key had arrived yet.
+TEST_F(AeadTest, RekeysUnderTheLatestIv) {
+  const Bytes other_key(32, 0x3b);
+  const Bytes stale(12, 0x01);
+  Bytes ciphertext, tag, out;
+  CipherCtxPtr seal = Start(ours_.get(), 1, {}, stale);
+  ASSERT_TRUE(seal);
+  ASSERT_TRUE(EVP_EncryptInit_ex2(seal.get(), nullptr, other_key.data(),
+                                  iv_.data(), nullptr));
+  ASSERT_TRUE(
+      EVP_EncryptInit_ex2(seal.get(), nullptr, key_.data(), nullptr, nullptr));
+  ASSERT_TRUE(Stream(seal.get(), plaintext_, {}, &ciphertext));
+  ASSERT_TRUE(GetTag(seal.get(), &tag));
+
+  CipherCtxPtr open = Start(theirs_.get(), 0, key_, iv_);
+  ASSERT_TRUE(open);
+  ASSERT_TRUE(SetTag(open.get(), tag));
+  ASSERT_TRUE(Stream(open.get(), ciphertext, {}, &out));
+  EXPECT_EQ(plaintext_, out);
+}
+
+// The plaintext is already out, so final is all that tells a caller to drop it.
+TEST_F(AeadTest, BadTagFailsFinalWithAwslcReason) {
+  Bytes ciphertext, tag, out;
+  CipherCtxPtr seal = Start(ours_.get(), 1, key_, iv_);
+  ASSERT_TRUE(seal);
+  ASSERT_TRUE(Stream(seal.get(), plaintext_, {}, &ciphertext));
+  ASSERT_TRUE(GetTag(seal.get(), &tag));
+  tag[0] ^= 1;
+
+  CipherCtxPtr open = Start(ours_.get(), 0, key_, iv_);
+  ASSERT_TRUE(open);
+  ASSERT_TRUE(SetTag(open.get(), tag));
+  out.assign(ciphertext.size(), 0);
+  int len = 0;
+  ASSERT_TRUE(EVP_DecryptUpdate(open.get(), out.data(), &len, ciphertext.data(),
+                                static_cast<int>(ciphertext.size())));
+  EXPECT_EQ(plaintext_, out);
+  ERR_clear_error();
+  EXPECT_FALSE(EVP_DecryptFinal_ex(open.get(), out.data(), &len));
+  const std::vector<ErrorRecord> all = DrainErrors();
+  const std::vector<ErrorRecord> ours = ProviderErrors(all);
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_EQ(CipherReason(kAwslcCipherBadDecrypt), ours[0].reason());
+  EXPECT_EQ(all.size(), ours.size()) << "a record escaped the private library";
+}
+
+// OpenSSH's use of GCM: a whole first IV, one more IV per packet, and
+// EVP_Cipher for the additional data, the payload, and the end.
+TEST_F(AeadTest, CountsIvsUpLikeDefault) {
+  // Its counter carries out of the last byte on the first increment.
+  Bytes first = iv_;
+  first.back() = 0xff;
+  std::vector<Bytes> results[2];
+  EVP_CIPHER *const ciphers[] = {ours_.get(), theirs_.get()};
+  for (size_t i = 0; i < 2; i++) {
+    CipherCtxPtr ctx = Start(ciphers[i], 1, key_, {});
+    ASSERT_TRUE(ctx);
+    ASSERT_GT(EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_IV_FIXED, -1,
+                                  first.data()),
+              0);
+    // Each IV read here is one an application may save and resume from.
+    Bytes pending, updated;
+    ASSERT_TRUE(GetIv(ctx.get(), &pending));
+    results[i].push_back(pending);
+    for (int want : {1, -1}) {
+      Bytes iv(12, 0), out(plaintext_.size()), tag;
+      ASSERT_GT(
+          EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_IV_GEN, want, iv.data()),
+          0);
+      ASSERT_GE(EVP_Cipher(ctx.get(), nullptr, aad_.data(),
+                           static_cast<unsigned int>(aad_.size())),
+                0);
+      ASSERT_GE(EVP_Cipher(ctx.get(), out.data(), plaintext_.data(),
+                           static_cast<unsigned int>(plaintext_.size())),
+                0);
+      ASSERT_GE(EVP_Cipher(ctx.get(), nullptr, nullptr, 0), 0);
+      ASSERT_TRUE(GetTag(ctx.get(), &tag));
+      ASSERT_TRUE(GetUpdatedIv(ctx.get(), &updated));
+      results[i].insert(results[i].end(), {iv, out, tag, updated});
+    }
+  }
+  EXPECT_EQ(results[1], results[0]);
+  EXPECT_EQ(0ul, ERR_peek_error());
+}
+
+// The peer's part of the IV reaches AWS-LC, along with the bytes that neither
+// part covers, or the tag would not match.
+TEST_F(AeadTest, DecryptsUnderInvocationFieldFromPeer) {
+  Bytes ciphertext, tag, out;
+  CipherCtxPtr seal = Start(theirs_.get(), 1, key_, iv_);
+  ASSERT_TRUE(seal);
+  ASSERT_TRUE(Stream(seal.get(), plaintext_, {}, &ciphertext));
+  ASSERT_TRUE(GetTag(seal.get(), &tag));
+
+  Bytes previous = iv_;
+  previous.front() ^= 1;
+  previous.back() ^= 1;
+  Bytes fixed(iv_.begin(), iv_.begin() + 4);
+  Bytes invocation(iv_.end() - 4, iv_.end());
+  CipherCtxPtr open = Start(ours_.get(), 0, key_, previous);
+  ASSERT_TRUE(open);
+  ASSERT_GT(EVP_CIPHER_CTX_ctrl(open.get(), EVP_CTRL_GCM_SET_IV_FIXED, 4,
+                                fixed.data()),
+            0);
+  ASSERT_GT(EVP_CIPHER_CTX_ctrl(open.get(), EVP_CTRL_GCM_SET_IV_INV, 4,
+                                invocation.data()),
+            0);
+  ASSERT_TRUE(SetTag(open.get(), tag));
+  ASSERT_TRUE(Stream(open.get(), ciphertext, {}, &out));
+  EXPECT_EQ(plaintext_, out);
+}
+
+// The TLS 1.2 record interface as libssl drives it.
+class TlsRecords {
+ public:
+  TlsRecords(EVP_CIPHER *cipher, int encrypt, const Bytes &key)
+      : encrypt_(encrypt), ctx_(EVP_CIPHER_CTX_new()) {
+    unsigned int version = 0x0303;
+    size_t mac_size = 0;
+    unsigned char fixed[4] = {1, 2, 3, 4};
+    // libssl sends these to every record cipher.
+    const OSSL_PARAM params[] = {
+        OSSL_PARAM_construct_uint(OSSL_CIPHER_PARAM_TLS_VERSION, &version),
+        OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_TLS_MAC_SIZE, &mac_size),
+        OSSL_PARAM_construct_end()};
+    ready_ = ctx_ &&
+             EVP_CipherInit_ex2(ctx_.get(), cipher, key.data(), nullptr,
+                                encrypt, nullptr) &&
+             EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_AEAD_SET_IV_FIXED,
+                                 sizeof(fixed), fixed) > 0 &&
+             EVP_CIPHER_CTX_set_params(ctx_.get(), params);
+  }
+
+  // Runs one record in place. Sealing takes and opening returns the payload; a
+  // failure returns what is left of the record.
+  bool Run(const Bytes &in, Bytes *out) {
+    Bytes record = in;
+    if (encrypt_) {
+      record.insert(record.begin(), 8, 0);
+    }
+    unsigned char aad[EVP_AEAD_TLS1_AAD_LEN] = {0, 0,           0,  0, 0, 0,
+                                                0, sequence_++, 23, 3, 3};
+    aad[11] = static_cast<unsigned char>(record.size() >> 8);
+    aad[12] = static_cast<unsigned char>(record.size());
+    const int pad = EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_AEAD_TLS1_AAD,
+                                        sizeof(aad), aad);
+    if (!ready_ || pad != 16) {
+      return false;
+    }
+    if (encrypt_) {
+      record.resize(record.size() + pad);
+    }
+    int len = 0;
+    if (!EVP_CipherUpdate(ctx_.get(), record.data(), &len, record.data(),
+                          static_cast<int>(record.size()))) {
+      *out = record;
+      return false;
+    }
+    *out =
+        encrypt_ ? record : Bytes(record.begin() + 8, record.begin() + 8 + len);
+    return true;
+  }
+
+  EVP_CIPHER_CTX *ctx() { return ctx_.get(); }
+
+ private:
+  int encrypt_;
+  CipherCtxPtr ctx_;
+  bool ready_ = false;
+  unsigned char sequence_ = 0;
+};
+
+TEST_F(AeadTest, Tls12RecordsInteroperateWithDefault) {
+  struct {
+    EVP_CIPHER *seal;
+    EVP_CIPHER *open;
+  } const kLegs[] = {{ours_.get(), theirs_.get()},
+                     {theirs_.get(), ours_.get()}};
+  for (const auto &leg : kLegs) {
+    SCOPED_TRACE(leg.seal == ours_.get() ? "awslc seals" : "default seals");
+    TlsRecords seal(leg.seal, 1, key_);
+    TlsRecords open(leg.open, 0, key_);
+    Bytes previous;
+    for (const Bytes &payload : {plaintext_, Bytes(), aad_}) {
+      Bytes record, out;
+      ASSERT_TRUE(seal.Run(payload, &record));
+      ASSERT_EQ(8 + payload.size() + 16, record.size());
+      const Bytes explicit_iv(record.begin(), record.begin() + 8);
+      EXPECT_NE(previous, explicit_iv);
+      previous = explicit_iv;
+      ASSERT_TRUE(open.Run(record, &out));
+      EXPECT_EQ(payload, out);
+    }
+  }
+  EXPECT_EQ(0ul, ERR_peek_error());
+}
+
+// DTLS drops a record that fails and goes on with the same context.
+TEST_F(AeadTest, Tls12RecordsContinuePastForgery) {
+  TlsRecords seal(theirs_.get(), 1, key_);
+  TlsRecords open(ours_.get(), 0, key_);
+  Bytes record, out;
+  ASSERT_TRUE(seal.Run(plaintext_, &record));
+  record.back() ^= 1;
+  EXPECT_FALSE(open.Run(record, &out));
+  EXPECT_EQ(Bytes(record.size(), 0), out);
+  const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_EQ(CipherReason(kAwslcCipherBadDecrypt), ours[0].reason());
+
+  ASSERT_TRUE(seal.Run(plaintext_, &record));
+  ASSERT_TRUE(open.Run(record, &out));
+  EXPECT_EQ(plaintext_, out);
+}
+
+// AWS-LC's service indicator never moves here, so each verdict is the one its
+// EVP_AEAD path would give for the same key and IV.
+TEST_F(AeadTest, ReportsFipsIndicatorByEntryPoint) {
+  struct {
+    const char *name;
+    const char *cipher;
+    int encrypt;
+    size_t ivlen;
+    bool give_iv;
+    int approved;
+  } const kCases[] = {
+      {"decrypt", "AES-128-GCM", 0, 12, true, 1},
+      {"encrypt under the caller's IV", "AES-128-GCM", 1, 12, true, 0},
+      {"encrypt under a generated IV", "AES-256-GCM", 1, 12, false, 1},
+      {"generated IV of another length", "AES-256-GCM", 1, 16, false, 0},
+      {"192-bit key", "AES-192-GCM", 1, 12, false, 0},
+  };
+  for (const auto &c : kCases) {
+    SCOPED_TRACE(c.name);
+    CipherPtr cipher = Fetch(c.cipher, kRequireAwslc);
+    ASSERT_TRUE(cipher);
+    const Bytes key(EVP_CIPHER_get_key_length(cipher.get()), 0x2a);
+    const Bytes iv(c.ivlen, 0x17);
+    Bytes ciphertext, tag, out;
+    CipherCtxPtr ctx = Start(cipher.get(), 1, key, iv);
+    ASSERT_TRUE(ctx);
+    ASSERT_TRUE(Stream(ctx.get(), plaintext_, {}, &ciphertext));
+    ASSERT_TRUE(GetTag(ctx.get(), &tag));
+
+    ctx = Start(cipher.get(), c.encrypt, key, c.give_iv ? iv : Bytes());
+    ASSERT_TRUE(ctx);
+    ASSERT_GT(EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_AEAD_SET_IVLEN,
+                                  static_cast<int>(c.ivlen), nullptr),
+              0);
+    if (!c.encrypt) {
+      ASSERT_TRUE(SetTag(ctx.get(), tag));
+    }
+    UnapprovedCallCounter counter(libctx());
+    ASSERT_TRUE(
+        Stream(ctx.get(), c.encrypt ? plaintext_ : ciphertext, {}, &out));
+    EXPECT_EQ(kFipsBuild && c.approved, FipsIndicator(ctx.get()));
+    EXPECT_EQ(kFipsBuild && !c.approved, counter.count());
+  }
+
+  TlsRecords seal(ours_.get(), 1, key_);
+  Bytes record;
+  ASSERT_TRUE(seal.Run(plaintext_, &record));
+  EXPECT_EQ(kFipsBuild, FipsIndicator(seal.ctx()));
+
+  // Two contexts now count through the same IVs.
+  CipherCtxPtr copy(EVP_CIPHER_CTX_new());
+  ASSERT_TRUE(copy);
+  ASSERT_TRUE(EVP_CIPHER_CTX_copy(copy.get(), seal.ctx()));
+  unsigned char explicit_iv[8];
+  ASSERT_GT(EVP_CIPHER_CTX_ctrl(copy.get(), EVP_CTRL_GCM_IV_GEN,
+                                sizeof(explicit_iv), explicit_iv),
+            0);
+  ASSERT_TRUE(Stream(copy.get(), plaintext_, {}, &record));
+  EXPECT_EQ(0, FipsIndicator(copy.get()));
+}
+
+TEST_F(AeadTest, VetoWithholdsTag) {
+  if (!kFipsBuild) {
+    GTEST_SKIP() << "only a FIPS build consults the indicator callback";
+  }
+  Bytes out, tag;
+  CipherCtxPtr ctx = Start(ours_.get(), 1, key_, iv_);
+  ASSERT_TRUE(ctx);
+  OSSL_INDICATOR_set_callback(libctx(), [](const char *, const char *,
+                                           const OSSL_PARAM[]) { return 0; });
+  const bool finished = Stream(ctx.get(), plaintext_, {}, &out);
+  OSSL_INDICATOR_set_callback(libctx(), nullptr);
+  EXPECT_FALSE(finished);
+  EXPECT_FALSE(GetTag(ctx.get(), &tag));
+  ASSERT_TRUE(
+      EVP_EncryptInit_ex2(ctx.get(), nullptr, nullptr, nullptr, nullptr));
+  EXPECT_FALSE(GetTag(ctx.get(), &tag));
+}
+
+TEST_F(AeadTest, DuplicatesMidMessage) {
+  // An IV too long for the buffer AWS-LC embeds in its context.
+  const Bytes iv(20, 0x17);
+  CipherCtxPtr ctx = Start(ours_.get(), 1, key_, iv);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(AddAad(ctx.get(), aad_));
+  CipherCtxPtr copy(EVP_CIPHER_CTX_new());
+  ASSERT_TRUE(copy);
+  ASSERT_TRUE(EVP_CIPHER_CTX_copy(copy.get(), ctx.get()));
+
+  Bytes outs[2], tags[2], copied_iv;
+  EVP_CIPHER_CTX *const contexts[] = {ctx.get(), copy.get()};
+  for (size_t i = 0; i < 2; i++) {
+    ASSERT_TRUE(Stream(contexts[i], plaintext_, {}, &outs[i]));
+    ASSERT_TRUE(GetTag(contexts[i], &tags[i]));
+  }
+  ASSERT_TRUE(GetIv(copy.get(), &copied_iv));
+  EXPECT_EQ(iv, copied_iv);
+  EXPECT_EQ(outs[0], outs[1]);
+  EXPECT_EQ(tags[0], tags[1]);
+}
+
+// OSSL_PARAM_get_octet_string_ptr hands on a NULL that has a size.
+TEST_F(AeadTest, RefusesNullOctets) {
+  for (const char *key :
+       {OSSL_CIPHER_PARAM_AEAD_TAG, OSSL_CIPHER_PARAM_AEAD_TLS1_AAD,
+        OSSL_CIPHER_PARAM_AEAD_TLS1_IV_FIXED,
+        OSSL_CIPHER_PARAM_AEAD_TLS1_SET_IV_INV}) {
+    SCOPED_TRACE(key);
+    CipherCtxPtr ctx = Start(ours_.get(), 0, key_, {});
+    ASSERT_TRUE(ctx);
+    Bytes fixed(4, 0x01);
+    ASSERT_GT(EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_IV_FIXED, 4,
+                                  fixed.data()),
+              0);
+    const size_t size =
+        key == std::string(OSSL_CIPHER_PARAM_AEAD_TLS1_AAD) ? 13 : 8;
+    const OSSL_PARAM params[] = {
+        OSSL_PARAM_construct_octet_string(key, nullptr, size),
+        OSSL_PARAM_construct_end()};
+    EXPECT_FALSE(EVP_CIPHER_CTX_set_params(ctx.get(), params));
+    EXPECT_EQ(1u, ProviderErrors(DrainErrors()).size());
+  }
+}
+
+// EVP always claims room for the input, so only a caller of the slot itself can
+// be short.
+TEST_F(AeadTest, RefusesShortOutput) {
+  int no_store = 0;
+  const OSSL_ALGORITHM *algorithm =
+      OSSL_PROVIDER_query_operation(awslc(), OSSL_OP_CIPHER, &no_store);
+  while (algorithm->algorithm_names != nullptr &&
+         std::string(algorithm->algorithm_names).find("AES-256-GCM") != 0) {
+    algorithm++;
+  }
+  ASSERT_NE(nullptr, algorithm->algorithm_names);
+  OSSL_FUNC_cipher_newctx_fn *newctx = nullptr;
+  OSSL_FUNC_cipher_freectx_fn *freectx = nullptr;
+  OSSL_FUNC_cipher_encrypt_init_fn *init = nullptr;
+  OSSL_FUNC_cipher_update_fn *update = nullptr;
+  for (const OSSL_DISPATCH *slot = algorithm->implementation;
+       slot->function_id != 0; slot++) {
+    switch (slot->function_id) {
+      case OSSL_FUNC_CIPHER_NEWCTX:
+        newctx = OSSL_FUNC_cipher_newctx(slot);
+        break;
+      case OSSL_FUNC_CIPHER_FREECTX:
+        freectx = OSSL_FUNC_cipher_freectx(slot);
+        break;
+      case OSSL_FUNC_CIPHER_ENCRYPT_INIT:
+        init = OSSL_FUNC_cipher_encrypt_init(slot);
+        break;
+      case OSSL_FUNC_CIPHER_UPDATE:
+        update = OSSL_FUNC_cipher_update(slot);
+        break;
+      default:
+        break;
+    }
+  }
+  ASSERT_TRUE(newctx != nullptr && freectx != nullptr && init != nullptr &&
+              update != nullptr);
+
+  void *ctx = newctx(OSSL_PROVIDER_get0_provider_ctx(awslc()));
+  ASSERT_NE(nullptr, ctx);
+  EXPECT_TRUE(
+      init(ctx, key_.data(), key_.size(), iv_.data(), iv_.size(), nullptr));
+  Bytes out(plaintext_.size(), 0xee);
+  size_t len = 0;
+  EXPECT_FALSE(update(ctx, out.data(), &len, plaintext_.size() - 1,
+                      plaintext_.data(), plaintext_.size()));
+  EXPECT_EQ(Bytes(plaintext_.size(), 0xee), out);
+  EXPECT_TRUE(update(ctx, out.data(), &len, plaintext_.size(),
+                     plaintext_.data(), plaintext_.size()));
+  EXPECT_EQ(plaintext_.size(), len);
+  freectx(ctx);
+  const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_EQ((unsigned long)AWSLC_PROV_R_OUTPUT_BUFFER_TOO_SMALL,
+            ours[0].reason());
+}
+
+}  // namespace
+}  // namespace awslc_provider_test
