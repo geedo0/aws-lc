@@ -38,6 +38,9 @@ typedef struct {
 // frontend/operations/keymgmt/ec.c
 extern const OSSL_DISPATCH awslc_prov_ec_keymgmt_functions[];
 
+// frontend/operations/signature/ecdsa.c
+extern const OSSL_DISPATCH awslc_prov_ecdsa_signature_functions[];
+
 #if defined(__cplusplus)
 }  // extern "C"
 #endif

@@ -69,4 +69,5 @@ The provider's `random_bytes` hook serves `RAND_bytes` and `RAND_priv_bytes` whe
 
 | Family | Variants |
 |---|---|
+| EC | `ECDSA` |
 | RSA | `RSA` |
