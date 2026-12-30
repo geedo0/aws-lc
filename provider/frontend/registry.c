@@ -37,7 +37,15 @@
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_SHA2_512_224, fips_property_definition,      \
                  sha512_224, "AWS-LC SHA2-512/224 implementation")             \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_SHA2_512_256, fips_property_definition,      \
-                 sha512_256, "AWS-LC SHA2-512/256 implementation")
+                 sha512_256, "AWS-LC SHA2-512/256 implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_SHA3_224, fips_property_definition,          \
+                 sha3_224, "AWS-LC SHA3-224 implementation")                   \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_SHA3_256, fips_property_definition,          \
+                 sha3_256, "AWS-LC SHA3-256 implementation")                   \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_SHA3_384, fips_property_definition,          \
+                 sha3_384, "AWS-LC SHA3-384 implementation")                   \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_SHA3_512, fips_property_definition,          \
+                 sha3_512, "AWS-LC SHA3-512 implementation")
 
 static const OSSL_ALGORITHM awslc_prov_digests_fips[] = {
     AWSLC_PROV_DIGESTS(AWSLC_PROV_FIPS_PROPERTIES)

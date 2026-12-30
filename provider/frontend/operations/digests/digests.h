@@ -5,7 +5,9 @@
 #define AWSLC_PROVIDER_FRONTEND_OPERATIONS_DIGESTS_DIGESTS_H
 
 // The frontend contract for the digest operation: operation-wide parameter
-// helpers and fixed-length dispatch shapes.
+// helpers, fixed-length dispatch shapes, and one generic implementation over
+// boundary/digests.h's EVP_MD entry points, driven by a per-algorithm
+// AWSLC_PROV_MD row.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -65,6 +67,55 @@ int awslc_prov_digest_get_params(OSSL_PARAM params[], size_t block_size,
        (void (*)(void))awslc_prov_digest_gettable_ctx_params},                 \
       OSSL_DISPATCH_END}
 
+// One digest algorithm over the generic slots. Digest and block sizes are
+// AWS-LC's, read from the EVP_MD.
+typedef struct {
+  // OpenSSL's canonical name, the first in its AWSLC_PROV_NAMES_* string.
+  const char *name;
+  // The family's AWSLC_PROV_DECLARE_MD_BACKEND getter.
+  const void *(*evp_md)(void);
+  // AWSLC_PROV_DIGEST_FLAG_*. ALGID_ABSENT changes the DER OpenSSL emits for
+  // this digest inside PKI structures, so it must match the default provider's.
+  uint32_t flags;
+} AWSLC_PROV_MD;
+
+void *awslc_prov_md_newctx(void *provctx, const AWSLC_PROV_MD *md);
+int awslc_prov_md_get_params(OSSL_PARAM params[], const AWSLC_PROV_MD *md);
+
+OSSL_FUNC_digest_freectx_fn awslc_prov_md_freectx;
+OSSL_FUNC_digest_dupctx_fn awslc_prov_md_dupctx;
+OSSL_FUNC_digest_copyctx_fn awslc_prov_md_copyctx;
+OSSL_FUNC_digest_init_fn awslc_prov_md_init_op;
+OSSL_FUNC_digest_update_fn awslc_prov_md_update_op;
+OSSL_FUNC_digest_final_fn awslc_prov_md_final_op;
+OSSL_FUNC_digest_get_ctx_params_fn awslc_prov_md_get_ctx_params;
+
+// Declare one row's context-free slots at the exact types OpenSSL calls.
+#define AWSLC_PROV_DECLARE_MD_SLOTS(algorithm)                       \
+  static OSSL_FUNC_digest_newctx_fn awslc_prov_##algorithm##_newctx; \
+  static OSSL_FUNC_digest_get_params_fn awslc_prov_##algorithm##_get_params
+
+// Emit the table only after the row's slot bodies above it are defined.
+#define AWSLC_PROV_MD_DISPATCH_TABLE(algorithm)                           \
+  const OSSL_DISPATCH awslc_prov_##algorithm##_functions[] = {            \
+      {OSSL_FUNC_DIGEST_NEWCTX,                                           \
+       (void (*)(void))awslc_prov_##algorithm##_newctx},                  \
+      {OSSL_FUNC_DIGEST_INIT, (void (*)(void))awslc_prov_md_init_op},     \
+      {OSSL_FUNC_DIGEST_UPDATE, (void (*)(void))awslc_prov_md_update_op}, \
+      {OSSL_FUNC_DIGEST_FINAL, (void (*)(void))awslc_prov_md_final_op},   \
+      {OSSL_FUNC_DIGEST_FREECTX, (void (*)(void))awslc_prov_md_freectx},  \
+      {OSSL_FUNC_DIGEST_DUPCTX, (void (*)(void))awslc_prov_md_dupctx},    \
+      {OSSL_FUNC_DIGEST_COPYCTX, (void (*)(void))awslc_prov_md_copyctx},  \
+      {OSSL_FUNC_DIGEST_GET_PARAMS,                                       \
+       (void (*)(void))awslc_prov_##algorithm##_get_params},              \
+      {OSSL_FUNC_DIGEST_GETTABLE_PARAMS,                                  \
+       (void (*)(void))awslc_prov_digest_gettable_params},                \
+      {OSSL_FUNC_DIGEST_GET_CTX_PARAMS,                                   \
+       (void (*)(void))awslc_prov_md_get_ctx_params},                     \
+      {OSSL_FUNC_DIGEST_GETTABLE_CTX_PARAMS,                              \
+       (void (*)(void))awslc_prov_digest_gettable_ctx_params},            \
+      OSSL_DISPATCH_END}
+
 #define AWSLC_PROV_DECLARE_DIGEST_TABLE(algorithm) \
   extern const OSSL_DISPATCH awslc_prov_##algorithm##_functions[]
 
@@ -75,6 +126,12 @@ AWSLC_PROV_DECLARE_DIGEST_TABLE(sha384);
 AWSLC_PROV_DECLARE_DIGEST_TABLE(sha512);
 AWSLC_PROV_DECLARE_DIGEST_TABLE(sha512_224);
 AWSLC_PROV_DECLARE_DIGEST_TABLE(sha512_256);
+
+// frontend/operations/digests/sha3.c
+AWSLC_PROV_DECLARE_DIGEST_TABLE(sha3_224);
+AWSLC_PROV_DECLARE_DIGEST_TABLE(sha3_256);
+AWSLC_PROV_DECLARE_DIGEST_TABLE(sha3_384);
+AWSLC_PROV_DECLARE_DIGEST_TABLE(sha3_512);
 
 #if defined(__cplusplus)
 }  // extern "C"

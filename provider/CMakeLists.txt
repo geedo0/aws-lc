@@ -47,6 +47,7 @@ add_library(awslc_provider_front OBJECT
   frontend/operations/ciphers/ciphers.c
   frontend/operations/digests/digests.c
   frontend/operations/digests/sha2.c
+  frontend/operations/digests/sha3.c
   frontend/operations/keymgmt/rsa.c
   frontend/operations/signature/signature.c
   frontend/operations/signature/rsa.c)
@@ -65,7 +66,9 @@ add_library(awslc_provider_back OBJECT
   backend/operations/rsa.c
   backend/operations/ciphers/aes.c
   backend/operations/ciphers/ciphers.c
+  backend/operations/digests/digests.c
   backend/operations/digests/sha2.c
+  backend/operations/digests/sha3.c
   backend/operations/keymgmt/rsa.c
   backend/operations/signature/rsa.c)
 set_target_properties(awslc_provider_back PROPERTIES POSITION_INDEPENDENT_CODE ON)
