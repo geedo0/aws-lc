@@ -29,6 +29,18 @@ const void *awslc_prov_be_aes_256_cbc_evp_cipher(void) {
   return EVP_aes_256_cbc();
 }
 
+const void *awslc_prov_be_aes_128_cfb_evp_cipher(void) {
+  return EVP_aes_128_cfb128();
+}
+
+const void *awslc_prov_be_aes_192_cfb_evp_cipher(void) {
+  return EVP_aes_192_cfb128();
+}
+
+const void *awslc_prov_be_aes_256_cfb_evp_cipher(void) {
+  return EVP_aes_256_cfb128();
+}
+
 const void *awslc_prov_be_aes_128_ctr_evp_cipher(void) {
   return EVP_aes_128_ctr();
 }

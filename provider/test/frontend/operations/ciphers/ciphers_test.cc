@@ -220,7 +220,7 @@ TEST_F(CipherTest, InitsKeyAndIvSeparately) {
 // The original IV, the chaining value OpenSSH reads back to carry a stream
 // across contexts, and the keystream position, as default reports them.
 TEST_F(CipherTest, ReportsStreamStateLikeDefault) {
-  for (const char *name : {"AES-128-CBC", "AES-128-CTR"}) {
+  for (const char *name : {"AES-128-CBC", "AES-128-CFB", "AES-128-CTR"}) {
     SCOPED_TRACE(name);
     CipherPtr ours = Fetch(kRequireAwslc, name);
     CipherPtr theirs = Fetch(kRequireDefault, name);
@@ -328,6 +328,66 @@ TEST_F(CipherTest, ReportsFipsIndicatorByEntryPoint) {
                        plaintext_.size()));
   EXPECT_EQ(ciphertext_, out);
   EXPECT_EQ(kFipsBuild, FipsIndicator(one_shot.get()));
+}
+
+// AWS-LC never approves CFB, so it is not published as fips=yes and both
+// finishing calls report it unapproved.
+TEST_F(CipherTest, ReportsUnapprovedModeByEntryPoint) {
+  EXPECT_FALSE(Fetch("provider=awslc,fips=yes", "AES-128-CFB"));
+  CipherPtr cipher = Fetch(kRequireAwslc, "AES-128-CFB");
+  ASSERT_TRUE(cipher);
+  UnapprovedCallCounter unapproved(libctx());
+
+  CipherCtxPtr streamed(EVP_CIPHER_CTX_new());
+  ASSERT_TRUE(streamed);
+  ASSERT_TRUE(EVP_EncryptInit_ex2(streamed.get(), cipher.get(), key_.data(),
+                                  iv_.data(), nullptr));
+  Bytes out;
+  ASSERT_TRUE(Stream(streamed.get(), plaintext_, {}, &out));
+  EXPECT_EQ(0, FipsIndicator(streamed.get()));
+  EXPECT_EQ(kFipsBuild, unapproved.count());
+
+  CipherCtxPtr one_shot(EVP_CIPHER_CTX_new());
+  ASSERT_TRUE(one_shot);
+  ASSERT_TRUE(EVP_EncryptInit_ex2(one_shot.get(), cipher.get(), key_.data(),
+                                  iv_.data(), nullptr));
+  ASSERT_EQ(static_cast<int>(plaintext_.size()),
+            EVP_Cipher(one_shot.get(), out.data(), plaintext_.data(),
+                       plaintext_.size()));
+  EXPECT_EQ(0, FipsIndicator(one_shot.get()));
+  EXPECT_EQ(2 * kFipsBuild, unapproved.count());
+}
+
+// An application that vetoes unapproved operations learns which one it is
+// refusing, and gets none of its output.
+TEST_F(CipherTest, WithholdsVetoedOutput) {
+  if (!kFipsBuild) {
+    GTEST_SKIP() << "only a FIPS provider consults the callback";
+  }
+  static std::vector<std::string> refused;
+  refused.clear();
+  CipherPtr cipher = Fetch(kRequireAwslc, "AES-128-CFB");
+  ASSERT_TRUE(cipher);
+  CipherCtxPtr ctx(EVP_CIPHER_CTX_new());
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(EVP_DecryptInit_ex2(ctx.get(), cipher.get(), key_.data(),
+                                  iv_.data(), nullptr));
+  Bytes out(ciphertext_.size(), 0xa5);
+  OSSL_INDICATOR_set_callback(
+      libctx(), [](const char *type, const char *desc, const OSSL_PARAM[]) {
+        refused = {type, desc};
+        return 0;
+      });
+  const int len =
+      EVP_Cipher(ctx.get(), out.data(), ciphertext_.data(), ciphertext_.size());
+  OSSL_INDICATOR_set_callback(libctx(), nullptr);
+
+  EXPECT_EQ(-1, len);
+  EXPECT_EQ((std::vector<std::string>{"AES-128-CFB", "Decrypt"}), refused);
+  EXPECT_EQ(Bytes(out.size(), 0), out);
+  const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_EQ((unsigned long)AWSLC_PROV_R_UNAPPROVED_OPERATION, ours[0].reason());
 }
 
 }  // namespace

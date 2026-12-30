@@ -59,6 +59,12 @@ static const OSSL_ALGORITHM awslc_prov_digests[] = {
                  aes_192_cbc, "AWS-LC AES-192-CBC implementation")             \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_128_CBC, fips_property_definition,       \
                  aes_128_cbc, "AWS-LC AES-128-CBC implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_256_CFB, AWSLC_PROV_PROPERTIES,          \
+                 aes_256_cfb, "AWS-LC AES-256-CFB implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_192_CFB, AWSLC_PROV_PROPERTIES,          \
+                 aes_192_cfb, "AWS-LC AES-192-CFB implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_128_CFB, AWSLC_PROV_PROPERTIES,          \
+                 aes_128_cfb, "AWS-LC AES-128-CFB implementation")             \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_256_CTR, fips_property_definition,       \
                  aes_256_ctr, "AWS-LC AES-256-CTR implementation")             \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_192_CTR, fips_property_definition,       \
