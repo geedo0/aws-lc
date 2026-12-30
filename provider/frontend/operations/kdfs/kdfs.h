@@ -45,6 +45,13 @@ int awslc_prov_kdf_input_set(const AWSLC_PROV_CTX *provctx,
                              const OSSL_PARAM params[], const char *key,
                              AWSLC_PROV_KDF_INPUT *input);
 
+// As awslc_prov_kdf_input_set, but NULL data of zero length is an empty input.
+// OpenSSL's PBKDF2 and scrypt take it so.
+int awslc_prov_kdf_input_set_or_empty(const AWSLC_PROV_CTX *provctx,
+                                      const OSSL_PARAM params[],
+                                      const char *key,
+                                      AWSLC_PROV_KDF_INPUT *input);
+
 // Appends every |key| in |params| to |input|, in order. Unlike set, this takes
 // NULL data of zero length as empty.
 int awslc_prov_kdf_input_append(const AWSLC_PROV_CTX *provctx,
@@ -98,6 +105,9 @@ int awslc_prov_kdf_get_unbounded_params(const AWSLC_PROV_CTX *provctx,
 // frontend/operations/kdfs/hkdf.c
 AWSLC_PROV_DECLARE_KDF_TABLE(hkdf);
 AWSLC_PROV_DECLARE_KDF_TABLE(tls13_kdf);
+
+// frontend/operations/kdfs/pbkdf2.c
+AWSLC_PROV_DECLARE_KDF_TABLE(pbkdf2);
 
 // frontend/operations/kdfs/tls1_prf.c
 AWSLC_PROV_DECLARE_KDF_TABLE(tls1_prf);
