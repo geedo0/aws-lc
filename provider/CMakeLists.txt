@@ -50,6 +50,7 @@ add_library(awslc_provider_front OBJECT
   frontend/operations/keymgmt/ec.c
   frontend/operations/keymgmt/rsa.c
   frontend/operations/signature/signature.c
+  frontend/operations/signature/ecdsa.c
   frontend/operations/signature/rsa.c)
 set_target_properties(awslc_provider_front PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Replace the directory-level AWS-LC include paths inherited from the parent.
@@ -69,6 +70,7 @@ add_library(awslc_provider_back OBJECT
   backend/operations/digests/sha2.c
   backend/operations/keymgmt/ec.c
   backend/operations/keymgmt/rsa.c
+  backend/operations/signature/ecdsa.c
   backend/operations/signature/rsa.c)
 set_target_properties(awslc_provider_back PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_add_awslc_include_paths(TARGET awslc_provider_back SCOPE PRIVATE)
@@ -141,6 +143,7 @@ if(BUILD_TESTING AND NOT ANDROID)
     test/frontend/operations/digests/sha2_test.cc
     test/frontend/operations/keymgmt/ec_test.cc
     test/frontend/operations/keymgmt/rsa_test.cc
+    test/frontend/operations/signature/ecdsa_test.cc
     test/frontend/operations/signature/rsa_test.cc)
 
   # Replace the directory-level AWS-LC include paths inherited from the parent.

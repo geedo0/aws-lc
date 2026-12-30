@@ -53,4 +53,5 @@ None yet.
 
 | Family | Variants |
 |---|---|
+| EC | `ECDSA` |
 | RSA | `RSA` |
