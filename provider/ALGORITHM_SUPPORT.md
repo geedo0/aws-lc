@@ -28,7 +28,9 @@ None yet.
 
 ## Key Derivation Functions (`OSSL_OP_KDF`)
 
-None yet.
+| Family | Variants |
+|---|---|
+| HKDF | `HKDF` |
 
 ## Key Exchanges (`OSSL_OP_KEYEXCH`)
 

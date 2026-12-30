@@ -38,6 +38,10 @@ int awslc_prov_bn_equal(const void *a, const void *b);
 // static.
 const char *awslc_prov_digest_canonical_name(const char *name);
 
+// The output length of the digest |name| spells, or zero when AWS-LC has no
+// such digest or it is an XOF.
+size_t awslc_prov_digest_size(const char *name);
+
 #if defined(__cplusplus)
 }  // extern "C"
 #endif

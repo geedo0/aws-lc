@@ -8,6 +8,7 @@
 
 #include <openssl/core_dispatch.h>
 #include <openssl/evp.h>
+#include <openssl/kdf.h>
 
 #include <algorithm>
 #include <cctype>
@@ -44,6 +45,7 @@ constexpr ReachabilityCell kReachabilityCells[] = {
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA2_512},
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA2_512_224},
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA2_512_256},
+    {OSSL_OP_KDF, AWSLC_PROV_NAMES_HKDF},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_RSA},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_RSA_PSS},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_RSA},
@@ -159,6 +161,15 @@ TEST_P(ReachabilityTest, ResolvesUnderEveryAdvertisedName) {
         ASSERT_TRUE(cipher) << "advertised name '" << name
                             << "' did not resolve";
         EXPECT_EQ(kProviderName, ProviderOf(cipher.get()));
+        break;
+      }
+      case OSSL_OP_KDF: {
+        EVP_KDF *kdf = EVP_KDF_fetch(libctx(), name.c_str(), kRequireAwslc);
+        ASSERT_NE(nullptr, kdf)
+            << "advertised name '" << name << "' did not resolve";
+        EXPECT_STREQ(kProviderName,
+                     OSSL_PROVIDER_get0_name(EVP_KDF_get0_provider(kdf)));
+        EVP_KDF_free(kdf);
         break;
       }
       case OSSL_OP_KEYMGMT: {

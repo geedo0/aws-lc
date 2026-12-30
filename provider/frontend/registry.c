@@ -7,6 +7,7 @@
 #include "boundary/names.h"
 #include "frontend/operations/ciphers/ciphers.h"
 #include "frontend/operations/digests/digests.h"
+#include "frontend/operations/kdfs/kdfs.h"
 #include "frontend/operations/rsa.h"
 #include "frontend/provider.h"
 
@@ -73,6 +74,17 @@ static const OSSL_ALGORITHM awslc_prov_ciphers[] = {
     AWSLC_PROV_CIPHERS(AWSLC_PROV_PROPERTIES)
     {NULL, NULL, NULL, NULL}};
 
+#define AWSLC_PROV_KDFS(fips_property_definition)                              \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_HKDF, fips_property_definition,              \
+                 hkdf, "AWS-LC HKDF implementation")
+
+static const OSSL_ALGORITHM awslc_prov_kdfs_fips[] = {
+    AWSLC_PROV_KDFS(AWSLC_PROV_FIPS_PROPERTIES)
+    {NULL, NULL, NULL, NULL}};
+static const OSSL_ALGORITHM awslc_prov_kdfs[] = {
+    AWSLC_PROV_KDFS(AWSLC_PROV_PROPERTIES)
+    {NULL, NULL, NULL, NULL}};
+
 #define AWSLC_PROV_KEYMGMT(fips_property_definition)                           \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_RSA, fips_property_definition,               \
                  rsa_keymgmt, "AWS-LC RSA implementation")                     \
@@ -113,6 +125,9 @@ const OSSL_ALGORITHM *awslc_prov_query_operation(void *provctx,
     case OSSL_OP_CIPHER:
       return awslc_prov_ctx_is_fips(provctx) ? awslc_prov_ciphers_fips
                                              : awslc_prov_ciphers;
+    case OSSL_OP_KDF:
+      return awslc_prov_ctx_is_fips(provctx) ? awslc_prov_kdfs_fips
+                                             : awslc_prov_kdfs;
     case OSSL_OP_KEYMGMT:
       return awslc_prov_ctx_is_fips(provctx) ? awslc_prov_keymgmt_fips
                                              : awslc_prov_keymgmt;
