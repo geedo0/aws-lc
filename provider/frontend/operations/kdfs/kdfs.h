@@ -51,6 +51,12 @@ int awslc_prov_kdf_input_append(const AWSLC_PROV_CTX *provctx,
                                 const OSSL_PARAM params[], const char *key,
                                 AWSLC_PROV_KDF_INPUT *input);
 
+// The gettable params, and the answers, of a KDF whose output has no fixed
+// length: |size| is SIZE_MAX.
+extern const OSSL_PARAM awslc_prov_kdf_unbounded_gettable[];
+int awslc_prov_kdf_get_unbounded_params(const AWSLC_PROV_CTX *provctx,
+                                        OSSL_PARAM params[], int fips_approved);
+
 // Declare one KDF's slots at the exact types OpenSSL calls.
 #define AWSLC_PROV_DECLARE_KDF_SLOTS(algorithm)                     \
   static OSSL_FUNC_kdf_newctx_fn awslc_prov_##algorithm##_newctx;   \
@@ -92,6 +98,9 @@ int awslc_prov_kdf_input_append(const AWSLC_PROV_CTX *provctx,
 // frontend/operations/kdfs/hkdf.c
 AWSLC_PROV_DECLARE_KDF_TABLE(hkdf);
 AWSLC_PROV_DECLARE_KDF_TABLE(tls13_kdf);
+
+// frontend/operations/kdfs/tls1_prf.c
+AWSLC_PROV_DECLARE_KDF_TABLE(tls1_prf);
 
 #if defined(__cplusplus)
 }  // extern "C"
