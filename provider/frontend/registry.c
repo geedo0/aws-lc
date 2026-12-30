@@ -176,7 +176,13 @@ static const OSSL_ALGORITHM awslc_prov_keymgmt[] = {
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_RSA, fips_property_definition,               \
                  rsa_signature, "AWS-LC RSA implementation")                   \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ECDSA, fips_property_definition,             \
-                 ecdsa_signature, "AWS-LC ECDSA implementation")
+                 ecdsa_signature, "AWS-LC ECDSA implementation")               \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_DSA_44, fips_property_definition,         \
+                 mldsa_signature, "AWS-LC ML-DSA-44 implementation")           \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_DSA_65, fips_property_definition,         \
+                 mldsa_signature, "AWS-LC ML-DSA-65 implementation")           \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_DSA_87, fips_property_definition,         \
+                 mldsa_signature, "AWS-LC ML-DSA-87 implementation")
 
 static const OSSL_ALGORITHM awslc_prov_signatures_fips[] = {
     AWSLC_PROV_SIGNATURES(AWSLC_PROV_FIPS_PROPERTIES)

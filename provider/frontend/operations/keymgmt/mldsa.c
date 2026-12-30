@@ -89,7 +89,7 @@ static OSSL_FUNC_keymgmt_gen_gettable_params_fn
 static OSSL_FUNC_keymgmt_gen_fn awslc_prov_mldsa_gen;
 static OSSL_FUNC_keymgmt_gen_cleanup_fn awslc_prov_mldsa_gen_cleanup;
 
-static const char *awslc_prov_mldsa_name(AWSLC_PROV_MLDSA_VARIANT variant) {
+const char *awslc_prov_mldsa_name(AWSLC_PROV_MLDSA_VARIANT variant) {
   return awslc_prov_mldsa_variants[variant].name;
 }
 

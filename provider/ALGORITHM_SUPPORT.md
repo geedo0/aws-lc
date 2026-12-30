@@ -71,4 +71,5 @@ The provider's `random_bytes` hook serves `RAND_bytes` and `RAND_priv_bytes` whe
 | Family | Variants |
 |---|---|
 | EC | `ECDSA` |
+| ML-DSA | `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` |
 | RSA | `RSA` |
