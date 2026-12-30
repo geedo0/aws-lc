@@ -7,6 +7,7 @@
 #include "boundary/names.h"
 #include "frontend/operations/ciphers/ciphers.h"
 #include "frontend/operations/digests/digests.h"
+#include "frontend/operations/ec.h"
 #include "frontend/operations/rsa.h"
 #include "frontend/provider.h"
 
@@ -77,7 +78,9 @@ static const OSSL_ALGORITHM awslc_prov_ciphers[] = {
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_RSA, fips_property_definition,               \
                  rsa_keymgmt, "AWS-LC RSA implementation")                     \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_RSA_PSS, fips_property_definition,           \
-                 rsa_pss_keymgmt, "AWS-LC RSA-PSS implementation")
+                 rsa_pss_keymgmt, "AWS-LC RSA-PSS implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_EC, fips_property_definition, ec_keymgmt,    \
+                 "AWS-LC EC implementation")
 
 static const OSSL_ALGORITHM awslc_prov_keymgmt_fips[] = {
     AWSLC_PROV_KEYMGMT(AWSLC_PROV_FIPS_PROPERTIES)

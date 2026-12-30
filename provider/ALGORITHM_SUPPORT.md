@@ -38,6 +38,7 @@ None yet.
 
 | Family | Variants |
 |---|---|
+| EC | `P-224`, `P-256`, `P-384`, `P-521`, `secp256k1` |
 | RSA | `RSA`, `RSA-PSS` |
 
 ## Message Authentication Codes (`OSSL_OP_MAC`)
