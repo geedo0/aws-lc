@@ -49,15 +49,6 @@ void *awslc_prov_be_mlkem_new_public_copy(const void *key);
 void *awslc_prov_be_mlkem_generate(AWSLC_PROV_MLKEM_VARIANT variant,
                                    const unsigned char *seed, size_t seed_len);
 
-// Whether |key| holds the seed it was expanded from. Leaves AWS-LC's queue as
-// it found it.
-int awslc_prov_be_mlkem_has_seed(const void *key);
-
-// Write |key|'s seed into |out_size| bytes at |out|. A NULL |out| sets
-// |*out_len| to the length; an |out_size| short of it fails.
-int awslc_prov_be_mlkem_get_seed(const void *key, unsigned char *out,
-                                 size_t out_size, size_t *out_len);
-
 // AWS-LC's validation of |key|'s public key, and with |include_private| of
 // the whole pair, including a pairwise consistency test.
 int awslc_prov_be_mlkem_check(const void *key, int include_private);

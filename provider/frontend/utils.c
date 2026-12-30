@@ -119,19 +119,22 @@ int awslc_prov_param_get_octets(const AWSLC_PROV_CTX *provctx,
                                 const OSSL_PARAM params[], const char *key,
                                 const unsigned char **data, size_t *len) {
   const OSSL_PARAM *p = OSSL_PARAM_locate_const(params, key);
-  const void *value = NULL;
 
   *data = NULL;
   *len = 0;
   if (p == NULL) {
     return 1;
   }
-  if (!OSSL_PARAM_get_octet_string_ptr(p, &value, len)) {
+  // OSSL_PARAM_get_octet_string_ptr also takes an OSSL_PARAM_OCTET_PTR, and
+  // dereferences its data without checking for NULL.
+  if (p->data_type != OSSL_PARAM_OCTET_STRING ||
+      (p->data == NULL && p->data_size != 0)) {
     AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, key);
     return 0;
   }
-  if (*len > 0) {
-    *data = (const unsigned char *)value;
+  if (p->data_size > 0) {
+    *data = (const unsigned char *)p->data;
+    *len = p->data_size;
   }
   return 1;
 }

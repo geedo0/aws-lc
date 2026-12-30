@@ -10,6 +10,7 @@
 #include "frontend/operations/ec.h"
 #include "frontend/operations/hmac.h"
 #include "frontend/operations/kdfs/kdfs.h"
+#include "frontend/operations/mldsa.h"
 #include "frontend/operations/mlkem.h"
 #include "frontend/operations/rsa.h"
 #include "frontend/provider.h"
@@ -155,7 +156,13 @@ static const OSSL_ALGORITHM awslc_prov_kdfs[] = {
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_KEM_1024, fips_property_definition,       \
                  mlkem_1024_keymgmt, "AWS-LC ML-KEM-1024 implementation")      \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_EC, fips_property_definition, ec_keymgmt,    \
-                 "AWS-LC EC implementation")
+                 "AWS-LC EC implementation")                                   \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_DSA_44, fips_property_definition,         \
+                 mldsa_44_keymgmt, "AWS-LC ML-DSA-44 implementation")          \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_DSA_65, fips_property_definition,         \
+                 mldsa_65_keymgmt, "AWS-LC ML-DSA-65 implementation")          \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_DSA_87, fips_property_definition,         \
+                 mldsa_87_keymgmt, "AWS-LC ML-DSA-87 implementation")
 
 static const OSSL_ALGORITHM awslc_prov_keymgmt_fips[] = {
     AWSLC_PROV_KEYMGMT(AWSLC_PROV_FIPS_PROPERTIES)
