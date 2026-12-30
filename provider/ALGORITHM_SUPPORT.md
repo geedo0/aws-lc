@@ -31,6 +31,7 @@ None yet.
 | Family | Variants |
 |---|---|
 | HKDF | `HKDF`, `TLS13-KDF` |
+| TLS PRF | `TLS1-PRF` |
 
 ## Key Exchanges (`OSSL_OP_KEYEXCH`)
 

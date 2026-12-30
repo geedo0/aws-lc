@@ -1,8 +1,10 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0 OR ISC
 
-// Front side: the inputs a KDF context holds between set_ctx_params and derive.
+// Front side: the inputs a KDF context holds between set_ctx_params and derive,
+// and the params KDFs answer alike.
 
+#include <openssl/core_names.h>
 #include <openssl/params.h>
 
 #include <stdint.h>
@@ -11,6 +13,7 @@
 #include "boundary.h"
 #include "frontend/operations/kdfs/kdfs.h"
 #include "frontend/provider.h"
+#include "frontend/utils.h"
 
 void *awslc_prov_kdf_zalloc(const AWSLC_PROV_CTX *provctx, size_t size,
                             const char *name) {
@@ -108,4 +111,19 @@ int awslc_prov_kdf_input_append(const AWSLC_PROV_CTX *provctx,
     }
   }
   return 1;
+}
+
+const OSSL_PARAM awslc_prov_kdf_unbounded_gettable[] = {
+    OSSL_PARAM_size_t(OSSL_KDF_PARAM_SIZE, NULL),
+    OSSL_PARAM_int(OSSL_KDF_PARAM_FIPS_APPROVED_INDICATOR, NULL),
+    OSSL_PARAM_END};
+
+int awslc_prov_kdf_get_unbounded_params(const AWSLC_PROV_CTX *provctx,
+                                        OSSL_PARAM params[],
+                                        int fips_approved) {
+  return awslc_prov_param_set_size_t(provctx, params, OSSL_KDF_PARAM_SIZE,
+                                     SIZE_MAX) &&
+         awslc_prov_param_set_int(provctx, params,
+                                  OSSL_KDF_PARAM_FIPS_APPROVED_INDICATOR,
+                                  fips_approved);
 }

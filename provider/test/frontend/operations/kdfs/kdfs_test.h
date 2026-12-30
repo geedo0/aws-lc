@@ -49,6 +49,10 @@ class KdfParams {
   KdfParams &Octets(const char *key, const char *value) {
     return Octets(key, Bytes(value, value + strlen(value)));
   }
+  KdfParams &Null(const char *key) {
+    params_.push_back(OSSL_PARAM_construct_octet_string(key, nullptr, 0));
+    return *this;
+  }
   KdfParams &Utf8(const char *key, const char *value) {
     char *data = static_cast<char *>(Own(value, strlen(value) + 1));
     params_.push_back(OSSL_PARAM_construct_utf8_string(key, data, 0));
