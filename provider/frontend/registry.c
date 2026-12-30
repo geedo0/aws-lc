@@ -26,6 +26,8 @@
 // |fips_property_definition| is given to every algorithm AWS-LC can approve;
 // a row AWS-LC can never approve uses AWSLC_PROV_PROPERTIES directly.
 #define AWSLC_PROV_DIGESTS(fips_property_definition)                           \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_SHA1, fips_property_definition,              \
+                 sha1, "AWS-LC SHA1 implementation")                           \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_SHA2_224, fips_property_definition,          \
                  sha224, "AWS-LC SHA2-224 implementation")                     \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_SHA2_256, fips_property_definition,          \

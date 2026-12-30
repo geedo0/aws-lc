@@ -134,6 +134,7 @@ struct MdSpec {
 };
 
 constexpr MdSpec kMds[] = {
+    {"SHA1", 1},
     {"SHA3-224", 1},
     {"SHA3-256", 1},
     {"SHA3-384", 1},
@@ -192,6 +193,29 @@ TEST_P(MdTest, ReportsFipsApproval) {
   ASSERT_TRUE(EVP_DigestInit_ex(ctx.get(), md.get(), nullptr));
   ASSERT_TRUE(EVP_DigestFinal_ex(ctx.get(), digest, nullptr));
   EXPECT_EQ(approved, FipsIndicator(ctx.get()));
+}
+
+// Default answers ssl3-ms with the SSL 3.0 handshake hash instead of a plain
+// SHA-1. libssl sets it after the handshake messages; init takes it too.
+TEST_F(ProviderTest, Sha1RefusesSsl3MasterSecret) {
+  MdPtr md(EVP_MD_fetch(libctx(), "SHA1", kRequireAwslc));
+  MdCtxPtr ctx(EVP_MD_CTX_new());
+  ASSERT_TRUE(md);
+  ASSERT_TRUE(ctx);
+  unsigned char secret[48] = {0};
+  const OSSL_PARAM params[] = {
+      OSSL_PARAM_construct_octet_string(OSSL_DIGEST_PARAM_SSL3_MS, secret,
+                                        sizeof(secret)),
+      OSSL_PARAM_construct_end()};
+
+  EXPECT_FALSE(EVP_DigestInit_ex2(ctx.get(), md.get(), params));
+  const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_EQ((unsigned long)AWSLC_PROV_R_INVALID_PARAMETER, ours[0].reason());
+  EXPECT_EQ(OSSL_DIGEST_PARAM_SSL3_MS, ours[0].data);
+
+  ASSERT_TRUE(EVP_DigestInit_ex(ctx.get(), md.get(), nullptr));
+  EXPECT_FALSE(EVP_MD_CTX_set_params(ctx.get(), params));
 }
 
 class MdSlotsTest : public ProviderTest {

@@ -130,12 +130,18 @@ void awslc_prov_md_copyctx(void *outctx, void *inctx) {
 
 // The init params are forwarded signature-operation params, not a digest-scoped
 // array. No digest can honor keys such as pad-mode or saltlen, so ignore them.
+// ssl3-ms is the exception: it asks SHA-1 for the SSL 3.0 handshake hash, which
+// AWS-LC lacks, and ignoring it would return a plain SHA-1 in its place.
 int awslc_prov_md_init_op(void *dctx, const OSSL_PARAM params[]) {
   AWSLC_PROV_MD_CTX *ctx = (AWSLC_PROV_MD_CTX *)dctx;
   AWSLC_PROV_CALL call;
 
-  (void)params;
   if (ctx == NULL) {
+    return 0;
+  }
+  if (OSSL_PARAM_locate_const(params, OSSL_DIGEST_PARAM_SSL3_MS) != NULL) {
+    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                           OSSL_DIGEST_PARAM_SSL3_MS);
     return 0;
   }
   ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
