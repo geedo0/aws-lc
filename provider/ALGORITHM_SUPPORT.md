@@ -45,7 +45,9 @@ None yet.
 
 ## Message Authentication Codes (`OSSL_OP_MAC`)
 
-None yet.
+| Family | Variants |
+|---|---|
+| HMAC | `HMAC` |
 
 ## Random Number Generators (`OSSL_OP_RAND`)
 
