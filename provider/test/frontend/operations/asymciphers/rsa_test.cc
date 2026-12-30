@@ -288,6 +288,27 @@ TEST_F(RsaAsymCipherTest, RefusesToTurnOnImplicitRejection) {
   EXPECT_EQ(0u, value);
 }
 
+// The label is a string of known length. A NULL one must not be read, and a
+// pointer to one is refused rather than followed.
+TEST_F(RsaAsymCipherTest, RefusesLabelWithoutData) {
+  PkeyPtr key = Decode();
+  ASSERT_TRUE(key);
+  PkeyCtxPtr ctx = Init(key.get(), kRequireAwslc, true, {});
+  ASSERT_TRUE(ctx);
+
+  for (const OSSL_PARAM &label :
+       {OSSL_PARAM_construct_octet_string(OSSL_ASYM_CIPHER_PARAM_OAEP_LABEL,
+                                          nullptr, 5),
+        OSSL_PARAM_construct_octet_ptr(OSSL_ASYM_CIPHER_PARAM_OAEP_LABEL,
+                                       nullptr, 5)}) {
+    const OSSL_PARAM params[] = {label, OSSL_PARAM_construct_end()};
+    EXPECT_FALSE(EVP_PKEY_CTX_set_params(ctx.get(), params));
+    const std::vector<ErrorRecord> refused = ProviderErrors(DrainErrors());
+    ASSERT_EQ(1u, refused.size());
+    EXPECT_EQ(OSSL_ASYM_CIPHER_PARAM_OAEP_LABEL, refused[0].data);
+  }
+}
+
 // Every defect gives a fresh random premaster secret in place of the real one,
 // and is otherwise a success.
 TEST_F(RsaAsymCipherTest, HidesDefectsInTlsPremaster) {

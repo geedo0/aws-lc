@@ -192,8 +192,6 @@ static int awslc_prov_rsa_asym_cipher_read_params(
     const AWSLC_PROV_CTX *provctx, const OSSL_PARAM params[],
     AWSLC_PROV_RSA_CRYPT_PARAMS *settings) {
   const OSSL_PARAM *p = NULL;
-  const void *label = NULL;
-  size_t label_len = 0;
   unsigned int implicit_rejection = 0;
 
   p = OSSL_PARAM_locate_const(params, OSSL_ASYM_CIPHER_PARAM_PAD_MODE);
@@ -237,13 +235,15 @@ static int awslc_prov_rsa_asym_cipher_read_params(
   if (p == NULL) {
     return 1;
   }
-  // OpenSSL passes on a NULL label with whatever length the caller gave it.
-  if (!OSSL_PARAM_get_octet_string_ptr(p, &label, &label_len) ||
-      (label == NULL && label_len > 0)) {
+  // OpenSSL passes on a NULL label with whatever length the caller gave it, and
+  // its OSSL_PARAM_get_octet_string_ptr crashes on an OSSL_PARAM_OCTET_PTR with
+  // NULL data.
+  if (p->data_type != OSSL_PARAM_OCTET_STRING ||
+      (p->data == NULL && p->data_size > 0)) {
     AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, p->key);
     return 0;
   }
-  return awslc_prov_rsa_asym_cipher_copy_label(provctx, label, label_len,
+  return awslc_prov_rsa_asym_cipher_copy_label(provctx, p->data, p->data_size,
                                                settings);
 }
 
