@@ -54,6 +54,7 @@ constexpr ReachabilityCell kReachabilityCells[] = {
     {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_768},
     {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_1024},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_RSA},
+    {OSSL_OP_ASYM_CIPHER, AWSLC_PROV_NAMES_RSA},
 };
 
 std::vector<std::string> SplitNames(const std::string &names) {
@@ -205,6 +206,16 @@ TEST_P(ReachabilityTest, ResolvesUnderEveryAdvertisedName) {
         EXPECT_STREQ(kProviderName,
                      OSSL_PROVIDER_get0_name(EVP_KEM_get0_provider(kem)));
         EVP_KEM_free(kem);
+        break;
+      }
+      case OSSL_OP_ASYM_CIPHER: {
+        EVP_ASYM_CIPHER *cipher =
+            EVP_ASYM_CIPHER_fetch(libctx(), name.c_str(), kRequireAwslc);
+        ASSERT_NE(nullptr, cipher)
+            << "advertised name '" << name << "' did not resolve";
+        EXPECT_STREQ(kProviderName, OSSL_PROVIDER_get0_name(
+                                        EVP_ASYM_CIPHER_get0_provider(cipher)));
+        EVP_ASYM_CIPHER_free(cipher);
         break;
       }
       default:

@@ -91,6 +91,10 @@ typedef enum {
   AWSLC_PROV_RSA_PADDING_PKCS1 = 1,
   AWSLC_PROV_RSA_PADDING_NONE,
   AWSLC_PROV_RSA_PADDING_PSS,
+  AWSLC_PROV_RSA_PADDING_OAEP,
+  // Decryption only: PKCS#1 v1.5 around the premaster secret of a TLS RSA key
+  // exchange.
+  AWSLC_PROV_RSA_PADDING_TLS_PREMASTER,
 } AWSLC_PROV_RSA_PADDING;
 
 // The special PSS salt lengths. Any non-negative value is an exact length.
@@ -169,6 +173,47 @@ int awslc_prov_rsa_sig_verify(void *sig, const unsigned char *in, size_t in_len,
 int awslc_prov_rsa_sig_verify_recover(void *sig, unsigned char *out,
                                       size_t *out_len, size_t out_size,
                                       const unsigned char *in, size_t in_len);
+
+// RFC 8017 appendix A.2.1's default OAEP digest.
+#define AWSLC_PROV_RSA_OAEP_DEFAULT_DIGEST "SHA1"
+
+// The length of a TLS RSA premaster secret, RFC 5246 section 7.4.7.1.
+#define AWSLC_PROV_TLS_PREMASTER_SIZE 48
+
+// How to encrypt or decrypt. A field its padding does not use is ignored.
+typedef struct {
+  AWSLC_PROV_RSA_PADDING padding;
+  // OAEP, which requires |oaep_digest|. A NULL |mgf1_digest| is the same
+  // digest.
+  const char *oaep_digest;
+  const char *mgf1_digest;
+  unsigned char *oaep_label;
+  size_t oaep_label_len;
+  // TLS_PREMASTER. The version the ClientHello offered, which the premaster
+  // secret must carry. A non-zero |tls_negotiated_version| is accepted too.
+  unsigned tls_client_version;
+  unsigned tls_negotiated_version;
+} AWSLC_PROV_RSA_CRYPT_PARAMS;
+
+// Whether AWS-LC encrypts to, or decrypts with, a key of |rsa|'s type, which
+// is RSA-PSS when |pss_key|.
+int awslc_prov_be_rsa_crypt_supported(void *rsa, int pss_key, int encrypting);
+
+// A NULL |out| sets |*out_len| to the most either writes. On failure
+// |*out_len| is unchanged.
+int awslc_prov_be_rsa_encrypt(void *rsa,
+                              const AWSLC_PROV_RSA_CRYPT_PARAMS *params,
+                              unsigned char *out, size_t *out_len,
+                              size_t out_size, const unsigned char *in,
+                              size_t in_len);
+// With TLS_PREMASTER |out_size| must be at least AWSLC_PROV_TLS_PREMASTER_SIZE,
+// and a premaster secret with bad padding or a wrong version succeeds with a
+// random one in its place. Nothing else, timing included, tells the two apart.
+int awslc_prov_be_rsa_decrypt(void *rsa,
+                              const AWSLC_PROV_RSA_CRYPT_PARAMS *params,
+                              unsigned char *out, size_t *out_len,
+                              size_t out_size, const unsigned char *in,
+                              size_t in_len);
 
 #if defined(__cplusplus)
 }  // extern "C"

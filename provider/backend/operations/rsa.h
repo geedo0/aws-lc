@@ -20,6 +20,10 @@ extern "C" {
 int awslc_prov_rsa_marshal_pss_params(CBB *cbb, const EVP_MD *md,
                                       const EVP_MD *mgf1_md, int64_t saltlen);
 
+// A new EVP_PKEY holding its own reference to |rsa|, of type EVP_PKEY_RSA_PSS
+// when |pss_key| and EVP_PKEY_RSA otherwise.
+EVP_PKEY *awslc_prov_rsa_pkey_new(RSA *rsa, int pss_key);
+
 #if defined(__cplusplus)
 }  // extern "C"
 #endif

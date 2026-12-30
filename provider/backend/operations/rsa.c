@@ -3,8 +3,10 @@
 
 #include <openssl/bytestring.h>
 #include <openssl/digest.h>
+#include <openssl/evp.h>
 #include <openssl/nid.h>
 #include <openssl/obj.h>
+#include <openssl/rsa.h>
 
 #include "backend/operations/rsa.h"
 #include "boundary/operations/rsa.h"
@@ -48,4 +50,19 @@ int awslc_prov_rsa_marshal_pss_params(CBB *cbb, const EVP_MD *md,
     return 0;
   }
   return CBB_flush(cbb);
+}
+
+EVP_PKEY *awslc_prov_rsa_pkey_new(RSA *rsa, int pss_key) {
+  EVP_PKEY *pkey = EVP_PKEY_new();
+
+  if (pkey == NULL || !RSA_up_ref(rsa)) {
+    EVP_PKEY_free(pkey);
+    return NULL;
+  }
+  if (!EVP_PKEY_assign(pkey, pss_key ? EVP_PKEY_RSA_PSS : EVP_PKEY_RSA, rsa)) {
+    RSA_free(rsa);
+    EVP_PKEY_free(pkey);
+    return NULL;
+  }
+  return pkey;
 }

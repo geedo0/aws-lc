@@ -8,7 +8,9 @@ $ openssl list -digest-algorithms -provider awslc
 
 ## Asymmetric Ciphers (`OSSL_OP_ASYM_CIPHER`)
 
-None yet.
+| Family | Variants |
+|---|---|
+| RSA | `RSA` |
 
 ## Ciphers (`OSSL_OP_CIPHER`)
 

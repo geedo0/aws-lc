@@ -4,21 +4,35 @@
 #ifndef AWSLC_PROVIDER_TEST_FRONTEND_OPERATIONS_RSA_TEST_H
 #define AWSLC_PROVIDER_TEST_FRONTEND_OPERATIONS_RSA_TEST_H
 
-// Helpers shared by the RSA key management and signature suites.
+// Helpers shared by the RSA suites.
 
 #include "test/test_fixture.h"
 
+#include <openssl/bio.h>
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
 #include <openssl/param_build.h>
+#include <openssl/pem.h>
 
 #include <map>
 #include <string>
+
+#include "test/rsa_test_key.h"
 
 namespace awslc_provider_test {
 
 class RsaTest : public ProviderTest {
  protected:
+  // kRsa2048Pem as a default-origin key, as every loaded key is.
+  PkeyPtr Decode() {
+    BioPtr bio(BIO_new_mem_buf(kRsa2048Pem, -1));
+    if (!bio) {
+      return nullptr;
+    }
+    return PkeyPtr(PEM_read_bio_PrivateKey_ex(
+        bio.get(), nullptr, nullptr, nullptr, libctx(), kRequireDefault));
+  }
+
   // |src|'s key pair plus |digests| and a non-negative |saltlen|, imported
   // into |type|'s key manager under |propq|.
   PkeyPtr CopyIntoType(const EVP_PKEY *src, const char *type, const char *propq,
