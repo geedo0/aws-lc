@@ -22,6 +22,7 @@ $ openssl list -digest-algorithms -provider awslc
 
 | Family | Variants |
 |---|---|
+| SHA-1 | `SHA1` |
 | SHA-2 | `SHA2-224`, `SHA2-256`, `SHA2-384`, `SHA2-512`, `SHA2-512/224`, `SHA2-512/256` |
 | SHA-3 | `SHA3-224`, `SHA3-256`, `SHA3-384`, `SHA3-512` |
 
