@@ -47,6 +47,7 @@ static const OSSL_PARAM awslc_prov_cipher_gettable_ctx[] = {
     OSSL_PARAM_END};
 
 static const OSSL_PARAM awslc_prov_cipher_settable_ctx[] = {
+    OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_KEYLEN, NULL),
     OSSL_PARAM_uint(OSSL_CIPHER_PARAM_PADDING, NULL), OSSL_PARAM_END};
 
 // Refused rather than dropped, because each asks for behavior this
@@ -132,7 +133,7 @@ int awslc_prov_cipher_get_params(OSSL_PARAM params[],
              awslc_prov_be_cipher_block_size(evp_cipher)) &&
          awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_AEAD, 0) &&
          awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_CUSTOM_IV,
-                                  0) &&
+                                  cipher->custom_iv) &&
          awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_CTS, 0) &&
          awslc_prov_param_set_int(NULL, params,
                                   OSSL_CIPHER_PARAM_TLS1_MULTIBLOCK, 0) &&
@@ -217,6 +218,22 @@ static int awslc_prov_cipher_refuse_params(const AWSLC_PROV_CIPHER_CTX *ctx,
   return 1;
 }
 
+// Every key length here is fixed. A caller that sets another has sized its key
+// buffer by it, and init reads the cipher's own length.
+static int awslc_prov_cipher_check_keylen(const AWSLC_PROV_CTX *provctx,
+                                          const OSSL_PARAM params[],
+                                          size_t key_len) {
+  const OSSL_PARAM *p =
+      OSSL_PARAM_locate_const(params, OSSL_CIPHER_PARAM_KEYLEN);
+  size_t keylen = 0;
+
+  if (p == NULL || (OSSL_PARAM_get_size_t(p, &keylen) && keylen == key_len)) {
+    return 1;
+  }
+  AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, p->key);
+  return 0;
+}
+
 static int awslc_prov_cipher_get_padding(const AWSLC_PROV_CIPHER_CTX *ctx,
                                          const OSSL_PARAM params[],
                                          const OSSL_PARAM **p, int *padding) {
@@ -245,6 +262,9 @@ int awslc_prov_cipher_set_ctx_params(void *vctx, const OSSL_PARAM params[]) {
     return 0;
   }
   if (!awslc_prov_cipher_refuse_params(ctx, params) ||
+      !awslc_prov_cipher_check_keylen(
+          ctx->provctx, params,
+          awslc_prov_be_cipher_key_length(ctx->cipher->evp_cipher())) ||
       !awslc_prov_cipher_get_padding(ctx, params, &pad_param, &padding)) {
     return 0;
   }
@@ -294,6 +314,8 @@ static int awslc_prov_cipher_init_op(AWSLC_PROV_CIPHER_CTX *ctx,
   }
 
   if (!awslc_prov_cipher_refuse_params(ctx, params) ||
+      !awslc_prov_cipher_check_keylen(
+          ctx->provctx, params, awslc_prov_be_cipher_key_length(evp_cipher)) ||
       !awslc_prov_cipher_get_padding(ctx, params, &pad_param, &padding)) {
     return 0;
   }

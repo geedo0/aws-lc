@@ -247,3 +247,24 @@ static int awslc_prov_aes_256_ctr_get_params(OSSL_PARAM params[]) {
 }
 
 AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_ctr);
+
+// AES-256-XTS
+
+static const AWSLC_PROV_CIPHER awslc_prov_aes_256_xts = {
+    .name = "AES-256-XTS",
+    .evp_cipher = awslc_prov_be_aes_256_xts_evp_cipher,
+    .mode = EVP_CIPH_XTS_MODE,
+    .custom_iv = 1,
+};
+
+AWSLC_PROV_DECLARE_CIPHER_SLOTS(aes_256_xts);
+
+static void *awslc_prov_aes_256_xts_newctx(void *provctx) {
+  return awslc_prov_cipher_newctx(provctx, &awslc_prov_aes_256_xts);
+}
+
+static int awslc_prov_aes_256_xts_get_params(OSSL_PARAM params[]) {
+  return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_xts);
+}
+
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_xts);

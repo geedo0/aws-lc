@@ -22,6 +22,8 @@ typedef struct {
   const void *(*evp_cipher)(void);
   // OpenSSL's EVP_CIPH_*_MODE, which AWS-LC numbers differently past CTR.
   unsigned int mode;
+  // Whether OpenSSL reports EVP_CIPH_CUSTOM_IV for the mode.
+  int custom_iv;
 } AWSLC_PROV_CIPHER;
 
 void *awslc_prov_cipher_newctx(void *provctx, const AWSLC_PROV_CIPHER *cipher);
@@ -90,6 +92,7 @@ AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_cfb);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_128_ctr);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_192_ctr);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_ctr);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_xts);
 
 #if defined(__cplusplus)
 }  // extern "C"

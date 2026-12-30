@@ -71,13 +71,15 @@ TEST_F(CipherTest, DeclaresParams) {
                 OSSL_CIPHER_PARAM_UPDATED_IV, OSSL_CIPHER_PARAM_NUM,
                 OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR}),
             Names(EVP_CIPHER_gettable_ctx_params(cipher.get())));
-  EXPECT_EQ((std::set<std::string>{OSSL_CIPHER_PARAM_PADDING}),
+  EXPECT_EQ((std::set<std::string>{OSSL_CIPHER_PARAM_KEYLEN,
+                                   OSSL_CIPHER_PARAM_PADDING}),
             Names(EVP_CIPHER_settable_ctx_params(cipher.get())));
 }
 
 // Each asks for behavior the provider lacks, so dropping one would change the
 // result silently. libssl sets tls-version and tls-mac-size on every CBC
-// record cipher.
+// record cipher, and a caller that shortens the key length passes a key buffer
+// of that length.
 TEST_F(CipherTest, RefusesParametersItCannotHonor) {
   CipherPtr cipher = Fetch(kRequireAwslc);
   ASSERT_TRUE(cipher);
@@ -85,12 +87,14 @@ TEST_F(CipherTest, RefusesParametersItCannotHonor) {
   size_t mac_size = 20;
   unsigned char mac[20] = {0};
   unsigned int num = 3;
+  size_t keylen = 8;
   const OSSL_PARAM kRefused[] = {
       OSSL_PARAM_construct_uint(OSSL_CIPHER_PARAM_TLS_VERSION, &version),
       OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_TLS_MAC_SIZE, &mac_size),
       OSSL_PARAM_construct_octet_string(OSSL_CIPHER_PARAM_TLS_MAC, mac,
                                         sizeof(mac)),
       OSSL_PARAM_construct_uint(OSSL_CIPHER_PARAM_NUM, &num),
+      OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_KEYLEN, &keylen),
   };
   for (const OSSL_PARAM &refused : kRefused) {
     SCOPED_TRACE(refused.key);

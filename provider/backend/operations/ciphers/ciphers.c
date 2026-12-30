@@ -227,6 +227,7 @@ int awslc_prov_be_cipher_update(void *ctx, unsigned char *out, size_t *out_len,
     int len = 0;
 
     if (!EVP_CipherUpdate(&state->evp, out + written, &len, in, (int)chunk)) {
+      *out_len = written;
       return 0;
     }
     written += (size_t)len;
@@ -289,5 +290,9 @@ int awslc_prov_be_cipher_cipher(void *ctx, unsigned char *out, size_t *out_len,
   if (out_size < in_len || (out == NULL && in_len != 0)) {
     return 0;
   }
-  return EVP_Cipher(&state->evp, out, in, in_len) != 0;
+  if (!EVP_Cipher(&state->evp, out, in, in_len)) {
+    *out_len = 0;
+    return 0;
+  }
+  return 1;
 }
