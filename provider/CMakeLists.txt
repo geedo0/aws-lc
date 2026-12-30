@@ -50,6 +50,7 @@ add_library(awslc_provider_front OBJECT
   frontend/operations/ciphers/aes_wrap.c
   frontend/operations/ciphers/ciphers.c
   frontend/operations/digests/digests.c
+  frontend/operations/digests/md5.c
   frontend/operations/digests/sha1.c
   frontend/operations/digests/sha2.c
   frontend/operations/digests/sha3.c
@@ -79,6 +80,7 @@ add_library(awslc_provider_back OBJECT
   backend/operations/ciphers/aes_wrap.c
   backend/operations/ciphers/ciphers.c
   backend/operations/digests/digests.c
+  backend/operations/digests/md5.c
   backend/operations/digests/sha1.c
   backend/operations/digests/sha2.c
   backend/operations/digests/sha3.c

@@ -119,6 +119,9 @@ OSSL_FUNC_digest_get_ctx_params_fn awslc_prov_md_get_ctx_params;
 #define AWSLC_PROV_DECLARE_DIGEST_TABLE(algorithm) \
   extern const OSSL_DISPATCH awslc_prov_##algorithm##_functions[]
 
+// frontend/operations/digests/md5.c
+AWSLC_PROV_DECLARE_DIGEST_TABLE(md5);
+
 // frontend/operations/digests/sha1.c
 AWSLC_PROV_DECLARE_DIGEST_TABLE(sha1);
 
