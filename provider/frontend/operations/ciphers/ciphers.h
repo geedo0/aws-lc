@@ -5,7 +5,8 @@
 #define AWSLC_PROVIDER_FRONTEND_OPERATIONS_CIPHERS_CIPHERS_H
 
 // The frontend contract for the cipher operation: one generic implementation
-// over boundary/ciphers.h, driven by a per-algorithm AWSLC_PROV_CIPHER row.
+// over boundary/ciphers.h, driven by a per-algorithm AWSLC_PROV_CIPHER row. The
+// AEAD ciphers share the rows and get_params, and take the rest from aead.h.
 
 #include <openssl/core_dispatch.h>
 
@@ -26,6 +27,7 @@ typedef struct {
   unsigned int mode;
   // Whether OpenSSL reports EVP_CIPH_CUSTOM_IV for the mode.
   int custom_iv;
+  int aead;
 } AWSLC_PROV_CIPHER;
 
 void *awslc_prov_cipher_newctx(void *provctx, const AWSLC_PROV_CIPHER *cipher);
@@ -48,12 +50,13 @@ OSSL_FUNC_cipher_settable_ctx_params_fn awslc_prov_cipher_settable_ctx_params;
 // Shared with the families that bring their own slots.
 
 // Answers every param in awslc_prov_cipher_gettable_params, for a cipher that
-// is neither an AEAD nor CTS.
+// is not CTS.
 int awslc_prov_cipher_report_params(OSSL_PARAM params[], unsigned int mode,
                                     size_t key_len, size_t iv_len,
-                                    size_t block_size, int custom_iv);
+                                    size_t block_size, int custom_iv, int aead);
 
-// Answers |key| in |params| with |iv|, by copy or by pointer as the param asks.
+// Answers |key|, if requested, with the |iv_len| bytes at |iv|, raising when
+// there is no IV. Takes both parameter types that EVP reads an IV through.
 int awslc_prov_cipher_set_iv_param(const AWSLC_PROV_CTX *provctx,
                                    OSSL_PARAM params[], const char *key,
                                    const unsigned char *iv, size_t iv_len);
@@ -121,6 +124,10 @@ AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_wrap);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_128_wrap_pad);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_192_wrap_pad);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_wrap_pad);
+
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_128_gcm);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_192_gcm);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_gcm);
 
 #if defined(__cplusplus)
 }  // extern "C"

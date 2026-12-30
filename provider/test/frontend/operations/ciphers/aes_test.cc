@@ -105,52 +105,13 @@ TEST_P(AesTest, EncryptsAndDecryptsKnownAnswer) {
   EXPECT_EQ(0ul, ERR_peek_error());
 }
 
-// Everything libcrypto copies into the fetched EVP_CIPHER, which consumers
-// read without asking the provider again.
 TEST_P(AesTest, ReportsParametersLikeDefault) {
   CipherPtr ours = Fetch(kRequireAwslc);
   CipherPtr theirs = Fetch(kRequireDefault);
   ASSERT_TRUE(ours);
   ASSERT_TRUE(theirs);
 
-  struct Report {
-    unsigned int mode = 0;
-    size_t keylen = 0, ivlen = 0, blocksize = 0;
-    int aead = -1, custom_iv = -1, cts = -1, multiblock = -1, rand_key = -1;
-  };
-  auto report = [](EVP_CIPHER *cipher, Report *out) {
-    OSSL_PARAM params[] = {
-        OSSL_PARAM_construct_uint(OSSL_CIPHER_PARAM_MODE, &out->mode),
-        OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_KEYLEN, &out->keylen),
-        OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_IVLEN, &out->ivlen),
-        OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_BLOCK_SIZE,
-                                    &out->blocksize),
-        OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_AEAD, &out->aead),
-        OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_CUSTOM_IV, &out->custom_iv),
-        OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_CTS, &out->cts),
-        OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_TLS1_MULTIBLOCK,
-                                 &out->multiblock),
-        OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_HAS_RAND_KEY,
-                                 &out->rand_key),
-        OSSL_PARAM_construct_end()};
-    return EVP_CIPHER_get_params(cipher, params);
-  };
-  Report mine, default_report;
-  ASSERT_TRUE(report(ours.get(), &mine));
-  ASSERT_TRUE(report(theirs.get(), &default_report));
-  EXPECT_EQ(default_report.mode, mine.mode);
-  EXPECT_EQ(default_report.keylen, mine.keylen);
-  EXPECT_EQ(default_report.ivlen, mine.ivlen);
-  EXPECT_EQ(default_report.blocksize, mine.blocksize);
-  EXPECT_EQ(default_report.aead, mine.aead);
-  EXPECT_EQ(default_report.custom_iv, mine.custom_iv);
-  EXPECT_EQ(default_report.cts, mine.cts);
-  EXPECT_EQ(default_report.multiblock, mine.multiblock);
-  EXPECT_EQ(default_report.rand_key, mine.rand_key);
-  EXPECT_EQ(EVP_CIPHER_get_flags(theirs.get()),
-            EVP_CIPHER_get_flags(ours.get()));
-  EXPECT_EQ(Names(EVP_CIPHER_gettable_params(theirs.get())),
-            Names(EVP_CIPHER_gettable_params(ours.get())));
+  ExpectReportsLike(theirs.get(), ours.get());
 }
 
 std::string CaseName(const testing::TestParamInfo<AesCase> &info) {

@@ -92,7 +92,7 @@ static int awslc_prov_aes_wrap_get_params(OSSL_PARAM params[],
   return awslc_prov_cipher_report_params(params, EVP_CIPH_WRAP_MODE,
                                          wrap->key_len, wrap->iv_len,
                                          AWSLC_PROV_AES_WRAP_BLOCK_LEN,
-                                         /*custom_iv=*/1);
+                                         /*custom_iv=*/1, /*aead=*/0);
 }
 
 static int awslc_prov_aes_wrap_get_ctx_params(void *vctx, OSSL_PARAM params[]) {

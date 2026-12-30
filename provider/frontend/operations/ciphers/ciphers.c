@@ -123,12 +123,14 @@ int awslc_prov_cipher_get_params(OSSL_PARAM params[],
   return awslc_prov_cipher_report_params(
       params, cipher->mode, awslc_prov_be_cipher_key_length(evp_cipher),
       awslc_prov_be_cipher_iv_length(evp_cipher),
-      awslc_prov_be_cipher_block_size(evp_cipher), cipher->custom_iv);
+      awslc_prov_be_cipher_block_size(evp_cipher),
+      cipher->custom_iv || cipher->aead, cipher->aead);
 }
 
 int awslc_prov_cipher_report_params(OSSL_PARAM params[], unsigned int mode,
                                     size_t key_len, size_t iv_len,
-                                    size_t block_size, int custom_iv) {
+                                    size_t block_size, int custom_iv,
+                                    int aead) {
   return awslc_prov_param_set_uint(NULL, params, OSSL_CIPHER_PARAM_MODE,
                                    mode) &&
          awslc_prov_param_set_size_t(NULL, params, OSSL_CIPHER_PARAM_KEYLEN,
@@ -137,7 +139,7 @@ int awslc_prov_cipher_report_params(OSSL_PARAM params[], unsigned int mode,
                                      iv_len) &&
          awslc_prov_param_set_size_t(NULL, params, OSSL_CIPHER_PARAM_BLOCK_SIZE,
                                      block_size) &&
-         awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_AEAD, 0) &&
+         awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_AEAD, aead) &&
          awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_CUSTOM_IV,
                                   custom_iv) &&
          awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_CTS, 0) &&

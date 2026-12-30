@@ -46,6 +46,10 @@ int awslc_prov_be_aes_wrap_pad(const unsigned char *key, size_t key_len,
                                size_t out_size, const unsigned char *in,
                                size_t in_len);
 
+AWSLC_PROV_DECLARE_CIPHER_BACKEND(aes_128_gcm);
+AWSLC_PROV_DECLARE_CIPHER_BACKEND(aes_192_gcm);
+AWSLC_PROV_DECLARE_CIPHER_BACKEND(aes_256_gcm);
+
 #if defined(__cplusplus)
 }  // extern "C"
 #endif

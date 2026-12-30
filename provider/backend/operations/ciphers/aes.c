@@ -56,3 +56,15 @@ const void *awslc_prov_be_aes_256_ctr_evp_cipher(void) {
 const void *awslc_prov_be_aes_256_xts_evp_cipher(void) {
   return EVP_aes_256_xts();
 }
+
+const void *awslc_prov_be_aes_128_gcm_evp_cipher(void) {
+  return EVP_aes_128_gcm();
+}
+
+const void *awslc_prov_be_aes_192_gcm_evp_cipher(void) {
+  return EVP_aes_192_gcm();
+}
+
+const void *awslc_prov_be_aes_256_gcm_evp_cipher(void) {
+  return EVP_aes_256_gcm();
+}
