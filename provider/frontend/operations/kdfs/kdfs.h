@@ -91,6 +91,7 @@ int awslc_prov_kdf_input_append(const AWSLC_PROV_CTX *provctx,
 
 // frontend/operations/kdfs/hkdf.c
 AWSLC_PROV_DECLARE_KDF_TABLE(hkdf);
+AWSLC_PROV_DECLARE_KDF_TABLE(tls13_kdf);
 
 #if defined(__cplusplus)
 }  // extern "C"

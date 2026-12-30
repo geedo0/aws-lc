@@ -17,6 +17,7 @@ namespace awslc_provider_test {
 namespace {
 
 constexpr char kHkdf[] = "HKDF";
+constexpr char kTls13Kdf[] = "TLS13-KDF";
 constexpr char kKey[] = "input keying material";
 constexpr char kSalt[] = "salt";
 
@@ -25,6 +26,7 @@ constexpr int kAwslcLibHkdf = 31;
 constexpr int kAwslcHkdfOutputTooLarge = 100;
 
 using HkdfTest = KdfTest;
+using Tls13KdfTest = KdfTest;
 
 KdfParams Inputs() {
   return KdfParams()
@@ -209,6 +211,139 @@ TEST_F(HkdfTest, ReportsFipsIndicatorByMode) {
   for (const auto &test : kCases) {
     SCOPED_TRACE(test.description);
     EVP_KDF_CTX_reset(ctx.get());
+    UnapprovedCallCounter unapproved(libctx());
+    KdfParams params = test.params;
+    ASSERT_FALSE(Derive(ctx.get(), params.get(), 32).empty());
+    EXPECT_EQ(kFipsBuild && test.approved, FipsIndicator(ctx.get()));
+    EXPECT_EQ(kFipsBuild && !test.approved, unapproved.count());
+  }
+}
+
+// The params libssl sets on every TLS 1.3 derivation.
+KdfParams Tls13Inputs(int mode, const char *digest = "SHA2-256") {
+  return KdfParams()
+      .Int(OSSL_KDF_PARAM_MODE, mode)
+      .Utf8(OSSL_KDF_PARAM_DIGEST, digest)
+      .Octets(OSSL_KDF_PARAM_PREFIX, "tls13 ")
+      .Octets(OSSL_KDF_PARAM_LABEL, "derived");
+}
+KdfParams Tls13Expand(const char *digest = "SHA2-256") {
+  return Tls13Inputs(EVP_KDF_HKDF_MODE_EXPAND_ONLY, digest)
+      .Octets(OSSL_KDF_PARAM_KEY, kKey);
+}
+KdfParams Tls13Extract() { return Tls13Inputs(EVP_KDF_HKDF_MODE_EXTRACT_ONLY); }
+
+TEST_F(Tls13KdfTest, DeclaresParams) {
+  KdfPtr kdf = Fetch(kTls13Kdf, kRequireAwslc);
+  ASSERT_TRUE(kdf);
+  EXPECT_EQ((std::set<std::string>{OSSL_KDF_PARAM_SIZE, OSSL_KDF_PARAM_INFO,
+                                   OSSL_KDF_PARAM_FIPS_APPROVED_INDICATOR}),
+            Names(EVP_KDF_gettable_ctx_params(kdf.get())));
+  EXPECT_EQ(
+      (std::set<std::string>{OSSL_KDF_PARAM_MODE, OSSL_KDF_PARAM_PROPERTIES,
+                             OSSL_KDF_PARAM_DIGEST, OSSL_KDF_PARAM_KEY,
+                             OSSL_KDF_PARAM_SALT, OSSL_KDF_PARAM_PREFIX,
+                             OSSL_KDF_PARAM_LABEL, OSSL_KDF_PARAM_DATA}),
+      Names(EVP_KDF_settable_ctx_params(kdf.get())));
+}
+
+// The shapes libssl derives with. An extraction without a key or a previous
+// secret uses the key schedule's zero value for it.
+TEST_F(Tls13KdfTest, MatchesDefault) {
+  const struct {
+    const char *description;
+    KdfParams params;
+  } kCases[] = {
+      {"traffic secret", Tls13Expand().Octets(OSSL_KDF_PARAM_DATA, "hash")},
+      {"traffic key", Tls13Expand()},
+      {"early secret", Tls13Extract()},
+      {"early secret from a PSK",
+       Tls13Extract().Octets(OSSL_KDF_PARAM_KEY, kKey)},
+      {"handshake secret", Tls13Extract()
+                               .Octets(OSSL_KDF_PARAM_KEY, kKey)
+                               .Octets(OSSL_KDF_PARAM_SALT, "previous")},
+      {"master secret", Tls13Extract().Octets(OSSL_KDF_PARAM_SALT, "previous")},
+  };
+  for (const auto &test : kCases) {
+    SCOPED_TRACE(test.description);
+    const Bytes expected = Derive(kTls13Kdf, kRequireDefault, test.params, 32);
+    ASSERT_FALSE(expected.empty());
+    EXPECT_EQ(expected, Derive(kTls13Kdf, kRequireAwslc, test.params, 32));
+    EXPECT_EQ(0ul, ERR_peek_error());
+  }
+}
+
+// Inputs last until reset, except |data|, which the next set forgets.
+TEST_F(Tls13KdfTest, HoldsInputsLikeDefault) {
+  const auto run = [&](const char *propq) -> std::vector<Bytes> {
+    KdfCtxPtr ctx = NewCtx(kTls13Kdf, propq);
+    if (!ctx || !EVP_KDF_CTX_set_params(
+                    ctx.get(),
+                    Tls13Expand().Octets(OSSL_KDF_PARAM_DATA, "hash").get())) {
+      return {};
+    }
+    KdfCtxPtr copy(EVP_KDF_CTX_dup(ctx.get()));
+    if (!copy) {
+      return {};
+    }
+    std::vector<Bytes> out;
+    out.push_back(Derive(copy.get(), nullptr, 32));
+    out.push_back(Derive(
+        ctx.get(), KdfParams().Octets(OSSL_KDF_PARAM_KEY, kKey).get(), 32));
+    EVP_KDF_CTX_reset(ctx.get());
+    // No label, so one kept across the reset would change the output.
+    out.push_back(
+        Derive(ctx.get(),
+               KdfParams()
+                   .Int(OSSL_KDF_PARAM_MODE, EVP_KDF_HKDF_MODE_EXPAND_ONLY)
+                   .Utf8(OSSL_KDF_PARAM_DIGEST, "SHA2-256")
+                   .Octets(OSSL_KDF_PARAM_KEY, kKey)
+                   .Octets(OSSL_KDF_PARAM_PREFIX, "tls13 ")
+                   .get(),
+               32));
+    return out;
+  };
+  const std::vector<Bytes> expected = run(kRequireDefault);
+  ASSERT_EQ(3u, expected.size());
+  EXPECT_EQ(3u, std::set<Bytes>(expected.begin(), expected.end()).size());
+  EXPECT_EQ(expected, run(kRequireAwslc));
+}
+
+// AWS-LC always writes "tls13 ", so any other prefix must fail instead of
+// deriving a different secret than the caller asked for.
+TEST_F(Tls13KdfTest, RefusesAnotherPrefix) {
+  KdfCtxPtr ctx = NewCtx(kTls13Kdf, kRequireAwslc);
+  ASSERT_TRUE(ctx);
+  ASSERT_FALSE(Derive(ctx.get(), Tls13Expand().get(), 32).empty());
+  EXPECT_TRUE(Derive(ctx.get(),
+                     KdfParams().Octets(OSSL_KDF_PARAM_PREFIX, "dtls13").get(),
+                     32)
+                  .empty());
+  const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_EQ((unsigned long)AWSLC_PROV_R_INVALID_PARAMETER, ours[0].reason());
+}
+
+// The handshake secret case runs an expansion AWS-LC approves inside an
+// extraction it does not.
+TEST_F(Tls13KdfTest, ReportsFipsIndicatorByMode) {
+  const struct {
+    const char *description;
+    KdfParams params;
+    int approved;
+  } kCases[] = {
+      {"expand, SHA2-256", Tls13Expand(), 1},
+      {"expand, SHA2-512", Tls13Expand("SHA2-512"), 0},
+      {"handshake secret",
+       Tls13Extract()
+           .Octets(OSSL_KDF_PARAM_KEY, kKey)
+           .Octets(OSSL_KDF_PARAM_SALT, "previous"),
+       0},
+  };
+  for (const auto &test : kCases) {
+    SCOPED_TRACE(test.description);
+    KdfCtxPtr ctx = NewCtx(kTls13Kdf, kRequireAwslc);
+    ASSERT_TRUE(ctx);
     UnapprovedCallCounter unapproved(libctx());
     KdfParams params = test.params;
     ASSERT_FALSE(Derive(ctx.get(), params.get(), 32).empty());
