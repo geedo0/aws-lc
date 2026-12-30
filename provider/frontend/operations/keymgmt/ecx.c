@@ -1,8 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0 OR ISC
 
-// Front side: the X25519 key manager's dispatch slots. AWS-LC derives every
-// key pair's public key, so a pair is consistent once built.
+// Front side: the X25519 and Ed25519 key managers' dispatch slots. AWS-LC
+// derives every key pair's public key, so a pair is consistent once built.
 
 #include <openssl/core_dispatch.h>
 #include <openssl/core_names.h>
@@ -18,13 +18,25 @@
 #include "frontend/provider.h"
 #include "frontend/utils.h"
 
-// The bits and security bits OpenSSL reports for X25519.
-#define AWSLC_PROV_X25519_BITS 253
-#define AWSLC_PROV_X25519_SECURITY_BITS 128
+// What OpenSSL reports for each key type. |max_size| is the length of the
+// operation's output.
+static const struct {
+  const char *name;
+  int bits;
+  int security_bits;
+  int max_size;
+} awslc_prov_ecx_key_info[AWSLC_PROV_ECX_TYPE_COUNT] = {
+    [AWSLC_PROV_ECX_X25519] = {AWSLC_PROV_X25519_NAME, 253, 128,
+                               AWSLC_PROV_ECX_KEY_LEN},
+    [AWSLC_PROV_ECX_ED25519] = {AWSLC_PROV_ED25519_NAME, 256, 128,
+                                AWSLC_PROV_ED25519_SIG_LEN},
+};
 
 typedef struct {
   AWSLC_PROV_CTX *provctx;
+  AWSLC_PROV_ECX_TYPE type;
   int selection;
+  int fips_approved;
 } AWSLC_PROV_ECX_GEN_CTX;
 
 static const OSSL_PARAM awslc_prov_ecx_key_types[] = {
@@ -40,19 +52,31 @@ static const OSSL_PARAM awslc_prov_x25519_gettable[] = {
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0),
     OSSL_PARAM_END};
 
+static const OSSL_PARAM awslc_prov_ed25519_gettable[] = {
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL),
+    OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_MANDATORY_DIGEST, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0),
+    OSSL_PARAM_END};
+
 static const OSSL_PARAM awslc_prov_x25519_settable[] = {
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
     OSSL_PARAM_END};
 
-static const OSSL_PARAM awslc_prov_ecx_gen_settable[] = {
+static const OSSL_PARAM awslc_prov_x25519_gen_settable[] = {
     OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0),
     OSSL_PARAM_END};
+
+static const OSSL_PARAM awslc_prov_ed25519_gen_settable[] = {OSSL_PARAM_END};
 
 static const OSSL_PARAM awslc_prov_ecx_gen_gettable[] = {
     OSSL_PARAM_int(OSSL_PKEY_PARAM_FIPS_APPROVED_INDICATOR, NULL),
     OSSL_PARAM_END};
 
 static OSSL_FUNC_keymgmt_new_fn awslc_prov_x25519_newdata;
+static OSSL_FUNC_keymgmt_new_fn awslc_prov_ed25519_newdata;
 static OSSL_FUNC_keymgmt_free_fn awslc_prov_ecx_freedata;
 static OSSL_FUNC_keymgmt_has_fn awslc_prov_ecx_has;
 static OSSL_FUNC_keymgmt_match_fn awslc_prov_ecx_match;
@@ -60,36 +84,52 @@ static OSSL_FUNC_keymgmt_validate_fn awslc_prov_ecx_validate;
 static OSSL_FUNC_keymgmt_import_fn awslc_prov_ecx_import;
 static OSSL_FUNC_keymgmt_import_types_fn awslc_prov_ecx_types;
 static OSSL_FUNC_keymgmt_export_fn awslc_prov_ecx_export;
-static OSSL_FUNC_keymgmt_get_params_fn awslc_prov_x25519_get_params;
+static OSSL_FUNC_keymgmt_get_params_fn awslc_prov_ecx_get_params;
 static OSSL_FUNC_keymgmt_gettable_params_fn awslc_prov_x25519_gettable_params;
+static OSSL_FUNC_keymgmt_gettable_params_fn awslc_prov_ed25519_gettable_params;
 static OSSL_FUNC_keymgmt_set_params_fn awslc_prov_x25519_set_params;
 static OSSL_FUNC_keymgmt_settable_params_fn awslc_prov_x25519_settable_params;
 static OSSL_FUNC_keymgmt_dup_fn awslc_prov_ecx_dup;
 static OSSL_FUNC_keymgmt_gen_init_fn awslc_prov_x25519_gen_init;
+static OSSL_FUNC_keymgmt_gen_init_fn awslc_prov_ed25519_gen_init;
 static OSSL_FUNC_keymgmt_gen_set_params_fn awslc_prov_ecx_gen_set_params;
 static OSSL_FUNC_keymgmt_gen_settable_params_fn
-    awslc_prov_ecx_gen_settable_params;
+    awslc_prov_x25519_gen_settable_params;
+static OSSL_FUNC_keymgmt_gen_settable_params_fn
+    awslc_prov_ed25519_gen_settable_params;
 static OSSL_FUNC_keymgmt_gen_get_params_fn awslc_prov_ecx_gen_get_params;
 static OSSL_FUNC_keymgmt_gen_gettable_params_fn
     awslc_prov_ecx_gen_gettable_params;
 static OSSL_FUNC_keymgmt_gen_fn awslc_prov_ecx_gen;
 static OSSL_FUNC_keymgmt_gen_cleanup_fn awslc_prov_ecx_gen_cleanup;
 
-static AWSLC_PROV_ECX_KEY *awslc_prov_ecx_key_new(AWSLC_PROV_CTX *provctx) {
+static const char *awslc_prov_ecx_name(AWSLC_PROV_ECX_TYPE type) {
+  return awslc_prov_ecx_key_info[type].name;
+}
+
+static AWSLC_PROV_ECX_KEY *awslc_prov_ecx_key_new(AWSLC_PROV_CTX *provctx,
+                                                  AWSLC_PROV_ECX_TYPE type) {
   AWSLC_PROV_ECX_KEY *key = NULL;
   AWSLC_PROV_CALL call;
 
   awslc_prov_call_begin(&call, provctx);
   key = awslc_prov_zalloc(sizeof(*key));
-  if (!AWSLC_PROV_CALL_END(&call, key != NULL, AWSLC_PROV_X25519_NAME)) {
+  if (!AWSLC_PROV_CALL_END(&call, key != NULL, awslc_prov_ecx_name(type))) {
     return NULL;
   }
   key->provctx = provctx;
+  key->type = type;
   return key;
 }
 
 static void *awslc_prov_x25519_newdata(void *provctx) {
-  return awslc_prov_ecx_key_new((AWSLC_PROV_CTX *)provctx);
+  return awslc_prov_ecx_key_new((AWSLC_PROV_CTX *)provctx,
+                                AWSLC_PROV_ECX_X25519);
+}
+
+static void *awslc_prov_ed25519_newdata(void *provctx) {
+  return awslc_prov_ecx_key_new((AWSLC_PROV_CTX *)provctx,
+                                AWSLC_PROV_ECX_ED25519);
 }
 
 static void awslc_prov_ecx_freedata(void *keydata) {
@@ -147,7 +187,7 @@ static int awslc_prov_ecx_validate(const void *keydata, int selection,
   }
   if (!awslc_prov_ecx_has(key, selection)) {
     AWSLC_PROV_ERROR_RAISE(key->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           AWSLC_PROV_X25519_NAME);
+                           awslc_prov_ecx_name(key->type));
     return 0;
   }
   return 1;
@@ -194,7 +234,7 @@ static int awslc_prov_ecx_import(void *keydata, int selection,
   // Keys are never amended, and nothing but key material can be imported.
   if ((selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0 || key->pkey != NULL) {
     AWSLC_PROV_ERROR_RAISE(key->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           AWSLC_PROV_X25519_NAME);
+                           awslc_prov_ecx_name(key->type));
     return 0;
   }
   // A public key alone is accepted under a private selection: OpenSSL's hybrid
@@ -208,14 +248,15 @@ static int awslc_prov_ecx_import(void *keydata, int selection,
   }
   if (priv == NULL && pub == NULL) {
     AWSLC_PROV_ERROR_RAISE(key->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           AWSLC_PROV_X25519_NAME);
+                           awslc_prov_ecx_name(key->type));
     return 0;
   }
 
   awslc_prov_call_begin(&call, key->provctx);
-  pkey = priv != NULL ? awslc_prov_be_ecx_new_private(priv, priv_len)
-                      : awslc_prov_be_ecx_new_public(pub, pub_len);
-  if (!AWSLC_PROV_CALL_END(&call, pkey != NULL, AWSLC_PROV_X25519_NAME)) {
+  pkey = priv != NULL ? awslc_prov_be_ecx_new_private(key->type, priv, priv_len)
+                      : awslc_prov_be_ecx_new_public(key->type, pub, pub_len);
+  if (!AWSLC_PROV_CALL_END(&call, pkey != NULL,
+                           awslc_prov_ecx_name(key->type))) {
     return 0;
   }
   // AWS-LC takes no caller's public key to compare with the one it derives, so
@@ -254,7 +295,7 @@ static int awslc_prov_ecx_export(void *keydata, int selection,
   if ((selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0 || key->pkey == NULL ||
       callback == NULL) {
     AWSLC_PROV_ERROR_RAISE(key->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           AWSLC_PROV_X25519_NAME);
+                           awslc_prov_ecx_name(key->type));
     return 0;
   }
 
@@ -282,19 +323,25 @@ static int awslc_prov_ecx_export(void *keydata, int selection,
   return ok;
 }
 
-static int awslc_prov_x25519_get_params(void *keydata, OSSL_PARAM params[]) {
+static int awslc_prov_ecx_get_params(void *keydata, OSSL_PARAM params[]) {
   const AWSLC_PROV_ECX_KEY *key = (const AWSLC_PROV_ECX_KEY *)keydata;
 
   if (key == NULL) {
     return 0;
   }
   if (!awslc_prov_param_set_int(key->provctx, params, OSSL_PKEY_PARAM_BITS,
-                                AWSLC_PROV_X25519_BITS) ||
-      !awslc_prov_param_set_int(key->provctx, params,
-                                OSSL_PKEY_PARAM_SECURITY_BITS,
-                                AWSLC_PROV_X25519_SECURITY_BITS) ||
+                                awslc_prov_ecx_key_info[key->type].bits) ||
+      !awslc_prov_param_set_int(
+          key->provctx, params, OSSL_PKEY_PARAM_SECURITY_BITS,
+          awslc_prov_ecx_key_info[key->type].security_bits) ||
       !awslc_prov_param_set_int(key->provctx, params, OSSL_PKEY_PARAM_MAX_SIZE,
-                                AWSLC_PROV_ECX_KEY_LEN)) {
+                                awslc_prov_ecx_key_info[key->type].max_size)) {
+    return 0;
+  }
+  // An empty mandatory digest tells libcrypto that naming one is an error.
+  if (key->type == AWSLC_PROV_ECX_ED25519 &&
+      !awslc_prov_param_set_utf8_string(key->provctx, params,
+                                        OSSL_PKEY_PARAM_MANDATORY_DIGEST, "")) {
     return 0;
   }
   // Key material the key lacks goes unanswered.
@@ -306,7 +353,8 @@ static int awslc_prov_x25519_get_params(void *keydata, OSSL_PARAM params[]) {
                                              key->pkey};
 
     if (!awslc_prov_param_set_octets(key->provctx, params, &pub) ||
-        !awslc_prov_param_set_octets(key->provctx, params, &encoded)) {
+        (key->type == AWSLC_PROV_ECX_X25519 &&
+         !awslc_prov_param_set_octets(key->provctx, params, &encoded))) {
       return 0;
     }
   }
@@ -324,6 +372,11 @@ static int awslc_prov_x25519_get_params(void *keydata, OSSL_PARAM params[]) {
 static const OSSL_PARAM *awslc_prov_x25519_gettable_params(void *provctx) {
   (void)provctx;
   return awslc_prov_x25519_gettable;
+}
+
+static const OSSL_PARAM *awslc_prov_ed25519_gettable_params(void *provctx) {
+  (void)provctx;
+  return awslc_prov_ed25519_gettable;
 }
 
 // libssl generates an empty key from the group's parameters and sets the peer's
@@ -349,7 +402,7 @@ static int awslc_prov_x25519_set_params(void *keydata,
     return 1;
   }
   awslc_prov_call_begin(&call, key->provctx);
-  pkey = awslc_prov_be_ecx_new_public(pub, pub_len);
+  pkey = awslc_prov_be_ecx_new_public(key->type, pub, pub_len);
   if (!AWSLC_PROV_CALL_END(&call, pkey != NULL, AWSLC_PROV_X25519_NAME)) {
     return 0;
   }
@@ -372,7 +425,7 @@ static void *awslc_prov_ecx_dup(const void *keydata, int selection) {
   if (key == NULL) {
     return NULL;
   }
-  duplicate = awslc_prov_ecx_key_new(key->provctx);
+  duplicate = awslc_prov_ecx_key_new(key->provctx, key->type);
   if (duplicate == NULL || key->pkey == NULL ||
       (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0) {
     return duplicate;
@@ -389,18 +442,18 @@ static void *awslc_prov_ecx_dup(const void *keydata, int selection) {
     size_t pub_len = 0;
 
     if (awslc_prov_be_pkey_get_public(key->pkey, pub, sizeof(pub), &pub_len)) {
-      duplicate->pkey = awslc_prov_be_ecx_new_public(pub, pub_len);
+      duplicate->pkey = awslc_prov_be_ecx_new_public(key->type, pub, pub_len);
     }
   }
   if (!AWSLC_PROV_CALL_END(&call, duplicate->pkey != NULL,
-                           AWSLC_PROV_X25519_NAME)) {
+                           awslc_prov_ecx_name(key->type))) {
     awslc_prov_ecx_freedata(duplicate);
     return NULL;
   }
   return duplicate;
 }
 
-// libssl names the group the key is for, which can only be X25519's own.
+// libssl names the group an X25519 key is for, which can only be its own.
 static int awslc_prov_ecx_gen_set_params(void *genctx,
                                          const OSSL_PARAM params[]) {
   AWSLC_PROV_ECX_GEN_CTX *gctx = (AWSLC_PROV_ECX_GEN_CTX *)genctx;
@@ -413,6 +466,7 @@ static int awslc_prov_ecx_gen_set_params(void *genctx,
   p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_GROUP_NAME);
   if (p != NULL &&
       (!awslc_prov_param_get_utf8_string(p, group, sizeof(group)) ||
+       gctx->type != AWSLC_PROV_ECX_X25519 ||
        strcasecmp(group, AWSLC_PROV_X25519_NAME) != 0)) {
     AWSLC_PROV_ERROR_RAISE(gctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            OSSL_PKEY_PARAM_GROUP_NAME);
@@ -434,19 +488,24 @@ static void awslc_prov_ecx_gen_cleanup(void *genctx) {
   awslc_prov_clear_free(gctx, sizeof(*gctx));
 }
 
-static void *awslc_prov_x25519_gen_init(void *provctx, int selection,
-                                        const OSSL_PARAM params[]) {
+static void *awslc_prov_ecx_gen_init(void *provctx, int selection,
+                                     const OSSL_PARAM params[],
+                                     AWSLC_PROV_ECX_TYPE type) {
   AWSLC_PROV_CTX *ctx = (AWSLC_PROV_CTX *)provctx;
   AWSLC_PROV_ECX_GEN_CTX *gctx = NULL;
   AWSLC_PROV_CALL call;
 
   awslc_prov_call_begin(&call, ctx);
   gctx = awslc_prov_zalloc(sizeof(*gctx));
-  if (!AWSLC_PROV_CALL_END(&call, gctx != NULL, AWSLC_PROV_X25519_NAME)) {
+  if (!AWSLC_PROV_CALL_END(&call, gctx != NULL, awslc_prov_ecx_name(type))) {
     return NULL;
   }
   gctx->provctx = ctx;
+  gctx->type = type;
   gctx->selection = selection;
+  // AWS-LC never approves an X25519 key generation.
+  gctx->fips_approved =
+      type != AWSLC_PROV_ECX_X25519 && awslc_prov_ctx_is_fips(ctx);
   if (!awslc_prov_ecx_gen_set_params(gctx, params)) {
     awslc_prov_ecx_gen_cleanup(gctx);
     return NULL;
@@ -454,14 +513,32 @@ static void *awslc_prov_x25519_gen_init(void *provctx, int selection,
   return gctx;
 }
 
-static const OSSL_PARAM *awslc_prov_ecx_gen_settable_params(void *genctx,
-                                                            void *provctx) {
-  (void)genctx;
-  (void)provctx;
-  return awslc_prov_ecx_gen_settable;
+static void *awslc_prov_x25519_gen_init(void *provctx, int selection,
+                                        const OSSL_PARAM params[]) {
+  return awslc_prov_ecx_gen_init(provctx, selection, params,
+                                 AWSLC_PROV_ECX_X25519);
 }
 
-// AWS-LC never approves an X25519 key generation.
+static void *awslc_prov_ed25519_gen_init(void *provctx, int selection,
+                                         const OSSL_PARAM params[]) {
+  return awslc_prov_ecx_gen_init(provctx, selection, params,
+                                 AWSLC_PROV_ECX_ED25519);
+}
+
+static const OSSL_PARAM *awslc_prov_x25519_gen_settable_params(void *genctx,
+                                                               void *provctx) {
+  (void)genctx;
+  (void)provctx;
+  return awslc_prov_x25519_gen_settable;
+}
+
+static const OSSL_PARAM *awslc_prov_ed25519_gen_settable_params(void *genctx,
+                                                                void *provctx) {
+  (void)genctx;
+  (void)provctx;
+  return awslc_prov_ed25519_gen_settable;
+}
+
 static int awslc_prov_ecx_gen_get_params(void *genctx, OSSL_PARAM params[]) {
   const AWSLC_PROV_ECX_GEN_CTX *gctx = (const AWSLC_PROV_ECX_GEN_CTX *)genctx;
 
@@ -469,7 +546,8 @@ static int awslc_prov_ecx_gen_get_params(void *genctx, OSSL_PARAM params[]) {
     return 0;
   }
   return awslc_prov_param_set_int(gctx->provctx, params,
-                                  OSSL_PKEY_PARAM_FIPS_APPROVED_INDICATOR, 0);
+                                  OSSL_PKEY_PARAM_FIPS_APPROVED_INDICATOR,
+                                  gctx->fips_approved);
 }
 
 static const OSSL_PARAM *awslc_prov_ecx_gen_gettable_params(void *genctx,
@@ -482,27 +560,34 @@ static const OSSL_PARAM *awslc_prov_ecx_gen_gettable_params(void *genctx,
 // Generating parameters alone yields an empty key.
 static void *awslc_prov_ecx_gen(void *genctx, OSSL_CALLBACK *callback,
                                 void *cbarg) {
-  const AWSLC_PROV_ECX_GEN_CTX *gctx = (const AWSLC_PROV_ECX_GEN_CTX *)genctx;
+  AWSLC_PROV_ECX_GEN_CTX *gctx = (AWSLC_PROV_ECX_GEN_CTX *)genctx;
   AWSLC_PROV_ECX_KEY *key = NULL;
   AWSLC_PROV_CALL call;
-  int approved = 0;
+  int ok = 0;
 
   (void)callback;
   (void)cbarg;
   if (gctx == NULL) {
     return NULL;
   }
-  key = awslc_prov_ecx_key_new(gctx->provctx);
+  key = awslc_prov_ecx_key_new(gctx->provctx, gctx->type);
   if (key == NULL || (gctx->selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0) {
     return key;
   }
 
   awslc_prov_call_begin(&call, gctx->provctx);
-  key->pkey = awslc_prov_be_ecx_generate();
+  key->pkey = awslc_prov_be_ecx_generate(gctx->type);
   key->has_private = key->pkey != NULL;
-  if (!AWSLC_PROV_CALL_END_UNAPPROVED(
-          &call, key->pkey != NULL, AWSLC_PROV_X25519_NAME,
-          AWSLC_PROV_KEYGEN_OPERATION_DESCRIPTION, &approved)) {
+  if (gctx->type == AWSLC_PROV_ECX_X25519) {
+    ok = AWSLC_PROV_CALL_END_UNAPPROVED(
+        &call, key->pkey != NULL, awslc_prov_ecx_name(gctx->type),
+        AWSLC_PROV_KEYGEN_OPERATION_DESCRIPTION, &gctx->fips_approved);
+  } else {
+    ok = AWSLC_PROV_CALL_END_CHECK_APPROVED(
+        &call, key->pkey != NULL, awslc_prov_ecx_name(gctx->type),
+        AWSLC_PROV_KEYGEN_OPERATION_DESCRIPTION, &gctx->fips_approved);
+  }
+  if (!ok) {
     awslc_prov_ecx_freedata(key);
     return NULL;
   }
@@ -519,8 +604,7 @@ const OSSL_DISPATCH awslc_prov_x25519_keymgmt_functions[] = {
     {OSSL_FUNC_KEYMGMT_IMPORT_TYPES, (void (*)(void))awslc_prov_ecx_types},
     {OSSL_FUNC_KEYMGMT_EXPORT, (void (*)(void))awslc_prov_ecx_export},
     {OSSL_FUNC_KEYMGMT_EXPORT_TYPES, (void (*)(void))awslc_prov_ecx_types},
-    {OSSL_FUNC_KEYMGMT_GET_PARAMS,
-     (void (*)(void))awslc_prov_x25519_get_params},
+    {OSSL_FUNC_KEYMGMT_GET_PARAMS, (void (*)(void))awslc_prov_ecx_get_params},
     {OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS,
      (void (*)(void))awslc_prov_x25519_gettable_params},
     {OSSL_FUNC_KEYMGMT_SET_PARAMS,
@@ -532,7 +616,34 @@ const OSSL_DISPATCH awslc_prov_x25519_keymgmt_functions[] = {
     {OSSL_FUNC_KEYMGMT_GEN_SET_PARAMS,
      (void (*)(void))awslc_prov_ecx_gen_set_params},
     {OSSL_FUNC_KEYMGMT_GEN_SETTABLE_PARAMS,
-     (void (*)(void))awslc_prov_ecx_gen_settable_params},
+     (void (*)(void))awslc_prov_x25519_gen_settable_params},
+    {OSSL_FUNC_KEYMGMT_GEN_GET_PARAMS,
+     (void (*)(void))awslc_prov_ecx_gen_get_params},
+    {OSSL_FUNC_KEYMGMT_GEN_GETTABLE_PARAMS,
+     (void (*)(void))awslc_prov_ecx_gen_gettable_params},
+    {OSSL_FUNC_KEYMGMT_GEN, (void (*)(void))awslc_prov_ecx_gen},
+    {OSSL_FUNC_KEYMGMT_GEN_CLEANUP, (void (*)(void))awslc_prov_ecx_gen_cleanup},
+    OSSL_DISPATCH_END};
+
+const OSSL_DISPATCH awslc_prov_ed25519_keymgmt_functions[] = {
+    {OSSL_FUNC_KEYMGMT_NEW, (void (*)(void))awslc_prov_ed25519_newdata},
+    {OSSL_FUNC_KEYMGMT_FREE, (void (*)(void))awslc_prov_ecx_freedata},
+    {OSSL_FUNC_KEYMGMT_HAS, (void (*)(void))awslc_prov_ecx_has},
+    {OSSL_FUNC_KEYMGMT_MATCH, (void (*)(void))awslc_prov_ecx_match},
+    {OSSL_FUNC_KEYMGMT_VALIDATE, (void (*)(void))awslc_prov_ecx_validate},
+    {OSSL_FUNC_KEYMGMT_IMPORT, (void (*)(void))awslc_prov_ecx_import},
+    {OSSL_FUNC_KEYMGMT_IMPORT_TYPES, (void (*)(void))awslc_prov_ecx_types},
+    {OSSL_FUNC_KEYMGMT_EXPORT, (void (*)(void))awslc_prov_ecx_export},
+    {OSSL_FUNC_KEYMGMT_EXPORT_TYPES, (void (*)(void))awslc_prov_ecx_types},
+    {OSSL_FUNC_KEYMGMT_GET_PARAMS, (void (*)(void))awslc_prov_ecx_get_params},
+    {OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS,
+     (void (*)(void))awslc_prov_ed25519_gettable_params},
+    {OSSL_FUNC_KEYMGMT_DUP, (void (*)(void))awslc_prov_ecx_dup},
+    {OSSL_FUNC_KEYMGMT_GEN_INIT, (void (*)(void))awslc_prov_ed25519_gen_init},
+    {OSSL_FUNC_KEYMGMT_GEN_SET_PARAMS,
+     (void (*)(void))awslc_prov_ecx_gen_set_params},
+    {OSSL_FUNC_KEYMGMT_GEN_SETTABLE_PARAMS,
+     (void (*)(void))awslc_prov_ed25519_gen_settable_params},
     {OSSL_FUNC_KEYMGMT_GEN_GET_PARAMS,
      (void (*)(void))awslc_prov_ecx_gen_get_params},
     {OSSL_FUNC_KEYMGMT_GEN_GETTABLE_PARAMS,

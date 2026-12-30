@@ -171,68 +171,98 @@ TEST_F(EcxKeymgmtTest, RefusesKeyParamsWithoutData) {
   }
 }
 
+// Only X25519 has a group of its own to name.
 TEST_F(EcxKeymgmtTest, KeygenRefusesOtherGroupsAndIkm) {
-  PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), kX25519, kRequireAwslc));
-  ASSERT_TRUE(ctx);
-  ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
-  EXPECT_GT(EVP_PKEY_CTX_set_group_name(ctx.get(), "X25519"), 0);
+  for (const char *type : {kX25519, kEd25519}) {
+    SCOPED_TRACE(type);
+    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), type, kRequireAwslc));
+    ASSERT_TRUE(ctx);
+    ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
+    EXPECT_EQ(std::string(type) == kX25519,
+              EVP_PKEY_CTX_set_group_name(ctx.get(), type) > 0);
 
-  ERR_clear_error();
-  EXPECT_LE(EVP_PKEY_CTX_set_group_name(ctx.get(), "X448"), 0);
-  std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
-  ASSERT_EQ(1u, ours.size());
-  EXPECT_EQ(OSSL_PKEY_PARAM_GROUP_NAME, ours[0].data);
+    ERR_clear_error();
+    EXPECT_LE(EVP_PKEY_CTX_set_group_name(ctx.get(), "X448"), 0);
+    std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+    ASSERT_EQ(1u, ours.size());
+    EXPECT_EQ(OSSL_PKEY_PARAM_GROUP_NAME, ours[0].data);
 
-  ParamsPtr ikm = OctetParams({{OSSL_PKEY_PARAM_DHKEM_IKM, Bytes(32, 0x5a)}});
-  ASSERT_TRUE(ikm);
-  EXPECT_LE(EVP_PKEY_CTX_set_params(ctx.get(), ikm.get()), 0);
-  ours = ProviderErrors(DrainErrors());
-  ASSERT_EQ(1u, ours.size());
-  EXPECT_EQ(OSSL_PKEY_PARAM_DHKEM_IKM, ours[0].data);
-}
-
-TEST_F(EcxKeymgmtTest, ReportsParamsLikeDefault) {
-  PkeyPtr ours = Generate(kRequireAwslc);
-  ASSERT_TRUE(ours);
-  PkeyPtr theirs = CopyInto(ours.get(), kX25519, kRequireDefault);
-  ASSERT_TRUE(theirs);
-  EXPECT_EQ("default", ProviderOf(theirs.get()));
-  EXPECT_EQ(EVP_PKEY_get_bits(theirs.get()), EVP_PKEY_get_bits(ours.get()));
-  EXPECT_EQ(EVP_PKEY_get_security_bits(theirs.get()),
-            EVP_PKEY_get_security_bits(ours.get()));
-  EXPECT_EQ(EVP_PKEY_get_size(theirs.get()), EVP_PKEY_get_size(ours.get()));
-  for (const char *param : {OSSL_PKEY_PARAM_PRIV_KEY, OSSL_PKEY_PARAM_PUB_KEY,
-                            OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY}) {
-    SCOPED_TRACE(param);
-    Bytes value;
-    EXPECT_TRUE(GetOctets(ours.get(), param, &value));
-    EXPECT_EQ(Octets(theirs.get(), param), value);
+    ParamsPtr ikm = OctetParams({{OSSL_PKEY_PARAM_DHKEM_IKM, Bytes(32, 0x5a)}});
+    ASSERT_TRUE(ikm);
+    EXPECT_LE(EVP_PKEY_CTX_set_params(ctx.get(), ikm.get()), 0);
+    ours = ProviderErrors(DrainErrors());
+    ASSERT_EQ(1u, ours.size());
+    EXPECT_EQ(OSSL_PKEY_PARAM_DHKEM_IKM, ours[0].data);
   }
 }
 
-// default's sets less "properties", which has nothing to select here, and the
-// refused "dhkem-ikm".
-TEST_F(EcxKeymgmtTest, DeclaresParams) {
-  PkeyPtr ours = Generate(kRequireAwslc);
-  PkeyPtr theirs = Generate(kRequireDefault);
-  ASSERT_TRUE(ours);
-  ASSERT_TRUE(theirs);
-  EXPECT_EQ(Names(EVP_PKEY_gettable_params(theirs.get())),
-            Names(EVP_PKEY_gettable_params(ours.get())));
-  EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY},
-            Names(EVP_PKEY_settable_params(ours.get())));
+TEST_F(EcxKeymgmtTest, ReportsParamsLikeDefault) {
+  for (const char *type : {kX25519, kEd25519}) {
+    SCOPED_TRACE(type);
+    PkeyPtr ours = Generate(kRequireAwslc, nullptr, type);
+    ASSERT_TRUE(ours);
+    PkeyPtr theirs = CopyInto(ours.get(), type, kRequireDefault);
+    ASSERT_TRUE(theirs);
+    EXPECT_EQ("default", ProviderOf(theirs.get()));
+    EXPECT_EQ(EVP_PKEY_get_bits(theirs.get()), EVP_PKEY_get_bits(ours.get()));
+    EXPECT_EQ(EVP_PKEY_get_security_bits(theirs.get()),
+              EVP_PKEY_get_security_bits(ours.get()));
+    EXPECT_EQ(EVP_PKEY_get_size(theirs.get()), EVP_PKEY_get_size(ours.get()));
+    for (const char *param : {OSSL_PKEY_PARAM_PRIV_KEY, OSSL_PKEY_PARAM_PUB_KEY,
+                              OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY}) {
+      SCOPED_TRACE(param);
+      Bytes our_value, their_value;
+      EXPECT_EQ(GetOctets(theirs.get(), param, &their_value),
+                GetOctets(ours.get(), param, &our_value));
+      EXPECT_EQ(their_value, our_value);
+    }
+    // Ed25519 answers that naming a digest is an error, X25519 not at all.
+    char our_digest[32] = "";
+    char their_digest[32] = "";
+    EXPECT_EQ(EVP_PKEY_get_default_digest_name(theirs.get(), their_digest,
+                                               sizeof(their_digest)),
+              EVP_PKEY_get_default_digest_name(ours.get(), our_digest,
+                                               sizeof(our_digest)));
+    EXPECT_STREQ(their_digest, our_digest);
+  }
+}
 
-  PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), kX25519, kRequireAwslc));
-  ASSERT_TRUE(ctx);
-  ASSERT_GT(EVP_PKEY_fromdata_init(ctx.get()), 0);
-  EXPECT_EQ((std::set<std::string>{OSSL_PKEY_PARAM_PRIV_KEY,
-                                   OSSL_PKEY_PARAM_PUB_KEY}),
-            Names(EVP_PKEY_fromdata_settable(ctx.get(), EVP_PKEY_KEYPAIR)));
-  ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
-  EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_GROUP_NAME},
-            Names(EVP_PKEY_CTX_settable_params(ctx.get())));
-  EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_FIPS_APPROVED_INDICATOR},
-            Names(EVP_PKEY_CTX_gettable_params(ctx.get())));
+// default's sets less "properties", which has nothing to select here, the
+// refused "dhkem-ikm", and the Ed25519 "group" that default refuses too.
+TEST_F(EcxKeymgmtTest, DeclaresParams) {
+  const struct {
+    const char *type;
+    std::set<std::string> settable;
+    std::set<std::string> gen_settable;
+  } kTypes[] = {
+      {kX25519,
+       {OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY},
+       {OSSL_PKEY_PARAM_GROUP_NAME}},
+      {kEd25519, {}, {}},
+  };
+  for (const auto &expect : kTypes) {
+    SCOPED_TRACE(expect.type);
+    PkeyPtr ours = Generate(kRequireAwslc, nullptr, expect.type);
+    PkeyPtr theirs = Generate(kRequireDefault, nullptr, expect.type);
+    ASSERT_TRUE(ours);
+    ASSERT_TRUE(theirs);
+    EXPECT_EQ(Names(EVP_PKEY_gettable_params(theirs.get())),
+              Names(EVP_PKEY_gettable_params(ours.get())));
+    EXPECT_EQ(expect.settable, Names(EVP_PKEY_settable_params(ours.get())));
+
+    PkeyCtxPtr ctx(
+        EVP_PKEY_CTX_new_from_name(libctx(), expect.type, kRequireAwslc));
+    ASSERT_TRUE(ctx);
+    ASSERT_GT(EVP_PKEY_fromdata_init(ctx.get()), 0);
+    EXPECT_EQ((std::set<std::string>{OSSL_PKEY_PARAM_PRIV_KEY,
+                                     OSSL_PKEY_PARAM_PUB_KEY}),
+              Names(EVP_PKEY_fromdata_settable(ctx.get(), EVP_PKEY_KEYPAIR)));
+    ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
+    EXPECT_EQ(expect.gen_settable,
+              Names(EVP_PKEY_CTX_settable_params(ctx.get())));
+    EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_FIPS_APPROVED_INDICATOR},
+              Names(EVP_PKEY_CTX_gettable_params(ctx.get())));
+  }
 }
 
 TEST_F(EcxKeymgmtTest, DuplicatesMatchesAndValidates) {

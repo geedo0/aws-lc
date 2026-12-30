@@ -42,6 +42,7 @@ None yet.
 
 | Family | Variants |
 |---|---|
+| Ed25519 | `ED25519` |
 | ML-KEM | `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024` |
 | RSA | `RSA`, `RSA-PSS` |
 | X25519 | `X25519` |
@@ -58,4 +59,5 @@ None yet.
 
 | Family | Variants |
 |---|---|
+| Ed25519 | `ED25519`, `ED25519ph` |
 | RSA | `RSA` |

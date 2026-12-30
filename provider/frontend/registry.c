@@ -82,6 +82,8 @@ static const OSSL_ALGORITHM awslc_prov_ciphers[] = {
                  rsa_pss_keymgmt, "AWS-LC RSA-PSS implementation")             \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_X25519, AWSLC_PROV_PROPERTIES,               \
                  x25519_keymgmt, "AWS-LC X25519 implementation")               \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ED25519, fips_property_definition,           \
+                 ed25519_keymgmt, "AWS-LC Ed25519 implementation")             \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_KEM_512, fips_property_definition,        \
                  mlkem_512_keymgmt, "AWS-LC ML-KEM-512 implementation")        \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_KEM_768, fips_property_definition,        \
@@ -99,7 +101,11 @@ static const OSSL_ALGORITHM awslc_prov_keymgmt[] = {
 // The signature rows, expanded the same way.
 #define AWSLC_PROV_SIGNATURES(fips_property_definition)                        \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_RSA, fips_property_definition,               \
-                 rsa_signature, "AWS-LC RSA implementation")
+                 rsa_signature, "AWS-LC RSA implementation")                   \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ED25519, fips_property_definition,           \
+                 ed25519_signature, "AWS-LC Ed25519 implementation")           \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ED25519PH, fips_property_definition,         \
+                 ed25519ph_signature, "AWS-LC Ed25519ph implementation")
 
 static const OSSL_ALGORITHM awslc_prov_signatures_fips[] = {
     AWSLC_PROV_SIGNATURES(AWSLC_PROV_FIPS_PROPERTIES)
