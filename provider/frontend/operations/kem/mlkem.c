@@ -9,6 +9,7 @@
 #include <openssl/params.h>
 
 #include "boundary.h"
+#include "boundary/evp_pkey.h"
 #include "boundary/operations/mlkem.h"
 #include "frontend/operations/mlkem.h"
 #include "frontend/provider.h"
@@ -73,7 +74,7 @@ static void awslc_prov_mlkem_kem_freectx(void *vctx) {
   if (ctx == NULL) {
     return;
   }
-  awslc_prov_be_mlkem_free(ctx->pkey);
+  awslc_prov_be_pkey_free(ctx->pkey);
   awslc_prov_clear_free(ctx, sizeof(*ctx));
 }
 
@@ -112,11 +113,11 @@ static int awslc_prov_mlkem_kem_init(void *vctx, void *keydata,
     return 0;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
-  const int ok = awslc_prov_be_mlkem_up_ref(key->pkey);
+  const int ok = awslc_prov_be_pkey_up_ref(key->pkey);
   if (!AWSLC_PROV_CALL_END(&call, ok, awslc_prov_mlkem_name(key->variant))) {
     return 0;
   }
-  awslc_prov_be_mlkem_free(ctx->pkey);
+  awslc_prov_be_pkey_free(ctx->pkey);
   ctx->pkey = key->pkey;
   ctx->name = awslc_prov_mlkem_name(key->variant);
   ctx->operation = operation;

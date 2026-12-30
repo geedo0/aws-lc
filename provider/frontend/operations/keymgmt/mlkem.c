@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "boundary.h"
+#include "boundary/evp_pkey.h"
 #include "boundary/operations/mlkem.h"
 #include "boundary/utils.h"
 #include "frontend/operations/mlkem.h"
@@ -142,7 +143,7 @@ static void awslc_prov_mlkem_freedata(void *keydata) {
   if (key == NULL) {
     return;
   }
-  awslc_prov_be_mlkem_free(key->pkey);
+  awslc_prov_be_pkey_free(key->pkey);
   awslc_prov_clear_free(key, sizeof(*key));
 }
 
@@ -193,7 +194,7 @@ static int awslc_prov_mlkem_match(const void *keydata1, const void *keydata2,
     return 0;
   }
   awslc_prov_call_begin(&call, key1->provctx);
-  const int equal = awslc_prov_be_mlkem_public_equal(key1->pkey, key2->pkey);
+  const int equal = awslc_prov_be_pkey_public_equal(key1->pkey, key2->pkey);
   (void)AWSLC_PROV_CALL_END(&call, 1, NULL);
   return equal;
 }
@@ -277,10 +278,10 @@ static int awslc_prov_mlkem_import(void *keydata, int selection,
   // public key to compare, so the provider compares one supplied beside it.
   if (has_private && pub != NULL) {
     awslc_prov_call_begin(&call, key->provctx);
-    const int same = awslc_prov_be_mlkem_public_key_matches(pkey, pub, pub_len);
+    const int same = awslc_prov_be_pkey_public_key_matches(pkey, pub, pub_len);
     (void)AWSLC_PROV_CALL_END(&call, 1, NULL);
     if (!same) {
-      awslc_prov_be_mlkem_free(pkey);
+      awslc_prov_be_pkey_free(pkey);
       AWSLC_PROV_ERROR_RAISE(key->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                              OSSL_PKEY_PARAM_PUB_KEY);
       return 0;
@@ -315,9 +316,9 @@ static int awslc_prov_mlkem_export(void *keydata, int selection,
   const AWSLC_PROV_PARAM_OCTETS seed = {
       OSSL_PKEY_PARAM_ML_KEM_SEED, awslc_prov_be_mlkem_get_seed, key->pkey};
   const AWSLC_PROV_PARAM_OCTETS priv = {
-      OSSL_PKEY_PARAM_PRIV_KEY, awslc_prov_be_mlkem_get_private, key->pkey};
+      OSSL_PKEY_PARAM_PRIV_KEY, awslc_prov_be_pkey_get_private, key->pkey};
   const AWSLC_PROV_PARAM_OCTETS pub = {
-      OSSL_PKEY_PARAM_PUB_KEY, awslc_prov_be_mlkem_get_public, key->pkey};
+      OSSL_PKEY_PARAM_PUB_KEY, awslc_prov_be_pkey_get_public, key->pkey};
   unsigned char *seed_buf = NULL, *priv_buf = NULL, *pub_buf = NULL;
   size_t seed_size = 0, priv_size = 0, pub_size = 0;
   OSSL_PARAM params[4];
@@ -373,9 +374,9 @@ static int awslc_prov_mlkem_get_params(void *keydata, OSSL_PARAM params[]) {
   // Key material the key lacks goes unanswered.
   if (key->pkey != NULL) {
     const AWSLC_PROV_PARAM_OCTETS pub = {
-        OSSL_PKEY_PARAM_PUB_KEY, awslc_prov_be_mlkem_get_public, key->pkey};
+        OSSL_PKEY_PARAM_PUB_KEY, awslc_prov_be_pkey_get_public, key->pkey};
     const AWSLC_PROV_PARAM_OCTETS encoded = {OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY,
-                                             awslc_prov_be_mlkem_get_public,
+                                             awslc_prov_be_pkey_get_public,
                                              key->pkey};
 
     if (!awslc_prov_param_set_octets(key->provctx, params, &pub) ||
@@ -385,7 +386,7 @@ static int awslc_prov_mlkem_get_params(void *keydata, OSSL_PARAM params[]) {
   }
   if (key->has_private) {
     const AWSLC_PROV_PARAM_OCTETS priv = {
-        OSSL_PKEY_PARAM_PRIV_KEY, awslc_prov_be_mlkem_get_private, key->pkey};
+        OSSL_PKEY_PARAM_PRIV_KEY, awslc_prov_be_pkey_get_private, key->pkey};
     const AWSLC_PROV_PARAM_OCTETS seed = {
         OSSL_PKEY_PARAM_ML_KEM_SEED, awslc_prov_be_mlkem_get_seed, key->pkey};
 
@@ -466,7 +467,7 @@ static void *awslc_prov_mlkem_dup(const void *keydata, int selection) {
   // Keys are never mutated once built, so a private duplicate shares one, seed
   // included.
   if ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0) {
-    duplicate->pkey = awslc_prov_be_mlkem_up_ref(key->pkey) ? key->pkey : NULL;
+    duplicate->pkey = awslc_prov_be_pkey_up_ref(key->pkey) ? key->pkey : NULL;
     duplicate->has_private = 1;
   } else {
     duplicate->pkey = awslc_prov_be_mlkem_new_public_copy(key->pkey);
