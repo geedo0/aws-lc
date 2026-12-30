@@ -40,6 +40,7 @@ None yet.
 
 | Family | Variants |
 |---|---|
+| ML-DSA | `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` |
 | ML-KEM | `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024` |
 | RSA | `RSA`, `RSA-PSS` |
 

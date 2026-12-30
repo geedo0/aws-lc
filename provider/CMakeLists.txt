@@ -48,6 +48,7 @@ add_library(awslc_provider_front OBJECT
   frontend/operations/digests/digests.c
   frontend/operations/digests/sha2.c
   frontend/operations/kem/mlkem.c
+  frontend/operations/keymgmt/mldsa.c
   frontend/operations/keymgmt/mlkem.c
   frontend/operations/keymgmt/rsa.c
   frontend/operations/signature/signature.c
@@ -70,6 +71,7 @@ add_library(awslc_provider_back OBJECT
   backend/operations/ciphers/ciphers.c
   backend/operations/digests/sha2.c
   backend/operations/kem/mlkem.c
+  backend/operations/keymgmt/mldsa.c
   backend/operations/keymgmt/mlkem.c
   backend/operations/keymgmt/rsa.c
   backend/operations/signature/rsa.c)
@@ -143,6 +145,7 @@ if(BUILD_TESTING AND NOT ANDROID)
     test/frontend/operations/digests/digests_test.cc
     test/frontend/operations/digests/sha2_test.cc
     test/frontend/operations/kem/mlkem_test.cc
+    test/frontend/operations/keymgmt/mldsa_test.cc
     test/frontend/operations/keymgmt/mlkem_test.cc
     test/frontend/operations/keymgmt/rsa_test.cc
     test/frontend/operations/signature/rsa_test.cc)

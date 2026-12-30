@@ -25,6 +25,14 @@ int awslc_prov_be_pkey_get_public(const void *key, unsigned char *out,
 int awslc_prov_be_pkey_get_private(const void *key, unsigned char *out,
                                    size_t out_size, size_t *out_len);
 
+// Whether |key| holds the seed it was expanded from. Leaves AWS-LC's queue as
+// it found it.
+int awslc_prov_be_pkey_has_seed(const void *key);
+
+// As awslc_prov_be_pkey_get_private, for |key|'s seed.
+int awslc_prov_be_pkey_get_seed(const void *key, unsigned char *out,
+                                size_t out_size, size_t *out_len);
+
 // Whether |pub| is exactly |key|'s raw public key.
 int awslc_prov_be_pkey_public_key_matches(const void *key,
                                           const unsigned char *pub,

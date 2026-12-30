@@ -154,7 +154,7 @@ static int awslc_prov_mlkem_key_has_seed(const AWSLC_PROV_MLKEM_KEY *key) {
     return 0;
   }
   awslc_prov_call_begin(&call, key->provctx);
-  const int has = awslc_prov_be_mlkem_has_seed(key->pkey);
+  const int has = awslc_prov_be_pkey_has_seed(key->pkey);
   (void)AWSLC_PROV_CALL_END(&call, 1, NULL);
   return has;
 }
@@ -313,8 +313,8 @@ static int awslc_prov_mlkem_export(void *keydata, int selection,
     return 0;
   }
 
-  const AWSLC_PROV_PARAM_OCTETS seed = {
-      OSSL_PKEY_PARAM_ML_KEM_SEED, awslc_prov_be_mlkem_get_seed, key->pkey};
+  const AWSLC_PROV_PARAM_OCTETS seed = {OSSL_PKEY_PARAM_ML_KEM_SEED,
+                                        awslc_prov_be_pkey_get_seed, key->pkey};
   const AWSLC_PROV_PARAM_OCTETS priv = {
       OSSL_PKEY_PARAM_PRIV_KEY, awslc_prov_be_pkey_get_private, key->pkey};
   const AWSLC_PROV_PARAM_OCTETS pub = {
@@ -388,7 +388,7 @@ static int awslc_prov_mlkem_get_params(void *keydata, OSSL_PARAM params[]) {
     const AWSLC_PROV_PARAM_OCTETS priv = {
         OSSL_PKEY_PARAM_PRIV_KEY, awslc_prov_be_pkey_get_private, key->pkey};
     const AWSLC_PROV_PARAM_OCTETS seed = {
-        OSSL_PKEY_PARAM_ML_KEM_SEED, awslc_prov_be_mlkem_get_seed, key->pkey};
+        OSSL_PKEY_PARAM_ML_KEM_SEED, awslc_prov_be_pkey_get_seed, key->pkey};
 
     if (!awslc_prov_param_set_octets(key->provctx, params, &priv) ||
         (OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_ML_KEM_SEED) != NULL &&
