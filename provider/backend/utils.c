@@ -170,6 +170,12 @@ const char *awslc_prov_digest_canonical_name(const char *name) {
   return awslc_prov_digest_canonical_at(awslc_prov_digest_index(name));
 }
 
+size_t awslc_prov_digest_size(const char *name) {
+  const EVP_MD *md = awslc_prov_digest_md(name);
+
+  return md == NULL ? 0 : EVP_MD_size(md);
+}
+
 const char *awslc_prov_digest_md_name(const EVP_MD *md) {
   // AWS-LC's EVP_MDs are static, so identity is pointer equality.
   for (size_t i = 0; md != NULL && i < AWSLC_PROV_DIGEST_NAME_COUNT; i++) {
