@@ -59,7 +59,9 @@ add_library(awslc_provider_front OBJECT
   frontend/operations/kdfs/pbkdf2.c
   frontend/operations/kdfs/tls1_prf.c
   frontend/operations/kem/mlkem.c
+  frontend/operations/keyexch/x25519.c
   frontend/operations/keymgmt/ec.c
+  frontend/operations/keymgmt/ecx.c
   frontend/operations/keymgmt/mldsa.c
   frontend/operations/keymgmt/mlkem.c
   frontend/operations/keymgmt/rsa.c
@@ -97,7 +99,9 @@ add_library(awslc_provider_back OBJECT
   backend/operations/kdfs/pbkdf2.c
   backend/operations/kdfs/tls1_prf.c
   backend/operations/kem/mlkem.c
+  backend/operations/keyexch/x25519.c
   backend/operations/keymgmt/ec.c
+  backend/operations/keymgmt/ecx.c
   backend/operations/keymgmt/mldsa.c
   backend/operations/keymgmt/mlkem.c
   backend/operations/keymgmt/rsa.c
@@ -186,7 +190,9 @@ if(BUILD_TESTING AND NOT ANDROID)
     test/frontend/operations/kdfs/pbkdf2_test.cc
     test/frontend/operations/kdfs/tls1_prf_test.cc
     test/frontend/operations/kem/mlkem_test.cc
+    test/frontend/operations/keyexch/x25519_test.cc
     test/frontend/operations/keymgmt/ec_test.cc
+    test/frontend/operations/keymgmt/ecx_test.cc
     test/frontend/operations/keymgmt/mldsa_test.cc
     test/frontend/operations/keymgmt/mlkem_test.cc
     test/frontend/operations/keymgmt/rsa_test.cc

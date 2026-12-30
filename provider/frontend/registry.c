@@ -8,6 +8,7 @@
 #include "frontend/operations/ciphers/ciphers.h"
 #include "frontend/operations/digests/digests.h"
 #include "frontend/operations/ec.h"
+#include "frontend/operations/ecx.h"
 #include "frontend/operations/hmac.h"
 #include "frontend/operations/kdfs/kdfs.h"
 #include "frontend/operations/mldsa.h"
@@ -149,6 +150,8 @@ static const OSSL_ALGORITHM awslc_prov_kdfs[] = {
                  rsa_keymgmt, "AWS-LC RSA implementation")                     \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_RSA_PSS, fips_property_definition,           \
                  rsa_pss_keymgmt, "AWS-LC RSA-PSS implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_X25519, AWSLC_PROV_PROPERTIES,               \
+                 x25519_keymgmt, "AWS-LC X25519 implementation")               \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_KEM_512, fips_property_definition,        \
                  mlkem_512_keymgmt, "AWS-LC ML-KEM-512 implementation")        \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_KEM_768, fips_property_definition,        \
@@ -213,6 +216,11 @@ static const OSSL_ALGORITHM awslc_prov_asym_ciphers[] = {
                    "AWS-LC RSA implementation")
     {NULL, NULL, NULL, NULL}};
 
+static const OSSL_ALGORITHM awslc_prov_keyexchs[] = {
+    AWSLC_PROV_ALG(AWSLC_PROV_NAMES_X25519, AWSLC_PROV_PROPERTIES,
+                   x25519_keyexch, "AWS-LC X25519 implementation")
+    {NULL, NULL, NULL, NULL}};
+
 const OSSL_ALGORITHM *awslc_prov_query_operation(void *provctx,
                                                  int operation_id,
                                                  int *no_store) {
@@ -245,6 +253,8 @@ const OSSL_ALGORITHM *awslc_prov_query_operation(void *provctx,
                                              : awslc_prov_kems;
     case OSSL_OP_ASYM_CIPHER:
       return awslc_prov_asym_ciphers;
+    case OSSL_OP_KEYEXCH:
+      return awslc_prov_keyexchs;
     default:
       // Returning NULL is what lets the fetch fall through to another provider
       // rather than fail, so every class we do not serve must land here.

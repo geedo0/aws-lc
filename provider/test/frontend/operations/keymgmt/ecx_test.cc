@@ -1,0 +1,268 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0 OR ISC
+
+#include "test/frontend/operations/ecx_test.h"
+
+#include <openssl/core_names.h>
+#include <openssl/evp.h>
+
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "boundary.h"
+
+namespace awslc_provider_test {
+namespace {
+
+class EcxKeymgmtTest : public EcxTest {
+ protected:
+  static std::set<std::string> ExportedNames(const EVP_PKEY *pkey,
+                                             int selection) {
+    OSSL_PARAM *params = nullptr;
+    if (!EVP_PKEY_todata(pkey, selection, &params)) {
+      return {"<export failed>"};
+    }
+    std::set<std::string> names = Names(params);
+    OSSL_PARAM_free(params);
+    return names;
+  }
+
+  // An empty key from the group's parameters, as libssl's TLS server makes.
+  PkeyPtr ParamGen() {
+    PkeyCtxPtr ctx(
+        EVP_PKEY_CTX_new_from_name(libctx(), kX25519, kRequireAwslc));
+    EVP_PKEY *pkey = nullptr;
+    if (!ctx || EVP_PKEY_paramgen_init(ctx.get()) <= 0 ||
+        EVP_PKEY_CTX_set_group_name(ctx.get(), "x25519") <= 0 ||
+        EVP_PKEY_paramgen(ctx.get(), &pkey) <= 0) {
+      return nullptr;
+    }
+    return PkeyPtr(pkey);
+  }
+};
+
+// default -> awslc, for each shape the import branches on. OpenSSL's hybrid key
+// managers import a public key alone under a key pair selection.
+TEST_F(EcxKeymgmtTest, ImportsEachKeyShape) {
+  PkeyPtr original = Generate(kRequireDefault);
+  PkeyPtr peer = Generate(kRequireDefault);
+  ASSERT_TRUE(original);
+  ASSERT_TRUE(peer);
+  const std::pair<const char *, Bytes> priv = {
+      OSSL_PKEY_PARAM_PRIV_KEY,
+      Octets(original.get(), OSSL_PKEY_PARAM_PRIV_KEY)};
+  const std::pair<const char *, Bytes> pub = {
+      OSSL_PKEY_PARAM_PUB_KEY, Octets(original.get(), OSSL_PKEY_PARAM_PUB_KEY)};
+
+  const std::vector<std::vector<std::pair<const char *, Bytes>>> kPairs = {
+      {priv}, {priv, pub}};
+  for (const auto &octets : kPairs) {
+    SCOPED_TRACE(octets.size());
+    ParamsPtr params = OctetParams(octets);
+    ASSERT_TRUE(params);
+    PkeyPtr imported =
+        FromData(kX25519, kRequireAwslc, EVP_PKEY_KEYPAIR, params.get());
+    ASSERT_TRUE(imported);
+    EXPECT_EQ(kProviderName, ProviderOf(imported.get()));
+    EXPECT_EQ(1, EVP_PKEY_eq(original.get(), imported.get()));
+    EXPECT_EQ(Derive(peer.get(), original.get(), kRequireDefault),
+              Derive(imported.get(), peer.get(), kRequireAwslc));
+  }
+
+  ParamsPtr params = OctetParams({pub});
+  ASSERT_TRUE(params);
+  PkeyPtr imported =
+      FromData(kX25519, kRequireAwslc, EVP_PKEY_KEYPAIR, params.get());
+  ASSERT_TRUE(imported);
+  EXPECT_EQ(1, EVP_PKEY_eq(original.get(), imported.get()));
+  EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_PUB_KEY},
+            ExportedNames(imported.get(), EVP_PKEY_KEYPAIR));
+}
+
+// AWS-LC takes no caller's public key to compare with the one it derives, so
+// the provider compares one supplied beside the private key.
+TEST_F(EcxKeymgmtTest, RefusesPublicKeyNotMatchingPrivateKey) {
+  PkeyPtr key = Generate(kRequireDefault);
+  PkeyPtr other = Generate(kRequireDefault);
+  ASSERT_TRUE(key);
+  ASSERT_TRUE(other);
+  ParamsPtr params = OctetParams(
+      {{OSSL_PKEY_PARAM_PRIV_KEY, Octets(key.get(), OSSL_PKEY_PARAM_PRIV_KEY)},
+       {OSSL_PKEY_PARAM_PUB_KEY,
+        Octets(other.get(), OSSL_PKEY_PARAM_PUB_KEY)}});
+  ASSERT_TRUE(params);
+
+  ERR_clear_error();
+  EXPECT_FALSE(
+      FromData(kX25519, kRequireAwslc, EVP_PKEY_KEYPAIR, params.get()));
+  const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_EQ((unsigned long)AWSLC_PROV_R_INVALID_PARAMETER, ours[0].reason());
+  EXPECT_EQ(OSSL_PKEY_PARAM_PUB_KEY, ours[0].data);
+}
+
+// libssl's TLS server path, then OpenSSL's hybrid KEM's, which copies the
+// parameters of a full key instead of generating them.
+TEST_F(EcxKeymgmtTest, EmptyKeyTakesEncodedPublicKey) {
+  PkeyPtr client = Generate(kRequireDefault);
+  PkeyPtr key = Generate(kRequireAwslc);
+  ASSERT_TRUE(client);
+  ASSERT_TRUE(key);
+  const Bytes client_pub = Octets(client.get(), OSSL_PKEY_PARAM_PUB_KEY);
+  const Bytes secret = Derive(client.get(), key.get(), kRequireDefault);
+
+  PkeyPtr generated = ParamGen();
+  PkeyPtr copied(EVP_PKEY_new());
+  ASSERT_TRUE(copied);
+  ASSERT_GT(EVP_PKEY_copy_parameters(copied.get(), key.get()), 0);
+  for (EVP_PKEY *peer : {generated.get(), copied.get()}) {
+    ASSERT_NE(nullptr, peer);
+    EXPECT_EQ(kProviderName, ProviderOf(peer));
+    Bytes pub;
+    EXPECT_FALSE(GetOctets(peer, OSSL_PKEY_PARAM_PUB_KEY, &pub));
+    ASSERT_TRUE(EVP_PKEY_set1_encoded_public_key(peer, client_pub.data(),
+                                                 client_pub.size()));
+    EXPECT_EQ(secret, Derive(key.get(), peer, kRequireAwslc));
+  }
+}
+
+// As default does, setting a public key on a key pair drops its private half.
+TEST_F(EcxKeymgmtTest, EncodedPublicKeyReplacesKeyPair) {
+  for (const char *propq : {kRequireAwslc, kRequireDefault}) {
+    SCOPED_TRACE(propq);
+    PkeyPtr key = Generate(propq);
+    PkeyPtr other = Generate(kRequireDefault);
+    ASSERT_TRUE(key);
+    ASSERT_TRUE(other);
+    const Bytes pub = Octets(other.get(), OSSL_PKEY_PARAM_PUB_KEY);
+    ASSERT_TRUE(
+        EVP_PKEY_set1_encoded_public_key(key.get(), pub.data(), pub.size()));
+    EXPECT_EQ(1, EVP_PKEY_eq(other.get(), key.get()));
+    EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_PUB_KEY},
+              ExportedNames(key.get(), EVP_PKEY_KEYPAIR));
+  }
+}
+
+// A present param that carries no key is refused, not read as absent. AWS-LC
+// checks only the length it is given, so a NULL pointer must not reach it.
+TEST_F(EcxKeymgmtTest, RefusesKeyParamsWithoutData) {
+  for (const char *propq : {kRequireAwslc, kRequireDefault}) {
+    SCOPED_TRACE(propq);
+    PkeyPtr key = Generate(propq);
+    ASSERT_TRUE(key);
+    EXPECT_FALSE(EVP_PKEY_set1_encoded_public_key(key.get(), nullptr, 32));
+
+    Bytes pub = Octets(key.get(), OSSL_PKEY_PARAM_PUB_KEY);
+    // An octet ptr is refused by its type: OSSL_PARAM_get_octet_string_ptr
+    // takes one and dereferences its NULL data.
+    for (unsigned int type : {OSSL_PARAM_OCTET_STRING, OSSL_PARAM_OCTET_PTR}) {
+      for (size_t len : {size_t{0}, size_t{32}}) {
+        SCOPED_TRACE(type * 100 + len);
+        const OSSL_PARAM params[] = {
+            {OSSL_PKEY_PARAM_PRIV_KEY, type, nullptr, len, 0},
+            OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+                                              pub.data(), pub.size()),
+            OSSL_PARAM_construct_end()};
+        EXPECT_FALSE(FromData(kX25519, propq, EVP_PKEY_KEYPAIR, params));
+      }
+    }
+  }
+}
+
+TEST_F(EcxKeymgmtTest, KeygenRefusesOtherGroupsAndIkm) {
+  PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), kX25519, kRequireAwslc));
+  ASSERT_TRUE(ctx);
+  ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
+  EXPECT_GT(EVP_PKEY_CTX_set_group_name(ctx.get(), "X25519"), 0);
+
+  ERR_clear_error();
+  EXPECT_LE(EVP_PKEY_CTX_set_group_name(ctx.get(), "X448"), 0);
+  std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_EQ(OSSL_PKEY_PARAM_GROUP_NAME, ours[0].data);
+
+  ParamsPtr ikm = OctetParams({{OSSL_PKEY_PARAM_DHKEM_IKM, Bytes(32, 0x5a)}});
+  ASSERT_TRUE(ikm);
+  EXPECT_LE(EVP_PKEY_CTX_set_params(ctx.get(), ikm.get()), 0);
+  ours = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_EQ(OSSL_PKEY_PARAM_DHKEM_IKM, ours[0].data);
+}
+
+TEST_F(EcxKeymgmtTest, ReportsParamsLikeDefault) {
+  PkeyPtr ours = Generate(kRequireAwslc);
+  ASSERT_TRUE(ours);
+  PkeyPtr theirs = CopyInto(ours.get(), kX25519, kRequireDefault);
+  ASSERT_TRUE(theirs);
+  EXPECT_EQ("default", ProviderOf(theirs.get()));
+  EXPECT_EQ(EVP_PKEY_get_bits(theirs.get()), EVP_PKEY_get_bits(ours.get()));
+  EXPECT_EQ(EVP_PKEY_get_security_bits(theirs.get()),
+            EVP_PKEY_get_security_bits(ours.get()));
+  EXPECT_EQ(EVP_PKEY_get_size(theirs.get()), EVP_PKEY_get_size(ours.get()));
+  for (const char *param : {OSSL_PKEY_PARAM_PRIV_KEY, OSSL_PKEY_PARAM_PUB_KEY,
+                            OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY}) {
+    SCOPED_TRACE(param);
+    Bytes value;
+    EXPECT_TRUE(GetOctets(ours.get(), param, &value));
+    EXPECT_EQ(Octets(theirs.get(), param), value);
+  }
+}
+
+// default's sets less "properties", which has nothing to select here, and the
+// refused "dhkem-ikm".
+TEST_F(EcxKeymgmtTest, DeclaresParams) {
+  PkeyPtr ours = Generate(kRequireAwslc);
+  PkeyPtr theirs = Generate(kRequireDefault);
+  ASSERT_TRUE(ours);
+  ASSERT_TRUE(theirs);
+  EXPECT_EQ(Names(EVP_PKEY_gettable_params(theirs.get())),
+            Names(EVP_PKEY_gettable_params(ours.get())));
+  EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY},
+            Names(EVP_PKEY_settable_params(ours.get())));
+
+  PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), kX25519, kRequireAwslc));
+  ASSERT_TRUE(ctx);
+  ASSERT_GT(EVP_PKEY_fromdata_init(ctx.get()), 0);
+  EXPECT_EQ((std::set<std::string>{OSSL_PKEY_PARAM_PRIV_KEY,
+                                   OSSL_PKEY_PARAM_PUB_KEY}),
+            Names(EVP_PKEY_fromdata_settable(ctx.get(), EVP_PKEY_KEYPAIR)));
+  ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
+  EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_GROUP_NAME},
+            Names(EVP_PKEY_CTX_settable_params(ctx.get())));
+  EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_FIPS_APPROVED_INDICATOR},
+            Names(EVP_PKEY_CTX_gettable_params(ctx.get())));
+}
+
+TEST_F(EcxKeymgmtTest, DuplicatesMatchesAndValidates) {
+  PkeyPtr key = Generate(kRequireAwslc);
+  PkeyPtr other = Generate(kRequireAwslc);
+  ASSERT_TRUE(key);
+  ASSERT_TRUE(other);
+  PkeyPtr dup(EVP_PKEY_dup(key.get()));
+  ASSERT_TRUE(dup);
+  EXPECT_EQ(kProviderName, ProviderOf(dup.get()));
+  EXPECT_EQ(Octets(key.get(), OSSL_PKEY_PARAM_PRIV_KEY),
+            Octets(dup.get(), OSSL_PKEY_PARAM_PRIV_KEY));
+  EXPECT_EQ(1, EVP_PKEY_eq(key.get(), dup.get()));
+  EXPECT_EQ(0, EVP_PKEY_eq(key.get(), other.get()));
+
+  PkeyPtr pub =
+      CopyInto(key.get(), kX25519, kRequireAwslc, EVP_PKEY_PUBLIC_KEY);
+  ASSERT_TRUE(pub);
+  const struct {
+    EVP_PKEY *pkey;
+    int pair_check;
+  } kChecks[] = {{dup.get(), 1}, {pub.get(), 0}};
+  for (const auto &expect : kChecks) {
+    PkeyCtxPtr ctx(
+        EVP_PKEY_CTX_new_from_pkey(libctx(), expect.pkey, kRequireAwslc));
+    ASSERT_TRUE(ctx);
+    EXPECT_EQ(1, EVP_PKEY_public_check(ctx.get()));
+    EXPECT_EQ(expect.pair_check, EVP_PKEY_check(ctx.get()));
+  }
+}
+
+}  // namespace
+}  // namespace awslc_provider_test
