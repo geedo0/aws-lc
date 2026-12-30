@@ -74,7 +74,19 @@ static const OSSL_ALGORITHM awslc_prov_digests[] = {
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_128_CTR, fips_property_definition,       \
                  aes_128_ctr, "AWS-LC AES-128-CTR implementation")             \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_256_XTS, fips_property_definition,       \
-                 aes_256_xts, "AWS-LC AES-256-XTS implementation")
+                 aes_256_xts, "AWS-LC AES-256-XTS implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_256_WRAP, fips_property_definition,      \
+                 aes_256_wrap, "AWS-LC AES-256-WRAP implementation")           \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_192_WRAP, fips_property_definition,      \
+                 aes_192_wrap, "AWS-LC AES-192-WRAP implementation")           \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_128_WRAP, fips_property_definition,      \
+                 aes_128_wrap, "AWS-LC AES-128-WRAP implementation")           \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_256_WRAP_PAD, fips_property_definition,  \
+                 aes_256_wrap_pad, "AWS-LC AES-256-WRAP-PAD implementation")   \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_192_WRAP_PAD, fips_property_definition,  \
+                 aes_192_wrap_pad, "AWS-LC AES-192-WRAP-PAD implementation")   \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_128_WRAP_PAD, fips_property_definition,  \
+                 aes_128_wrap_pad, "AWS-LC AES-128-WRAP-PAD implementation")
 
 static const OSSL_ALGORITHM awslc_prov_ciphers_fips[] = {
     AWSLC_PROV_CIPHERS(AWSLC_PROV_FIPS_PROPERTIES)

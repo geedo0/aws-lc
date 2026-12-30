@@ -46,6 +46,7 @@ add_library(awslc_provider_front OBJECT
   frontend/operations/rsa.c
   frontend/operations/asymciphers/rsa.c
   frontend/operations/ciphers/aes.c
+  frontend/operations/ciphers/aes_wrap.c
   frontend/operations/ciphers/ciphers.c
   frontend/operations/digests/digests.c
   frontend/operations/digests/sha2.c
@@ -71,6 +72,7 @@ add_library(awslc_provider_back OBJECT
   backend/operations/rsa.c
   backend/operations/asymciphers/rsa.c
   backend/operations/ciphers/aes.c
+  backend/operations/ciphers/aes_wrap.c
   backend/operations/ciphers/ciphers.c
   backend/operations/digests/sha2.c
   backend/operations/kem/mlkem.c
@@ -150,6 +152,7 @@ if(BUILD_TESTING AND NOT ANDROID)
     test/frontend/reachability_test.cc
     test/frontend/operations/asymciphers/rsa_test.cc
     test/frontend/operations/ciphers/aes_test.cc
+    test/frontend/operations/ciphers/aes_wrap_test.cc
     test/frontend/operations/ciphers/ciphers_test.cc
     test/frontend/operations/digests/digests_test.cc
     test/frontend/operations/digests/sha2_test.cc
