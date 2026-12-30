@@ -39,11 +39,7 @@ typedef struct {
   AWSLC_PROV_SIGNATURE_VERDICT *verdict;
 } AWSLC_PROV_RSA_SIG_CTX;
 
-static const struct {
-  int openssl_padding;
-  const char *padding_name;
-  AWSLC_PROV_RSA_PADDING awslc_padding;
-} awslc_prov_rsa_sig_paddings[] = {
+static const AWSLC_PROV_RSA_PAD_MODE awslc_prov_rsa_sig_paddings[] = {
     {RSA_PKCS1_PADDING, OSSL_PKEY_RSA_PAD_MODE_PKCSV15,
      AWSLC_PROV_RSA_PADDING_PKCS1},
     {RSA_NO_PADDING, OSSL_PKEY_RSA_PAD_MODE_NONE, AWSLC_PROV_RSA_PADDING_NONE},
@@ -183,29 +179,6 @@ static void *awslc_prov_rsa_sig_dupctx(void *vctx) {
   return copy;
 }
 
-static int awslc_prov_rsa_sig_get_padding(const OSSL_PARAM *p,
-                                          AWSLC_PROV_RSA_PADDING *out) {
-  int mode = 0;
-  char name[64];
-
-  if (p->data_type == OSSL_PARAM_INTEGER && OSSL_PARAM_get_int(p, &mode)) {
-    for (size_t i = 0; i < AWSLC_PROV_COUNT(awslc_prov_rsa_sig_paddings); i++) {
-      if (awslc_prov_rsa_sig_paddings[i].openssl_padding == mode) {
-        *out = awslc_prov_rsa_sig_paddings[i].awslc_padding;
-        return 1;
-      }
-    }
-  } else if (awslc_prov_param_get_utf8_string(p, name, sizeof(name))) {
-    for (size_t i = 0; i < AWSLC_PROV_COUNT(awslc_prov_rsa_sig_paddings); i++) {
-      if (strcmp(awslc_prov_rsa_sig_paddings[i].padding_name, name) == 0) {
-        *out = awslc_prov_rsa_sig_paddings[i].awslc_padding;
-        return 1;
-      }
-    }
-  }
-  return 0;
-}
-
 static int awslc_prov_rsa_sig_get_saltlen(const OSSL_PARAM *p, int *out) {
   int value = 0;
   char text[64];
@@ -277,7 +250,9 @@ static int awslc_prov_rsa_sig_parse_params(const AWSLC_PROV_CTX *provctx,
   out->pad_param =
       OSSL_PARAM_locate_const(params, OSSL_SIGNATURE_PARAM_PAD_MODE);
   if (out->pad_param != NULL &&
-      !awslc_prov_rsa_sig_get_padding(out->pad_param, &out->padding)) {
+      !awslc_prov_rsa_param_get_padding(
+          out->pad_param, awslc_prov_rsa_sig_paddings,
+          AWSLC_PROV_COUNT(awslc_prov_rsa_sig_paddings), &out->padding)) {
     AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            OSSL_SIGNATURE_PARAM_PAD_MODE);
     return 0;
@@ -399,25 +374,6 @@ static const OSSL_PARAM *awslc_prov_rsa_sig_settable_ctx_params(void *vctx,
   return awslc_prov_rsa_sig_settable;
 }
 
-static int awslc_prov_rsa_sig_set_padding_param(const AWSLC_PROV_CTX *provctx,
-                                                OSSL_PARAM *p, int padding) {
-  for (size_t i = 0; i < AWSLC_PROV_COUNT(awslc_prov_rsa_sig_paddings); i++) {
-    if ((int)awslc_prov_rsa_sig_paddings[i].awslc_padding != padding) {
-      continue;
-    }
-    if (p->data_type == OSSL_PARAM_INTEGER
-            ? OSSL_PARAM_set_int(p,
-                                 awslc_prov_rsa_sig_paddings[i].openssl_padding)
-            : OSSL_PARAM_set_utf8_string(
-                  p, awslc_prov_rsa_sig_paddings[i].padding_name)) {
-      return 1;
-    }
-    break;
-  }
-  AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, p->key);
-  return 0;
-}
-
 static int awslc_prov_rsa_sig_set_saltlen_param(const AWSLC_PROV_CTX *provctx,
                                                 OSSL_PARAM *p, int saltlen) {
   // Room for any int in decimal.
@@ -483,8 +439,10 @@ static int awslc_prov_rsa_sig_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
   }
   if (ok &&
       (p = OSSL_PARAM_locate(params, OSSL_SIGNATURE_PARAM_PAD_MODE)) != NULL) {
-    ok = awslc_prov_rsa_sig_set_padding_param(
-        ctx->provctx, p, awslc_prov_rsa_sig_padding(ctx->rsa_ctx));
+    ok = awslc_prov_rsa_param_set_padding(
+        ctx->provctx, p, awslc_prov_rsa_sig_paddings,
+        AWSLC_PROV_COUNT(awslc_prov_rsa_sig_paddings),
+        awslc_prov_rsa_sig_padding(ctx->rsa_ctx));
   }
   if (ok) {
     const char *digest = awslc_prov_rsa_sig_digest(ctx->rsa_ctx);

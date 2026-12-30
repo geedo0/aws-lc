@@ -181,18 +181,8 @@ void *awslc_prov_rsa_sig_new(void *rsa, int pss_key, int restricted,
   }
   sig->operation = operation;
   sig->saltlen = AWSLC_PROV_RSA_PSS_SALTLEN_AUTO_DIGEST_MAX;
-  sig->pkey = EVP_PKEY_new();
-  if (sig->pkey == NULL || !RSA_up_ref((RSA *)rsa)) {
-    awslc_prov_rsa_sig_free(sig);
-    return NULL;
-  }
-  if (!EVP_PKEY_assign(sig->pkey, pss_key ? EVP_PKEY_RSA_PSS : EVP_PKEY_RSA,
-                       rsa)) {
-    RSA_free((RSA *)rsa);
-    awslc_prov_rsa_sig_free(sig);
-    return NULL;
-  }
-  if (!awslc_prov_rsa_sig_init(sig, md) ||
+  sig->pkey = awslc_prov_rsa_pkey_new((RSA *)rsa, pss_key);
+  if (sig->pkey == NULL || !awslc_prov_rsa_sig_init(sig, md) ||
       (restricted && !EVP_PKEY_CTX_get_rsa_pss_saltlen(
                          awslc_prov_rsa_sig_pkey_ctx(sig), &sig->saltlen)) ||
       !awslc_prov_rsa_sig_apply_saltlen(sig)) {

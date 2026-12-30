@@ -3,13 +3,11 @@
 
 #include "test/frontend/operations/rsa_test.h"
 
-#include <openssl/bio.h>
 #include <openssl/bn.h>
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
 #include <openssl/param_build.h>
 #include <openssl/params.h>
-#include <openssl/pem.h>
 #include <openssl/rsa.h>
 
 #include <map>
@@ -19,7 +17,6 @@
 #include <vector>
 
 #include "boundary.h"
-#include "test/rsa_test_key.h"
 
 namespace awslc_provider_test {
 namespace {
@@ -53,16 +50,6 @@ const unsigned char *Message() {
 
 class RsaSignatureTest : public RsaTest {
  protected:
-  // A default-origin key, as every loaded key is.
-  PkeyPtr Decode() {
-    BioPtr bio(BIO_new_mem_buf(kRsa2048Pem, -1));
-    if (!bio) {
-      return nullptr;
-    }
-    return PkeyPtr(PEM_read_bio_PrivateKey_ex(
-        bio.get(), nullptr, nullptr, nullptr, libctx(), kRequireDefault));
-  }
-
   // EVP_DigestSign by the signer |propq| selects, which |signer| names.
   std::vector<unsigned char> Sign(EVP_PKEY *pkey, const char *propq,
                                   const char *md, const Options &options,

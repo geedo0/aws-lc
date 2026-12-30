@@ -98,6 +98,13 @@ static const OSSL_ALGORITHM awslc_prov_signatures[] = {
     AWSLC_PROV_SIGNATURES(AWSLC_PROV_PROPERTIES)
     {NULL, NULL, NULL, NULL}};
 
+// RSA encryption is outside AWS-LC's FIPS module, so one table serves both
+// builds.
+static const OSSL_ALGORITHM awslc_prov_asym_ciphers[] = {
+    AWSLC_PROV_ALG(AWSLC_PROV_NAMES_RSA, AWSLC_PROV_PROPERTIES, rsa_asym_cipher,
+                   "AWS-LC RSA implementation")
+    {NULL, NULL, NULL, NULL}};
+
 const OSSL_ALGORITHM *awslc_prov_query_operation(void *provctx,
                                                  int operation_id,
                                                  int *no_store) {
@@ -119,6 +126,8 @@ const OSSL_ALGORITHM *awslc_prov_query_operation(void *provctx,
     case OSSL_OP_SIGNATURE:
       return awslc_prov_ctx_is_fips(provctx) ? awslc_prov_signatures_fips
                                              : awslc_prov_signatures;
+    case OSSL_OP_ASYM_CIPHER:
+      return awslc_prov_asym_ciphers;
     default:
       // Returning NULL is what lets the fetch fall through to another provider
       // rather than fail, so every class we do not serve must land here.

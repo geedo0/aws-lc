@@ -25,7 +25,6 @@
 #include <vector>
 
 #include "boundary.h"
-#include "test/rsa_test_key.h"
 
 namespace awslc_provider_test {
 namespace {
@@ -120,16 +119,6 @@ ParamsPtr BuildParams(
 
 class RsaKeymgmtTest : public RsaTest {
  protected:
-  // Decode using the default decoder
-  PkeyPtr Decode(const char *propq = kRequireDefault) {
-    BioPtr bio(BIO_new_mem_buf(kRsa2048Pem, -1));
-    if (!bio) {
-      return nullptr;
-    }
-    return PkeyPtr(PEM_read_bio_PrivateKey_ex(bio.get(), nullptr, nullptr,
-                                              nullptr, libctx(), propq));
-  }
-
   // |src|'s components less |omit|, plus rsa-derive-from-pq when
   // |derive_from_pq| is not negative.
   ParamsPtr ComponentParams(const EVP_PKEY *src,
