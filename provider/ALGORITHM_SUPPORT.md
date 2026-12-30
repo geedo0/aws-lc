@@ -49,6 +49,7 @@ None yet.
 
 | Family | Variants |
 |---|---|
+| EC | `P-224`, `P-256`, `P-384`, `P-521`, `secp256k1` |
 | ML-KEM | `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024` |
 | RSA | `RSA`, `RSA-PSS` |
 

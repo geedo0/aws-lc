@@ -7,6 +7,7 @@
 #include "boundary/names.h"
 #include "frontend/operations/ciphers/ciphers.h"
 #include "frontend/operations/digests/digests.h"
+#include "frontend/operations/ec.h"
 #include "frontend/operations/hmac.h"
 #include "frontend/operations/kdfs/kdfs.h"
 #include "frontend/operations/mlkem.h"
@@ -152,7 +153,9 @@ static const OSSL_ALGORITHM awslc_prov_kdfs[] = {
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_KEM_768, fips_property_definition,        \
                  mlkem_768_keymgmt, "AWS-LC ML-KEM-768 implementation")        \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ML_KEM_1024, fips_property_definition,       \
-                 mlkem_1024_keymgmt, "AWS-LC ML-KEM-1024 implementation")
+                 mlkem_1024_keymgmt, "AWS-LC ML-KEM-1024 implementation")      \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_EC, fips_property_definition, ec_keymgmt,    \
+                 "AWS-LC EC implementation")
 
 static const OSSL_ALGORITHM awslc_prov_keymgmt_fips[] = {
     AWSLC_PROV_KEYMGMT(AWSLC_PROV_FIPS_PROPERTIES)
