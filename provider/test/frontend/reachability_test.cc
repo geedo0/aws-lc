@@ -46,12 +46,14 @@ constexpr ReachabilityCell kReachabilityCells[] = {
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA2_512_256},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_RSA},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_RSA_PSS},
+    {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_X25519},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_ML_KEM_512},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_ML_KEM_768},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_ML_KEM_1024},
     {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_512},
     {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_768},
     {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_1024},
+    {OSSL_OP_KEYEXCH, AWSLC_PROV_NAMES_X25519},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_RSA},
 };
 
@@ -195,6 +197,16 @@ TEST_P(ReachabilityTest, ResolvesUnderEveryAdvertisedName) {
         EXPECT_STREQ(kProviderName,
                      OSSL_PROVIDER_get0_name(EVP_KEM_get0_provider(kem)));
         EVP_KEM_free(kem);
+        break;
+      }
+      case OSSL_OP_KEYEXCH: {
+        EVP_KEYEXCH *keyexch =
+            EVP_KEYEXCH_fetch(libctx(), name.c_str(), kRequireAwslc);
+        ASSERT_NE(nullptr, keyexch)
+            << "advertised name '" << name << "' did not resolve";
+        EXPECT_STREQ(kProviderName, OSSL_PROVIDER_get0_name(
+                                        EVP_KEYEXCH_get0_provider(keyexch)));
+        EVP_KEYEXCH_free(keyexch);
         break;
       }
       default:

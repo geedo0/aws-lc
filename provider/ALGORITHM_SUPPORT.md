@@ -34,7 +34,9 @@ None yet.
 
 ## Key Exchanges (`OSSL_OP_KEYEXCH`)
 
-None yet.
+| Family | Variants |
+|---|---|
+| X25519 | `X25519` |
 
 ## Key Managements (`OSSL_OP_KEYMGMT`)
 
@@ -42,6 +44,7 @@ None yet.
 |---|---|
 | ML-KEM | `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024` |
 | RSA | `RSA`, `RSA-PSS` |
+| X25519 | `X25519` |
 
 ## Message Authentication Codes (`OSSL_OP_MAC`)
 
