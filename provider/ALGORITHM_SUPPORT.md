@@ -30,7 +30,7 @@ None yet.
 
 | Family | Variants |
 |---|---|
-| HKDF | `HKDF` |
+| HKDF | `HKDF`, `TLS13-KDF` |
 
 ## Key Exchanges (`OSSL_OP_KEYEXCH`)
 
