@@ -134,6 +134,7 @@ struct MdSpec {
 };
 
 constexpr MdSpec kMds[] = {
+    {"MD5", 0},
     {"SHA1", 1},
     {"SHA3-224", 1},
     {"SHA3-256", 1},
@@ -216,6 +217,51 @@ TEST_F(ProviderTest, Sha1RefusesSsl3MasterSecret) {
 
   ASSERT_TRUE(EVP_DigestInit_ex(ctx.get(), md.get(), nullptr));
   EXPECT_FALSE(EVP_MD_CTX_set_params(ctx.get(), params));
+}
+
+// What the indicator callback heard, and the answer it gives. It takes no user
+// argument.
+struct {
+  int allow;
+  std::string heard;
+} g_indicator;
+
+int RecordIndicator(const char *type, const char *description,
+                    const OSSL_PARAM[]) {
+  g_indicator.heard += std::string(type) + " " + description + ";";
+  return g_indicator.allow;
+}
+
+// AWS-LC computes MD5 without ever approving it. In FIPS mode the application's
+// indicator callback hears of each digest and can refuse it, which wipes the
+// output. Outside FIPS mode the callback is never called.
+TEST_F(ProviderTest, UnapprovedDigestObeysIndicatorCallback) {
+  MdPtr md(EVP_MD_fetch(libctx(), "MD5", kRequireAwslc));
+  MdCtxPtr ctx(EVP_MD_CTX_new());
+  ASSERT_TRUE(md);
+  ASSERT_TRUE(ctx);
+  for (int allow : {1, 0}) {
+    SCOPED_TRACE(allow);
+    const bool refused = kFipsBuild && !allow;
+    Bytes out(EVP_MD_get_size(md.get()), 0xa5);
+    ASSERT_TRUE(EVP_DigestInit_ex(ctx.get(), md.get(), nullptr));
+
+    g_indicator = {allow, ""};
+    OSSL_INDICATOR_set_callback(libctx(), RecordIndicator);
+    const int finished = EVP_DigestFinal_ex(ctx.get(), out.data(), nullptr);
+    OSSL_INDICATOR_set_callback(libctx(), nullptr);
+
+    EXPECT_EQ(kFipsBuild ? "MD5 Digest;" : "", g_indicator.heard);
+    EXPECT_EQ(refused ? 0 : 1, finished);
+    EXPECT_EQ(refused, Bytes(out.size(), 0) == out);
+    const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+    ASSERT_EQ(refused ? 1u : 0u, ours.size());
+    if (refused) {
+      EXPECT_EQ((unsigned long)AWSLC_PROV_R_UNAPPROVED_OPERATION,
+                ours[0].reason());
+      EXPECT_EQ("MD5", ours[0].data);
+    }
+  }
 }
 
 class MdSlotsTest : public ProviderTest {
