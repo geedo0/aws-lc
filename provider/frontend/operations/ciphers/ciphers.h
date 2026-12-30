@@ -9,6 +9,8 @@
 
 #include <openssl/core_dispatch.h>
 
+#include "frontend/provider.h"
+
 #if defined(__cplusplus)
 extern "C" {
 #endif
@@ -42,6 +44,24 @@ OSSL_FUNC_cipher_get_ctx_params_fn awslc_prov_cipher_get_ctx_params;
 OSSL_FUNC_cipher_gettable_ctx_params_fn awslc_prov_cipher_gettable_ctx_params;
 OSSL_FUNC_cipher_set_ctx_params_fn awslc_prov_cipher_set_ctx_params;
 OSSL_FUNC_cipher_settable_ctx_params_fn awslc_prov_cipher_settable_ctx_params;
+
+// Shared with the families that bring their own slots.
+
+// Answers every param in awslc_prov_cipher_gettable_params, for a cipher that
+// is neither an AEAD nor CTS.
+int awslc_prov_cipher_report_params(OSSL_PARAM params[], unsigned int mode,
+                                    size_t key_len, size_t iv_len,
+                                    size_t block_size, int custom_iv);
+
+// Answers |key| in |params| with |iv|, by copy or by pointer as the param asks.
+int awslc_prov_cipher_set_iv_param(const AWSLC_PROV_CTX *provctx,
+                                   OSSL_PARAM params[], const char *key,
+                                   const unsigned char *iv, size_t iv_len);
+
+// Refuses a keylen param other than |key_len|. The caller that set it has sized
+// its key buffer by it, and init reads |key_len| bytes.
+int awslc_prov_cipher_check_keylen(const AWSLC_PROV_CTX *provctx,
+                                   const OSSL_PARAM params[], size_t key_len);
 
 // Declare one row's context-free slots at the exact types OpenSSL calls.
 #define AWSLC_PROV_DECLARE_CIPHER_SLOTS(algorithm)                   \
@@ -93,6 +113,14 @@ AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_128_ctr);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_192_ctr);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_ctr);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_xts);
+
+// frontend/operations/ciphers/aes_wrap.c
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_128_wrap);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_192_wrap);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_wrap);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_128_wrap_pad);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_192_wrap_pad);
+AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_wrap_pad);
 
 #if defined(__cplusplus)
 }  // extern "C"
