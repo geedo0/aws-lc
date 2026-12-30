@@ -14,7 +14,8 @@
 // The output functions take the caller's capacity and fail before running
 // AWS-LC when it is short, with |*out_len| set to the bytes required. Any other
 // failure leaves |*out_len| no larger than |out_size|, covering anything
-// written.
+// written. Update and cipher leave it zero when AWS-LC refused before writing,
+// because in place |out| is still the caller's input.
 
 #include <stddef.h>
 
