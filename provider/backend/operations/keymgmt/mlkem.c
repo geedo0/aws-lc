@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR ISC
 
 #include <openssl/bytestring.h>
-#include <openssl/crypto.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/experimental/kem_deterministic_api.h>
@@ -168,12 +167,6 @@ void *awslc_prov_be_mlkem_generate(AWSLC_PROV_MLKEM_VARIANT variant,
   return pkey;
 }
 
-void awslc_prov_be_mlkem_free(void *key) { EVP_PKEY_free((EVP_PKEY *)key); }
-
-int awslc_prov_be_mlkem_up_ref(void *key) {
-  return key != NULL && EVP_PKEY_up_ref((EVP_PKEY *)key);
-}
-
 int awslc_prov_be_mlkem_has_seed(const void *key) {
   size_t len = 0;
   int has = 0;
@@ -188,26 +181,6 @@ int awslc_prov_be_mlkem_has_seed(const void *key) {
   return has;
 }
 
-int awslc_prov_be_mlkem_get_public(const void *key, unsigned char *out,
-                                   size_t out_size, size_t *out_len) {
-  if (key == NULL || out_len == NULL) {
-    return 0;
-  }
-  // AWS-LC reads the output size from |*out_len|.
-  *out_len = out_size;
-  return EVP_PKEY_get_raw_public_key((const EVP_PKEY *)key, out, out_len);
-}
-
-int awslc_prov_be_mlkem_get_private(const void *key, unsigned char *out,
-                                    size_t out_size, size_t *out_len) {
-  if (key == NULL || out_len == NULL) {
-    return 0;
-  }
-  // AWS-LC reads the output size from |*out_len|.
-  *out_len = out_size;
-  return EVP_PKEY_get_raw_private_key((const EVP_PKEY *)key, out, out_len);
-}
-
 int awslc_prov_be_mlkem_get_seed(const void *key, unsigned char *out,
                                  size_t out_size, size_t *out_len) {
   if (key == NULL || out_len == NULL) {
@@ -216,33 +189,6 @@ int awslc_prov_be_mlkem_get_seed(const void *key, unsigned char *out,
   // AWS-LC reads the output size from |*out_len|.
   *out_len = out_size;
   return EVP_PKEY_get_private_seed((const EVP_PKEY *)key, out, out_len);
-}
-
-int awslc_prov_be_mlkem_public_key_matches(const void *key,
-                                           const unsigned char *pub,
-                                           size_t pub_len) {
-  uint8_t *own = NULL;
-  size_t own_len = 0;
-  int same = 0;
-
-  if (key == NULL || pub == NULL ||
-      !awslc_prov_be_mlkem_get_public(key, NULL, 0, &own_len)) {
-    return 0;
-  }
-  if (own_len != pub_len) {
-    return 0;
-  }
-  own = OPENSSL_malloc(own_len);
-  same = own != NULL &&
-         awslc_prov_be_mlkem_get_public(key, own, own_len, &own_len) &&
-         CRYPTO_memcmp(own, pub, pub_len) == 0;
-  OPENSSL_free(own);
-  return same;
-}
-
-int awslc_prov_be_mlkem_public_equal(const void *a, const void *b) {
-  return a != NULL && b != NULL &&
-         EVP_PKEY_cmp((const EVP_PKEY *)a, (const EVP_PKEY *)b) == 1;
 }
 
 int awslc_prov_be_mlkem_check(const void *key, int include_private) {

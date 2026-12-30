@@ -75,6 +75,7 @@ add_library(awslc_provider_back OBJECT
   backend/mem.c
   backend/info.c
   backend/errors.c
+  backend/evp_pkey.c
   backend/rand.c
   backend/utils.c
   backend/operations/rsa.c
