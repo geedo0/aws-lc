@@ -492,9 +492,10 @@ OPENSSL_EXPORT int EVP_PKEY_print_params(BIO *out, const EVP_PKEY *pkey,
 
 // PKCS5_PBKDF2_HMAC computes |iterations| iterations of PBKDF2 of |password|
 // and |salt|, using |digest|, and outputs |key_len| bytes to |out_key|. It
-// returns one on success and zero on allocation failure or if |iterations| is
-// 0. It's recommended that |iterations| be set to a much higher number (at
-// least hundreds of thousands).
+// returns one on success and zero on allocation failure, if |iterations| is 0,
+// or if |iterations| is greater than |INT_MAX|. It's recommended that
+// |iterations| be set to a much higher number (at least hundreds of
+// thousands).
 OPENSSL_EXPORT int PKCS5_PBKDF2_HMAC(const char *password, size_t password_len,
                                      const uint8_t *salt, size_t salt_len,
                                      uint32_t iterations, const EVP_MD *digest,
@@ -707,10 +708,14 @@ OPENSSL_EXPORT int EVP_PKEY_derive_set_peer(EVP_PKEY_CTX *ctx, EVP_PKEY *peer);
 OPENSSL_EXPORT int EVP_PKEY_derive(EVP_PKEY_CTX *ctx, uint8_t *key,
                                    size_t *out_key_len);
 
-// EVP_PKEY_check supports EC and RSA keys and validates both the public and
-// private components of a key pair. For EC keys, it verifies that the private
-// key component exists and calls EC_KEY_check_key. For RSA keys, it calls
-// RSA_check_key which validates both public and private key relationships.
+// EVP_PKEY_check supports EC, RSA, and KEM keys and validates both the public
+// and private components of a key pair. For EC keys, it verifies that the
+// private key component exists and calls EC_KEY_check_key. For RSA keys, it
+// calls RSA_check_key which validates both public and private key
+// relationships. For KEM keys (e.g. ML-KEM), it requires the private key to be
+// present, validates both the public and private keys, and performs a Pairwise
+// Consistency Test (encapsulate then decapsulate) to confirm the keys form a
+// matching pair.
 //
 // It returns one on success and zero on error.
 OPENSSL_EXPORT int EVP_PKEY_check(EVP_PKEY_CTX *ctx);
@@ -721,6 +726,9 @@ OPENSSL_EXPORT int EVP_PKEY_check(EVP_PKEY_CTX *ctx);
 // For RSA keys, this calls |RSA_check_key| which requires the public and private
 // components of the key pair. This is different from OpenSSL which does not
 // support RSA keys via this API.
+// For KEM keys (e.g. ML-KEM), this validates the public key, and if the private
+// key is also present, validates it as well along with a Pairwise Consistency
+// Test. Unlike |EVP_PKEY_check|, the private key is not required.
 //
 // It returns one on success and zero on error.
 OPENSSL_EXPORT int EVP_PKEY_public_check(EVP_PKEY_CTX *ctx);
@@ -881,16 +889,24 @@ OPENSSL_EXPORT int EVP_PKEY_CTX_get_rsa_padding(EVP_PKEY_CTX *ctx,
                                                 int *out_padding);
 
 // EVP_PKEY_CTX_set_rsa_pss_saltlen sets the length of the salt in a PSS-padded
-// signature. A value of -1 cause the salt to be the same length as the digest
-// in the signature. A value of -2 causes the salt to be the maximum length
-// that will fit when signing and recovered from the signature when verifying.
-// Otherwise the value gives the size of the salt in bytes.
+// signature. A value of |RSA_PSS_SALTLEN_DIGEST| (-1) causes the salt to be the
+// same length as the digest in the signature. A value of |RSA_PSS_SALTLEN_AUTO|
+// (-2) causes the salt to be the maximum length that will fit when signing and
+// recovered from the signature when verifying. Otherwise the value gives the
+// size of the salt in bytes.
 //
-// If unsure, use -1.
+// For |EVP_PKEY_RSA_PSS| keys that carry a restricted salt length, a value
+// below that minimum is rejected. |RSA_PSS_SALTLEN_AUTO| is allowed, but verify
+// then requires the recovered salt to be at least that minimum. Note OpenSSL
+// instead rejects |RSA_PSS_SALTLEN_AUTO| here for a verify operation, and so
+// accepts only a salt of exactly the minimum.
+//
+// If unsure, use |RSA_PSS_SALTLEN_DIGEST|.
 //
 // Returns one on success or zero on error.
 //
-// TODO(davidben): The default is currently -2. Switch it to -1.
+// TODO(davidben): The default is currently |RSA_PSS_SALTLEN_AUTO|. Switch it to
+// |RSA_PSS_SALTLEN_DIGEST|.
 OPENSSL_EXPORT int EVP_PKEY_CTX_set_rsa_pss_saltlen(EVP_PKEY_CTX *ctx,
                                                     int salt_len);
 
@@ -986,6 +1002,16 @@ OPENSSL_EXPORT EVP_PKEY *EVP_PKEY_kem_new_raw_public_key(
 // EVP_PKEY_KEM, initializes the KEM key based on |nid| and populates the
 // secret key part of the KEM key with the contents of |in|. It returns the
 // pointer to the allocated PKEY on sucess and NULL on error.
+//
+// |in| is taken at face value: it is checked for length but not for
+// consistency, and the public key part is left unset. |EVP_PKEY_check| cannot
+// validate the result, because ML-KEM validation compares the two halves of the
+// pair against each other and only one is present here; it fails with
+// |EVP_R_MISSING_PUBLIC_KEY|. To import and validate a key of unknown
+// provenance, either supply both halves with |EVP_PKEY_kem_new_raw_key| and then
+// call |EVP_PKEY_check|, or parse the key from its PKCS#8 encoding with
+// |EVP_parse_private_key|, which validates the expandedKey and both formats as
+// RFC 9935 requires.
 OPENSSL_EXPORT EVP_PKEY *EVP_PKEY_kem_new_raw_secret_key(
                                     int nid, const uint8_t *in, size_t len);
 
@@ -1001,7 +1027,9 @@ OPENSSL_EXPORT EVP_PKEY *EVP_PKEY_kem_new_raw_key(int nid,
                                                   size_t len_secret);
 
 // EVP_PKEY_kem_check_key validates that the public key in |key| corresponds
-// to the secret key in |key|.
+// to the secret key in |key|, and that both encodings are well-formed. Both
+// halves of the key pair must be present. Prefer |EVP_PKEY_check| when a
+// private key is available, or |EVP_PKEY_public_check| for a public-only key.
 OPENSSL_EXPORT int EVP_PKEY_kem_check_key(EVP_PKEY *key);
 
 // EVP_PKEY_kem_get_type returns the |nid| of the configured KEM key in |pkey|.

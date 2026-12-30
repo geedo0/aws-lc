@@ -251,7 +251,7 @@ EC_GROUP *EC_GROUP_new_curve_GFp(const BIGNUM *p, const BIGNUM *a,
 
   ret = OPENSSL_zalloc(sizeof(EC_GROUP));
   if (ret == NULL) {
-    return NULL;
+    goto err;
   }
   ret->mutable_ec_group = 1;
   ret->conv_form = POINT_CONVERSION_UNCOMPRESSED;
@@ -542,6 +542,10 @@ EC_POINT *EC_POINT_new(const EC_GROUP *group) {
   }
 
   ret->group = EC_GROUP_dup(group);
+  if (ret->group == NULL) {
+    OPENSSL_free(ret);
+    return NULL;
+  }
   ec_GFp_simple_point_init(&ret->raw);
   return ret;
 }

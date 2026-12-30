@@ -15,6 +15,7 @@
 #include <openssl/mem.h>
 
 #include "../internal.h"
+#include "../test/file_util.h"
 #include "../test/test_util.h"
 #include "./internal.h"
 
@@ -43,6 +44,7 @@ using Socket = int;
 #define INVALID_SOCKET (-1)
 static int closesocket(const int sock) { return close(sock); }
 static std::string LastSocketError() { return strerror(errno); }
+static void SetLastSocketError(int error) { errno = error; }
 #else
 using Socket = SOCKET;
 static std::string LastSocketError() {
@@ -50,6 +52,7 @@ static std::string LastSocketError() {
   snprintf(buf, sizeof(buf), "%d", WSAGetLastError());
   return buf;
 }
+static void SetLastSocketError(int error) { WSASetLastError(error); }
 #endif
 
 struct SockaddrStorage {
@@ -278,21 +281,28 @@ static int prepare_unix_domain_socket(sockaddr_un *sun) {
   sun->sun_family = AF_UNIX;
 
   char dir_buffer[PATH_MAX] = {0};
-  char file_buffer[PATH_MAX] = {0};
 
   const size_t tmp_dir_len = createTempDirPath(dir_buffer);
-  const size_t tmp_file_len = createTempFILEpath(file_buffer);
+  if (tmp_dir_len == 0) {
+    return 0;
+  }
 
-  const size_t tmp_combined_len = tmp_dir_len + tmp_file_len + 1;
-  if (tmp_dir_len == 0 || tmp_file_len == 0 ||
-      tmp_combined_len >= sizeof(sun->sun_path) ||
+  // The temp dir is already unique, so a fixed leaf name suffices. Avoid
+  // |createTempFILEpath|: it creates a file to reserve the name, but the socket
+  // path below is a different path, so that file would just be leaked.
+  static const char kSocketName[] = "socket";
+  const size_t socket_name_len = sizeof(kSocketName) - 1;
+
+  // Length of "<dir>/<name>", excluding NUL.
+  const size_t tmp_combined_len = tmp_dir_len + 1 + socket_name_len;
+  if (tmp_combined_len >= sizeof(sun->sun_path) ||
       tmp_combined_len >= PATH_MAX) {
     return 0;
   }
   OPENSSL_memcpy((void *)sun->sun_path, (void *)dir_buffer, tmp_dir_len);
   sun->sun_path[tmp_dir_len] = '/';
-  OPENSSL_memcpy((void *)(sun->sun_path + tmp_dir_len + 1), (void *)file_buffer,
-                 tmp_file_len);
+  OPENSSL_memcpy((void *)(sun->sun_path + tmp_dir_len + 1), kSocketName,
+                 socket_name_len);
   sun->sun_path[tmp_combined_len] = '\0';
   return 1;
 }
@@ -381,28 +391,40 @@ static bool SocketSetNonBlocking(Socket sock) {
 #endif
 }
 
-enum class WaitType { kRead, kWrite };
+enum class WaitType { kRead, kWrite, kConnect };
 
 static bool WaitForSocket(Socket sock, WaitType wait_type) {
-  // Use an arbitrary 5-second timeout, so the test doesn't hang indefinitely if
-  // there's an issue.
-  static constexpr int kTimeoutSeconds = 5;
+  // Arbitrary timeouts, so the test cannot hang. |kConnect| waits on a full
+  // connection attempt, which Windows can take a couple of seconds to refuse.
+  const int timeout_seconds = wait_type == WaitType::kConnect ? 30 : 5;
+  // A failed connection attempt can surface as an error, not writability.
+  const bool watch_errors = wait_type == WaitType::kConnect;
 #if defined(OPENSSL_WINDOWS)
-  fd_set read_set, write_set;
+  fd_set read_set, write_set, error_set;
   FD_ZERO(&read_set);
   FD_ZERO(&write_set);
+  FD_ZERO(&error_set);
   fd_set *wait_set = wait_type == WaitType::kRead ? &read_set : &write_set;
   FD_SET(sock, wait_set);
-  timeval timeout = {kTimeoutSeconds, 0};
-  if (select(0 /* unused on Windows */, &read_set, &write_set, nullptr,
-             &timeout) <= 0) {
+  if (watch_errors) {
+    FD_SET(sock, &error_set);
+  }
+  timeval timeout = {timeout_seconds, 0};
+  if (select(0 /* unused on Windows */, &read_set, &write_set,
+             watch_errors ? &error_set : nullptr, &timeout) <= 0) {
     return false;
   }
-  return FD_ISSET(sock, wait_set);
+  return FD_ISSET(sock, wait_set) ||
+         (watch_errors && FD_ISSET(sock, &error_set));
 #else
   const short events = wait_type == WaitType::kRead ? POLLIN : POLLOUT;
   pollfd fd = {.fd = sock, .events = events, .revents = 0};
-  return poll(&fd, 1, kTimeoutSeconds * 1000) == 1 && (fd.revents & events);
+  if (poll(&fd, 1, timeout_seconds * 1000) != 1) {
+    return false;
+  }
+  // POLLERR and POLLHUP are reported regardless of |events|.
+  const int accepted = watch_errors ? (events | POLLERR | POLLHUP) : events;
+  return (fd.revents & accepted) != 0;
 #endif
 }
 
@@ -447,6 +469,110 @@ TEST(BIOTest, SocketConnect) {
   ASSERT_EQ(Bytes(kTestMessage, sizeof(kTestMessage)), Bytes(buf, sizeof(buf)));
 }
 
+static void TestSocketConnectFailure(bool non_blocking) {
+  sockaddr_in sin;
+  OPENSSL_cleanse(&sin, sizeof(sin));
+  sin.sin_family = AF_INET;
+  ASSERT_EQ(1, inet_pton(AF_INET, "127.0.0.1", &sin.sin_addr));
+
+  // Find an unused loopback port for the connection attempt.
+  OwnedSocket bound_sock(Bind(AF_INET, SOCK_STREAM,
+                              reinterpret_cast<const sockaddr *>(&sin),
+                              sizeof(sin)));
+  ASSERT_TRUE(bound_sock.is_valid()) << LastSocketError();
+
+  SockaddrStorage addr;
+  ASSERT_EQ(0, getsockname(bound_sock.get(), addr.addr_mut(), &addr.len))
+      << LastSocketError();
+
+  char hostname[80];
+  snprintf(hostname, sizeof(hostname), "127.0.0.1:%d",
+           ntohs(addr.ToIPv4().sin_port));
+  bound_sock.reset();
+
+  const bssl::UniquePtr<BIO> bio(BIO_new_connect(hostname));
+  ASSERT_TRUE(bio);
+  ASSERT_TRUE(BIO_set_nbio(bio.get(), non_blocking));
+
+  ERR_clear_error();
+  ASSERT_EQ(-1, BIO_do_connect(bio.get()));
+  const int fd = BIO_get_fd(bio.get(), nullptr);
+  ASSERT_NE(-1, fd);
+
+  // Some platforms (e.g. BSDs) refuse a non-blocking loopback connect
+  // immediately.
+  const bool blocked = non_blocking && BIO_should_retry(bio.get());
+  if (blocked) {
+    ASSERT_TRUE(WaitForSocket(fd, WaitType::kConnect)) << LastSocketError();
+
+    // A successful readiness call need not clear the retryable socket error left
+    // by connect. Ensure the connect BIO uses SO_ERROR, not this stale value.
+#if defined(OPENSSL_WINDOWS)
+    SetLastSocketError(WSAEWOULDBLOCK);
+#else
+    SetLastSocketError(EINPROGRESS);
+#endif
+    ERR_clear_error();
+    EXPECT_EQ(0, BIO_do_connect(bio.get()));
+  }
+  EXPECT_FALSE(BIO_should_retry(bio.get()));
+
+  uint32_t error = ERR_get_error();
+  EXPECT_EQ(ERR_LIB_SYS, ERR_GET_LIB(error));
+  // |ERR_GET_REASON| truncates to 12 bits, so Winsock codes (10000 and up)
+  // cannot round-trip. Only assert the reason where it is representable.
+#if !defined(OPENSSL_WINDOWS)
+  EXPECT_EQ(ECONNREFUSED, ERR_GET_REASON(error));
+#endif
+  // The reason depends on how the connect failed, not the NBIO setting.
+  const int reason = blocked ? BIO_R_NBIO_CONNECT_ERROR : BIO_R_CONNECT_ERROR;
+  error = ERR_get_error();
+  EXPECT_EQ(ERR_LIB_BIO, ERR_GET_LIB(error));
+  EXPECT_EQ(reason, ERR_GET_REASON(error));
+  EXPECT_EQ(0u, ERR_get_error());
+
+  // Even if the peer starts listening, the failed BIO must not silently create
+  // a new socket or interpret a cleared SO_ERROR as a successful connection.
+  bound_sock = Bind(AF_INET, SOCK_STREAM, addr.addr(), addr.len);
+  ASSERT_TRUE(bound_sock.is_valid()) << LastSocketError();
+  ASSERT_EQ(0, listen(bound_sock.get(), 1)) << LastSocketError();
+  ASSERT_EQ(0, BIO_do_connect(bio.get()));
+  EXPECT_FALSE(BIO_should_retry(bio.get()));
+  EXPECT_EQ(fd, BIO_get_fd(bio.get(), nullptr));
+  error = ERR_get_error();
+  EXPECT_EQ(ERR_LIB_BIO, ERR_GET_LIB(error));
+  EXPECT_EQ(reason, ERR_GET_REASON(error));
+  EXPECT_EQ(0u, ERR_get_error());
+
+  // Reading and writing must also fail without reporting a stale system error.
+  char buf[4];
+  EXPECT_EQ(0, BIO_read(bio.get(), buf, sizeof(buf)));
+  EXPECT_FALSE(BIO_should_retry(bio.get()));
+  error = ERR_get_error();
+  EXPECT_EQ(ERR_LIB_BIO, ERR_GET_LIB(error));
+  EXPECT_EQ(reason, ERR_GET_REASON(error));
+  EXPECT_EQ(0u, ERR_get_error());
+
+  EXPECT_EQ(0, BIO_write(bio.get(), "test", 4));
+  EXPECT_FALSE(BIO_should_retry(bio.get()));
+  error = ERR_get_error();
+  EXPECT_EQ(ERR_LIB_BIO, ERR_GET_LIB(error));
+  EXPECT_EQ(reason, ERR_GET_REASON(error));
+  EXPECT_EQ(0u, ERR_get_error());
+
+  // An explicit reset closes the failed socket and permits a fresh connection.
+  ASSERT_EQ(0, BIO_reset(bio.get()));
+  EXPECT_EQ(-1, BIO_get_fd(bio.get(), nullptr));
+  ASSERT_TRUE(BIO_set_nbio(bio.get(), 0));
+  ASSERT_EQ(1, BIO_do_connect(bio.get())) << LastSocketError();
+  EXPECT_FALSE(BIO_should_retry(bio.get()));
+  EXPECT_EQ(0u, ERR_get_error());
+}
+
+TEST(BIOTest, SocketConnectFailure) { TestSocketConnectFailure(false); }
+
+TEST(BIOTest, SocketNonBlockingConnectFailure) { TestSocketConnectFailure(true); }
+
 TEST(BIOTest, SocketNonBlocking) {
   OwnedSocket listening_sock = ListenLoopback(SOCK_STREAM);
   ASSERT_TRUE(listening_sock.is_valid()) << LastSocketError();
@@ -478,9 +604,11 @@ TEST(BIOTest, SocketNonBlocking) {
 
   // Reading from |accept_bio| should not block.
   char buf[sizeof(kTestMessage)];
+  EXPECT_FALSE(BIO_eof(accept_bio.get()));
   int ret = BIO_read(accept_bio.get(), buf, sizeof(buf));
   EXPECT_EQ(ret, -1);
   EXPECT_TRUE(BIO_should_read(accept_bio.get())) << LastSocketError();
+  EXPECT_FALSE(BIO_eof(accept_bio.get()));
 
   // Writing to |connect_bio| should eventually overflow the transport buffers
   // and also give a retryable error.
@@ -528,7 +656,191 @@ TEST(BIOTest, SocketNonBlocking) {
   ret = BIO_read(accept_bio.get(), buf, sizeof(buf));
   EXPECT_EQ(ret, 0) << LastSocketError();
   EXPECT_FALSE(BIO_should_read(accept_bio.get()));
+  EXPECT_TRUE(BIO_eof(accept_bio.get()));
 }
+
+static void TestStreamBIOEOF(const BIO_METHOD *method) {
+  OwnedSocket listening_sock = ListenLoopback(SOCK_STREAM, AF_INET);
+  ASSERT_TRUE(listening_sock.is_valid()) << LastSocketError();
+  SockaddrStorage addr = listening_sock.storage();
+
+  OwnedSocket connect_sock;
+  bssl::UniquePtr<BIO> bio;
+  if (method == BIO_s_connect()) {
+    char hostname[80];
+    snprintf(hostname, sizeof(hostname), "127.0.0.1:%d",
+             ntohs(addr.ToIPv4().sin_port));
+    bio.reset(BIO_new_connect(hostname));
+    ASSERT_TRUE(bio);
+    ASSERT_EQ(BIO_do_connect(bio.get()), 1) << LastSocketError();
+  } else {
+    connect_sock.reset(socket(addr.family(), SOCK_STREAM, 0));
+    ASSERT_TRUE(connect_sock.is_valid()) << LastSocketError();
+    ASSERT_EQ(connect(connect_sock.get(), addr.addr(), addr.len), 0)
+        << LastSocketError();
+    bio.reset(BIO_new(method));
+    ASSERT_TRUE(bio);
+    ASSERT_EQ(BIO_set_fd(bio.get(), connect_sock.get(), BIO_NOCLOSE), 1);
+  }
+
+  OwnedSocket peer(accept(listening_sock.get(), nullptr, nullptr));
+  ASSERT_TRUE(peer.is_valid()) << LastSocketError();
+  Socket fd = BIO_get_fd(bio.get(), nullptr);
+  ASSERT_TRUE(SocketSetNonBlocking(fd)) << LastSocketError();
+
+  char byte = 0;
+  EXPECT_EQ(BIO_eof(bio.get()), 0);
+  ASSERT_EQ(BIO_read(bio.get(), &byte, 1), -1);
+  EXPECT_TRUE(BIO_should_read(bio.get()));
+  EXPECT_TRUE(BIO_should_retry(bio.get()));
+  EXPECT_EQ(BIO_eof(bio.get()), 0);
+
+  ASSERT_EQ(send(peer.get(), "x", 1, 0), 1) << LastSocketError();
+  peer.reset();
+
+  // EOF is not reported until a read returns zero, even after the peer closes.
+  EXPECT_EQ(BIO_eof(bio.get()), 0);
+  ASSERT_TRUE(WaitForSocket(fd, WaitType::kRead)) << LastSocketError();
+  ASSERT_EQ(BIO_read(bio.get(), &byte, 1), 1);
+  EXPECT_EQ(byte, 'x');
+  EXPECT_FALSE(BIO_should_retry(bio.get()));
+  EXPECT_EQ(BIO_eof(bio.get()), 0);
+
+  ASSERT_TRUE(WaitForSocket(fd, WaitType::kRead)) << LastSocketError();
+  for (int attempt = 0; attempt < 3; attempt++) {
+    SCOPED_TRACE(attempt);
+    ASSERT_EQ(BIO_read(bio.get(), &byte, 1), 0);
+    EXPECT_FALSE(BIO_should_retry(bio.get()));
+    EXPECT_EQ(BIO_ctrl(bio.get(), BIO_CTRL_EOF, 0, nullptr), 1);
+    EXPECT_EQ(BIO_eof(bio.get()), 1);
+    EXPECT_EQ(BIO_test_flags(bio.get(), BIO_FLAGS_IN_EOF), BIO_FLAGS_IN_EOF);
+  }
+}
+
+TEST(BIOTest, SocketEOF) { TestStreamBIOEOF(BIO_s_socket()); }
+
+TEST(BIOTest, SocketConnectEOF) { TestStreamBIOEOF(BIO_s_connect()); }
+
+static constexpr int kNonEOFFlags =
+    BIO_FLAGS_BASE64_NO_NL | BIO_FLAGS_WRITE | BIO_FLAGS_SHOULD_RETRY;
+
+static void TestStreamBIOEOFReassign(const BIO_METHOD *method) {
+  for (int old_close : {BIO_CLOSE, BIO_NOCLOSE}) {
+    SCOPED_TRACE(old_close);
+    for (int new_close : {BIO_CLOSE, BIO_NOCLOSE}) {
+      SCOPED_TRACE(new_close);
+      OwnedSocket listener = ListenLoopback(SOCK_STREAM, AF_INET);
+      ASSERT_TRUE(listener.is_valid()) << LastSocketError();
+      SockaddrStorage addr = listener.storage();
+      OwnedSocket readers[2];
+      bssl::UniquePtr<BIO> bio(BIO_new(method));
+      ASSERT_TRUE(bio);
+
+      for (int phase = 0; phase < 2; phase++) {
+        SCOPED_TRACE(phase);
+        readers[phase].reset(socket(addr.family(), SOCK_STREAM, 0));
+        ASSERT_TRUE(readers[phase].is_valid()) << LastSocketError();
+        ASSERT_EQ(connect(readers[phase].get(), addr.addr(), addr.len), 0)
+            << LastSocketError();
+        OwnedSocket peer(accept(listener.get(), nullptr, nullptr));
+        ASSERT_TRUE(peer.is_valid()) << LastSocketError();
+        Socket fd = readers[phase].get();
+        ASSERT_TRUE(SocketSetNonBlocking(fd)) << LastSocketError();
+        int close_flag = phase == 0 ? old_close : new_close;
+        ASSERT_EQ(BIO_set_fd(bio.get(), fd, close_flag), 1);
+        if (close_flag == BIO_CLOSE) {
+          readers[phase].release();  // Ownership transferred to |bio|.
+        }
+
+        char byte = 0;
+        if (phase == 0) {
+          peer.reset();
+          ASSERT_TRUE(WaitForSocket(fd, WaitType::kRead)) << LastSocketError();
+          ASSERT_EQ(BIO_read(bio.get(), &byte, 1), 0);
+          ASSERT_EQ(BIO_eof(bio.get()), 1);
+          BIO_set_flags(bio.get(), kNonEOFFlags);
+          if (BIO_method_type(bio.get()) == BIO_TYPE_FD) {
+            // A socket is not seekable. Failed seeks/resets keep its EOF bit.
+            EXPECT_EQ(BIO_seek(bio.get(), 0), -1);
+            EXPECT_EQ(BIO_reset(bio.get()), -1);
+            EXPECT_EQ(BIO_eof(bio.get()), 1);
+            EXPECT_EQ(BIO_test_flags(bio.get(), kNonEOFFlags), kNonEOFFlags);
+          }
+        } else {
+          EXPECT_EQ(BIO_eof(bio.get()), 0);
+          EXPECT_EQ(BIO_test_flags(bio.get(), kNonEOFFlags),
+                    old_close == BIO_CLOSE ? 0 : kNonEOFFlags);
+          if (old_close == BIO_NOCLOSE) {
+            EXPECT_TRUE(SocketSetNonBlocking(readers[0].get()));
+          }
+          ASSERT_EQ(BIO_read(bio.get(), &byte, 1), -1);
+          EXPECT_TRUE(BIO_should_read(bio.get()));
+          EXPECT_EQ(BIO_eof(bio.get()), 0);
+          ASSERT_EQ(send(peer.get(), "x", 1, 0), 1) << LastSocketError();
+          ASSERT_TRUE(WaitForSocket(fd, WaitType::kRead)) << LastSocketError();
+          ASSERT_EQ(BIO_read(bio.get(), &byte, 1), 1);
+          EXPECT_EQ(byte, 'x');
+          EXPECT_EQ(BIO_eof(bio.get()), 0);
+        }
+      }
+    }
+  }
+}
+
+TEST(BIOTest, SocketEOFReassign) { TestStreamBIOEOFReassign(BIO_s_socket()); }
+
+#if !defined(OPENSSL_WINDOWS) && !defined(OPENSSL_NO_POSIX_IO)
+TEST(BIOTest, SocketFDEOF) { TestStreamBIOEOF(BIO_s_fd()); }
+
+TEST(BIOTest, SocketFDEOFReassign) { TestStreamBIOEOFReassign(BIO_s_fd()); }
+
+TEST(BIOTest, FDEOFRewind) {
+  if (SkipTempFileTests()) {
+    GTEST_SKIP();
+  }
+  TemporaryFile file;
+  ASSERT_TRUE(file.Init("xy"));
+  for (int close_flag : {BIO_CLOSE, BIO_NOCLOSE}) {
+    SCOPED_TRACE(close_flag);
+    for (bool reset : {false, true}) {
+      SCOPED_TRACE(reset);
+      ScopedFD fd = file.OpenFD(O_RDONLY);
+      ASSERT_TRUE(fd.is_valid());
+      bssl::UniquePtr<BIO> bio(BIO_new_fd(fd.get(), close_flag));
+      ASSERT_TRUE(bio);
+      if (close_flag == BIO_CLOSE) {
+        fd.release();  // Ownership transferred to |bio|.
+      }
+
+      char buf[2];
+      ASSERT_EQ(BIO_read(bio.get(), buf, sizeof(buf)), 2);
+      ASSERT_EQ(BIO_read(bio.get(), buf, 1), 0);
+      ASSERT_EQ(BIO_eof(bio.get()), 1);
+      BIO_set_flags(bio.get(), kNonEOFFlags);
+      EXPECT_EQ(BIO_seek(bio.get(), -1), -1);
+      EXPECT_EQ(BIO_tell(bio.get()), 2);
+      EXPECT_EQ(BIO_eof(bio.get()), 1);
+      EXPECT_EQ(BIO_test_flags(bio.get(), kNonEOFFlags), kNonEOFFlags);
+
+      ASSERT_EQ(reset ? BIO_reset(bio.get()) : BIO_seek(bio.get(), 0), 0);
+      EXPECT_EQ(BIO_eof(bio.get()), 0);
+      EXPECT_EQ(BIO_test_flags(bio.get(), kNonEOFFlags), kNonEOFFlags);
+      ASSERT_EQ(BIO_read(bio.get(), buf, sizeof(buf)), 2);
+      EXPECT_EQ(Bytes(buf, sizeof(buf)), Bytes("xy"));
+      ASSERT_EQ(BIO_read(bio.get(), buf, 1), 0);
+      ASSERT_EQ(BIO_eof(bio.get()), 1);
+
+      // Successful seeks to a nonzero offset also clear only EOF.
+      BIO_set_flags(bio.get(), kNonEOFFlags);
+      ASSERT_EQ(BIO_seek(bio.get(), 1), 1);
+      EXPECT_EQ(BIO_eof(bio.get()), 0);
+      EXPECT_EQ(BIO_test_flags(bio.get(), kNonEOFFlags), kNonEOFFlags);
+      ASSERT_EQ(BIO_read(bio.get(), buf, 1), 1);
+      EXPECT_EQ(buf[0], 'y');
+    }
+  }
+}
+#endif
 
 static bssl::UniquePtr<BIO> create_server_bio(int addr_family, int type) {
   // Create a server socket.

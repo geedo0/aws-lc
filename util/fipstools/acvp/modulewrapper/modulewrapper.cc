@@ -48,6 +48,7 @@
 #include "../../../../crypto/fipsmodule/curve25519/internal.h"
 #include "../../../../crypto/fipsmodule/ml_dsa/ml_dsa.h"
 #include "../../../../crypto/fipsmodule/ml_kem/ml_kem.h"
+#include "../../../../crypto/fipsmodule/slh_dsa/slh_dsa.h"
 #include "modulewrapper.h"
 
 
@@ -1613,6 +1614,51 @@ static bool GetConfig(const Span<const uint8_t> args[],
         ]
       },)"
       R"({
+        "algorithm": "SLH-DSA",
+        "mode": "keyGen",
+        "revision": "FIPS205-tr1",
+        "parameterSets": [
+          "SLH-DSA-SHAKE-128s",
+          "SLH-DSA-SHAKE-192s",
+          "SLH-DSA-SHAKE-256s"
+        ]
+      },{
+        "algorithm": "SLH-DSA",
+        "mode": "sigGen",
+        "revision": "FIPS205-tr1",
+        "capabilities": [{
+          "parameterSets": ["SLH-DSA-SHAKE-128s"],
+          "messageLength": [{"min": 8, "max": 65536, "increment": 8}],
+          "hashAlgs": ["SHAKE-128", "SHAKE-256"],
+          "contextLength": [{"min": 0, "max": 2040, "increment": 8}]
+        },{
+          "parameterSets": ["SLH-DSA-SHAKE-192s", "SLH-DSA-SHAKE-256s"],
+          "messageLength": [{"min": 8, "max": 65536, "increment": 8}],
+          "hashAlgs": ["SHAKE-256"],
+          "contextLength": [{"min": 0, "max": 2040, "increment": 8}]
+        }],
+        "deterministic": [true, false],
+        "signatureInterfaces": ["internal", "external"],
+        "preHash": ["pure", "preHash"]
+      },{
+        "algorithm": "SLH-DSA",
+        "mode": "sigVer",
+        "revision": "FIPS205-tr1",
+        "capabilities": [{
+          "parameterSets": ["SLH-DSA-SHAKE-128s"],
+          "messageLength": [{"min": 8, "max": 65536, "increment": 8}],
+          "hashAlgs": ["SHAKE-128", "SHAKE-256"],
+          "contextLength": [{"min": 0, "max": 2040, "increment": 8}]
+        },{
+          "parameterSets": ["SLH-DSA-SHAKE-192s", "SLH-DSA-SHAKE-256s"],
+          "messageLength": [{"min": 8, "max": 65536, "increment": 8}],
+          "hashAlgs": ["SHAKE-256"],
+          "contextLength": [{"min": 0, "max": 2040, "increment": 8}]
+        }],
+        "signatureInterfaces": ["internal", "external"],
+        "preHash": ["pure", "preHash"]
+      },)"
+      R"({
         "algorithm": "KTS-IFC",
         "revision": "Sp800-56Br2",
         "iutId": "ABCD",
@@ -1663,10 +1709,23 @@ static bool HashXof(const Span<const uint8_t> args[],
   //       https://pages.nist.gov/ACVP/draft-celi-acvp-sha3.html#name-capabilities-registration
   uint8_t digest[8192];
   const EVP_MD *md = MDFunc();
-  const uint8_t *outlen_bytes = args[1].data();
+
   // MD outLen is passed to modulewrapper as a length-4 byte array representing
   // a little-endian unsigned 32-bit integer.
-  uint32_t md_out_size = CRYPTO_load_u32_le(outlen_bytes);
+  uint32_t md_out_size = 0;
+  if (args[1].size() != sizeof(md_out_size)) {
+    LOG_ERROR(
+        "SHAKE output length argument has size %zu, but expected %zu bytes.\n",
+        args[1].size(), sizeof(md_out_size));
+    return false;
+  }
+  md_out_size = CRYPTO_load_u32_le(args[1].data());
+  if (md_out_size > sizeof(digest)) {
+    LOG_ERROR(
+        "SHAKE output length %u bytes exceeds the maximum of %zu bytes.\n",
+        static_cast<unsigned>(md_out_size), sizeof(digest));
+    return false;
+  }
 
   EVP_Digest(args[0].data(), args[0].size(), digest, &md_out_size, md, NULL);
 
@@ -1724,6 +1783,13 @@ static bool HashMCTSha3(const Span<const uint8_t> args[],
 template <const EVP_MD *(MDFunc)()>
 static bool HashMCTXof(const Span<const uint8_t> args[],
                        ReplyCallback write_reply) {
+
+  if (args[1].size() != sizeof(uint32_t) ||
+      args[2].size() != sizeof(uint32_t) ||
+      args[3].size() != sizeof(uint32_t)) {
+    return false;
+  }
+
   const uint8_t *max_outlen_bytes = args[1].data();
   const uint8_t *min_outlen_bytes = args[2].data();
   const uint8_t *outlen_bytes = args[3].data();
@@ -1733,6 +1799,11 @@ static bool HashMCTXof(const Span<const uint8_t> args[],
   uint32_t min_output_len = CRYPTO_load_u32_le(min_outlen_bytes);
   uint32_t max_output_len = CRYPTO_load_u32_le(max_outlen_bytes);
   uint32_t output_len = CRYPTO_load_u32_le(outlen_bytes);
+
+  if (min_output_len < 2 || min_output_len > max_output_len ||
+      output_len < min_output_len || output_len > max_output_len) {
+    return false;
+  }
   uint32_t range = max_output_len - min_output_len + 1;
 
   const size_t array_len = 1001;
@@ -1774,15 +1845,39 @@ static bool HashMCTXof(const Span<const uint8_t> args[],
 
 // The following logic conforms to the Large Data Tests described in
 // https://pages.nist.gov/ACVP/draft-celi-acvp-sha.html#name-large-data-tests-for-sha-1-
-// Which are the same for SHA-1, SHA2, and SHA3
-static unsigned char *BuildLDTMessage(const bssl::Span<const uint8_t> part_msg,
-                                      int times) {
-  size_t full_msg_size = part_msg.size() * times;
-  unsigned char *full_msg = (unsigned char *)malloc(full_msg_size);
-  for (int i = 0; i < times; i++) {
-    memcpy(full_msg + i * part_msg.size(), part_msg.data(), part_msg.size());
+// Which are the same for SHA-1, SHA2, and SHA3.
+//
+// |performLargeDataTest| advertises support for messages up to eight GiB.
+constexpr uint64_t kMaxLDTMessageLength = UINT64_C(8) << 30;
+
+static bssl::UniquePtr<uint8_t> BuildLDTMessage(
+    const Span<const uint8_t> part_msg,
+    const Span<const uint8_t> times_bytes, size_t *out_size) {
+  *out_size = 0;
+  if (times_bytes.size() != sizeof(uint64_t) || part_msg.empty()) {
+    return nullptr;
   }
 
+  uint64_t times = 0;
+  memcpy(&times, times_bytes.data(), sizeof(times));
+  if (times == 0 || times > kMaxLDTMessageLength / part_msg.size() ||
+      times > SIZE_MAX / part_msg.size()) {
+    return nullptr;
+  }
+
+  const size_t full_msg_size =
+      part_msg.size() * static_cast<size_t>(times);
+  bssl::UniquePtr<uint8_t> full_msg(
+      static_cast<uint8_t *>(OPENSSL_malloc(full_msg_size)));
+  if (!full_msg) {
+    return nullptr;
+  }
+  for (size_t offset = 0; offset < full_msg_size;
+       offset += part_msg.size()) {
+    memcpy(full_msg.get() + offset, part_msg.data(), part_msg.size());
+  }
+
+  *out_size = full_msg_size;
   return full_msg;
 }
 
@@ -1790,31 +1885,37 @@ template <uint8_t *(*OneShotHash)(const uint8_t *, size_t, uint8_t *),
           size_t DigestLength>
 static bool HashLDT(const Span<const uint8_t> args[],
                     ReplyCallback write_reply) {
+  size_t full_msg_size = 0;
+  bssl::UniquePtr<uint8_t> full_msg =
+      BuildLDTMessage(args[0], args[1], &full_msg_size);
+  if (!full_msg) {
+    return false;
+  }
+
   uint8_t digest[DigestLength];
-  int times;
-  memcpy(&times, args[1].data(), sizeof(int));
-
-  unsigned char *msg = BuildLDTMessage(args[0], times);
-
-  OneShotHash(msg, args[0].size() * times, digest);
-  free(msg);
+  if (OneShotHash(full_msg.get(), full_msg_size, digest) == nullptr) {
+    return false;
+  }
   return write_reply({Span<const uint8_t>(digest)});
 }
 
-template <const EVP_MD *(MDFunc)(), size_t DigestLength>
+template <const EVP_MD *(*MDFunc)(), size_t DigestLength>
 static bool HashLDTSha3(const Span<const uint8_t> args[],
                         ReplyCallback write_reply) {
+  size_t full_msg_size = 0;
+  bssl::UniquePtr<uint8_t> full_msg =
+      BuildLDTMessage(args[0], args[1], &full_msg_size);
+  if (!full_msg) {
+    return false;
+  }
+
   uint8_t digest[DigestLength];
-  const EVP_MD *md = MDFunc();
   unsigned int md_out_size = DigestLength;
-
-  int times;
-  memcpy(&times, args[1].data(), sizeof(int));
-
-  unsigned char *msg = BuildLDTMessage(args[0], times);
-
-  EVP_Digest(msg, args[0].size() * times, digest, &md_out_size, md, nullptr);
-  free(msg);
+  if (!EVP_Digest(full_msg.get(), full_msg_size, digest, &md_out_size, MDFunc(),
+                  nullptr) ||
+      md_out_size != DigestLength) {
+    return false;
+  }
   return write_reply({Span<const uint8_t>(digest)});
 }
 
@@ -3371,50 +3472,26 @@ static bool ECDH(const Span<const uint8_t> args[], ReplyCallback write_reply) {
   return write_reply({BIGNUMBytes(x.get()), BIGNUMBytes(y.get()), output});
 }
 
-static bool BuildFixedInfo(std::unique_ptr<uint8_t[]> &fixed_info,
-                           size_t &fixed_info_size,
-                           const Span<const uint8_t> &fixed_info_prefix,
-                           const Span<const uint8_t> &party_u_info,
-                           const Span<const uint8_t> &party_v_info,
-                           const std::vector<uint8_t> &x,
-                           const std::vector<uint8_t> &y) {
-  // Build fixedInfo: fixed_info_prefix || partyUInfo || partyVInfo
-  fixed_info_size = fixed_info_prefix.size() + party_u_info.size() +
-                    party_v_info.size() + x.size() + y.size();
-
-  fixed_info.reset(new uint8_t[fixed_info_size]);
-
-  if (!fixed_info) {
-    return false;
+static std::vector<uint8_t> BuildFixedInfo(Span<const uint8_t> prefix,
+                                           Span<const uint8_t> party_u_info,
+                                           Span<const uint8_t> party_v_info,
+                                           Span<const uint8_t> x,
+                                           Span<const uint8_t> y,
+                                           bool iut_is_party_u) {
+  std::vector<uint8_t> fixed_info(prefix.begin(), prefix.end());
+  fixed_info.insert(fixed_info.end(), party_u_info.begin(), party_u_info.end());
+  if (iut_is_party_u) {
+    fixed_info.insert(fixed_info.end(), x.begin(), x.end());
+    fixed_info.insert(fixed_info.end(), y.begin(), y.end());
+    fixed_info.insert(fixed_info.end(), party_v_info.begin(),
+                      party_v_info.end());
+  } else {
+    fixed_info.insert(fixed_info.end(), party_v_info.begin(),
+                      party_v_info.end());
+    fixed_info.insert(fixed_info.end(), x.begin(), x.end());
+    fixed_info.insert(fixed_info.end(), y.begin(), y.end());
   }
-
-  uint32_t p = 0;
-  memcpy(fixed_info.get(), fixed_info_prefix.data(), fixed_info_prefix.size());
-  p += fixed_info_prefix.size();
-
-  memcpy(fixed_info.get() + p, party_u_info.data(), party_u_info.size());
-  p += party_u_info.size();
-
-  if (party_u_info.size() < party_v_info.size()) {
-    memcpy(fixed_info.get() + p, x.data(), x.size());
-    p += x.size();
-
-    memcpy(fixed_info.get() + p, y.data(), y.size());
-    p += y.size();
-  }
-
-  memcpy(fixed_info.get() + p, party_v_info.data(), party_v_info.size());
-  p += party_v_info.size();
-
-  if (party_v_info.size() < party_u_info.size()) {
-    memcpy(fixed_info.get() + p, x.data(), x.size());
-    p += x.size();
-
-    memcpy(fixed_info.get() + p, y.data(), y.size());
-    p += y.size();
-  }
-
-  return true;
+  return fixed_info;
 }
 
 template <int Nid, const EVP_MD *(MDFunc)()>
@@ -3428,11 +3505,17 @@ static bool ECDH_SSKDF(const Span<const uint8_t> args[],
   const Span<const uint8_t> party_v_info = args[5];
   const Span<const uint8_t> out_len_bytes = args[6];
   const Span<const uint8_t> add_pub_keys = args[7];
+  const Span<const uint8_t> iut_is_party_u_bytes = args[8];
 
   uint32_t out_len = 0;
+  if (out_len_bytes.size() != sizeof(out_len)) {
+    return false;
+  }
   memcpy(&out_len, out_len_bytes.data(), sizeof(out_len));
 
   bool should_add_pub_keys = add_pub_keys.size() > 0 && add_pub_keys[0] != 0;
+  bool iut_is_party_u =
+      iut_is_party_u_bytes.size() > 0 && iut_is_party_u_bytes[0] != 0;
 
   // Step 1: ECDH - compute shared secret Z
   bssl::UniquePtr<EC_KEY> ec_key(EC_KEY_new_by_curve_name(Nid));
@@ -3478,26 +3561,27 @@ static bool ECDH_SSKDF(const Span<const uint8_t> args[],
     return false;
   }
 
-  // Determine if IUT is party V: in AFT mode, if party_v_info is shorter than
-  // party_u_info, it means IUT is party V (only has ID, no public key yet)
-  std::unique_ptr<uint8_t[]> fixed_info;
-  size_t fixed_info_size = 0;
   std::vector<uint8_t> x_bytes, y_bytes;
 
   if (should_add_pub_keys) {
-    x_bytes = BIGNUMBytes(x.get());
-    y_bytes = BIGNUMBytes(y.get());
+    // Encode the coordinates left-padded with zeros so their length is fixed.
+    const size_t field_len = (EC_GROUP_get_degree(group) + 7) / 8;
+    x_bytes.resize(field_len);
+    y_bytes.resize(field_len);
+    if (!BN_bn2bin_padded(x_bytes.data(), field_len, x.get()) ||
+        !BN_bn2bin_padded(y_bytes.data(), field_len, y.get())) {
+      return false;
+    }
   }
 
-  if (!BuildFixedInfo(fixed_info, fixed_info_size, fixed_info_prefix,
-                      party_u_info, party_v_info, x_bytes, y_bytes)) {
-    return false;
-  }
+  std::vector<uint8_t> fixed_info =
+      BuildFixedInfo(fixed_info_prefix, party_u_info, party_v_info, x_bytes,
+                     y_bytes, iut_is_party_u);
 
   // Step 2: One-Step KDF (SSKDF with digest)
   std::vector<uint8_t> output(out_len);
   if (!::SSKDF_digest(output.data(), out_len, MDFunc(), z.data(), z.size(),
-                      fixed_info.get(), fixed_info_size)) {
+                      fixed_info.data(), fixed_info.size())) {
     return false;
   }
 
@@ -3811,6 +3895,9 @@ static bool ML_KEM_DECAP(const Span<const uint8_t> args[],
       {Span<const uint8_t>(shared_secret.data(), shared_secret_len)});
 }
 
+// NOTE: ml_kem.h returns ML_KEM_SUCCESS (0), the inverse of the ml_dsa.h
+// handlers further down this file (ML_DSA_SUCCESS is 1). Do not copy a
+// condition between the two families without inverting it.
 template <int nid>
 static bool MLKEM_ENCAP_CHECK(const Span<const uint8_t> args[],
                          ReplyCallback write_reply) {
@@ -3829,7 +3916,7 @@ static bool MLKEM_ENCAP_CHECK(const Span<const uint8_t> args[],
 
   // The check_sk function validates mandated by FIPS 203 Section 7.2.
   uint8_t success_flag[1] = {0};
-  if(check_fn(ek.data(), ek.size()) != 0) {
+  if(check_fn(ek.data(), ek.size()) != ML_KEM_SUCCESS) {
     return write_reply({Span<const uint8_t>(success_flag)});
   }
 
@@ -3855,7 +3942,7 @@ static bool MLKEM_DECAP_CHECK(const Span<const uint8_t> args[],
 
   // The check_sk function validates mandated by FIPS 203 Section 7.3.
   uint8_t success_flag[1] = {0};
-  if(check_fn(dk.data(), dk.size()) != 0) {
+  if(check_fn(dk.data(), dk.size()) != ML_KEM_SUCCESS) {
     return write_reply({Span<const uint8_t>(success_flag)});
   }
 
@@ -3875,6 +3962,9 @@ static bool ED25519KeyGen(const Span<const uint8_t> args[],
 static bool ED25519KeyVer(const Span<const uint8_t> args[],
                           ReplyCallback write_reply) {
   const Span<const uint8_t> public_key = args[0];
+  if (public_key.size() != ED25519_PUBLIC_KEY_LEN) {
+    return false;
+  }
 
   uint8_t reply[1] = {0};
   if (::ED25519_check_public_key(public_key.data())) {
@@ -3890,6 +3980,9 @@ static bool ED25519SigGen(const Span<const uint8_t> args[],
                           ReplyCallback write_reply) {
   const Span<const uint8_t> seed = args[0];
   const Span<const uint8_t> message = args[1];
+  if (seed.size() != ED25519_PRIVATE_KEY_SEED_LEN) {
+    return false;
+  }
 
   std::vector<uint8_t> private_key(ED25519_PRIVATE_KEY_LEN);
   std::vector<uint8_t> public_key(ED25519_PUBLIC_KEY_LEN);
@@ -3911,6 +4004,10 @@ static bool ED25519SigVer(const Span<const uint8_t> args[],
   const Span<const uint8_t> message = args[0];
   const Span<const uint8_t> public_key = args[1];
   const Span<const uint8_t> signature = args[2];
+  if (public_key.size() != ED25519_PUBLIC_KEY_LEN ||
+      signature.size() != ED25519_SIGNATURE_LEN) {
+    return false;
+  }
 
   uint8_t reply[1] = {0};
   if (::ED25519_verify(message.data(), message.size(), signature.data(),
@@ -3928,6 +4025,9 @@ static bool ED25519phSigGen(const Span<const uint8_t> args[],
   const Span<const uint8_t> seed = args[0];
   const Span<const uint8_t> message = args[1];
   const Span<const uint8_t> context = args[2];
+  if (seed.size() != ED25519_PRIVATE_KEY_SEED_LEN) {
+    return false;
+  }
 
   std::vector<uint8_t> private_key(ED25519_PRIVATE_KEY_LEN);
   std::vector<uint8_t> public_key(ED25519_PUBLIC_KEY_LEN);
@@ -3950,6 +4050,10 @@ static bool ED25519phSigVer(const Span<const uint8_t> args[],
   const Span<const uint8_t> public_key = args[1];
   const Span<const uint8_t> signature = args[2];
   const Span<const uint8_t> context = args[3];
+  if (public_key.size() != ED25519_PUBLIC_KEY_LEN ||
+      signature.size() != ED25519_SIGNATURE_LEN) {
+    return false;
+  }
 
   uint8_t reply[1] = {0};
   if (::ED25519ph_verify(message.data(), message.size(), signature.data(),
@@ -4065,6 +4169,14 @@ static bool ML_DSA_SIGGEN(const Span<const uint8_t> args[],
     // Prepare |pre| exactly how |ml_dsa_sign| is doing. The maximum |context| size
     // for ML-DSA is 255 bytes. We append a 0 and the size as two additional bytes
     // before |context| to become the prefix string.
+    //
+    // Reject any context longer than 255 bytes, matching the validation in
+    // |mld_prepare_domain_separation_prefix|. The internal signing path we use
+    // here does not perform this check, so without it a larger |context| would
+    // overflow the fixed 257-byte |pre| buffer.
+    if (context.size() > 255) {
+      return false;
+    }
     uint8_t pre[257];
     pre[0] = 0;
     pre[1] = context.size();
@@ -4138,6 +4250,161 @@ static bool ML_DSA_SIGVER(const Span<const uint8_t> args[], ReplyCallback write_
     }
   }
 
+  return write_reply({Span<const uint8_t>(reply)});
+}
+
+// SLHDSASignatureMode parses the signature interface and pre-hash arguments
+// sent by acvptool. |sig_interface| is "internal" or "external". |hash_alg| is
+// empty for the internal interface and for pure SLH-DSA, and otherwise names
+// the pre-hash function, whose NID is written to |*out_hash_nid|. For pure
+// SLH-DSA and the internal interface, |*out_hash_nid| is |NID_undef|. The
+// internal interface takes no context string.
+static bool SLHDSASignatureMode(Span<const uint8_t> sig_interface,
+                                Span<const uint8_t> hash_alg,
+                                Span<const uint8_t> context,
+                                bool *out_external, int *out_hash_nid) {
+  *out_hash_nid = NID_undef;
+  if (StringEq(sig_interface, "internal")) {
+    *out_external = false;
+    return hash_alg.empty() && context.empty();
+  }
+  if (!StringEq(sig_interface, "external")) {
+    return false;
+  }
+  *out_external = true;
+  if (hash_alg.empty()) {
+    return true;
+  }
+  // |slh_dsa_prehash_digest_bytes| rejects hashes SLH-DSA does not support.
+  const EVP_MD *md = HashFromName(hash_alg);
+  if (md == nullptr) {
+    return false;
+  }
+  *out_hash_nid = EVP_MD_type(md);
+  return true;
+}
+
+template <const SLHDSA_PARAMS *(*Params)()>
+static bool SLH_DSA_KEYGEN(const Span<const uint8_t> args[],
+                           ReplyCallback write_reply) {
+  const SLHDSA_PARAMS *params = Params();
+  const Span<const uint8_t> sk_seed = args[0];
+  const Span<const uint8_t> sk_prf = args[1];
+  const Span<const uint8_t> pk_seed = args[2];
+
+  // |slh_dsa_keypair_internal| takes SK.seed || SK.prf || PK.seed.
+  std::vector<uint8_t> seed;
+  seed.insert(seed.end(), sk_seed.begin(), sk_seed.end());
+  seed.insert(seed.end(), sk_prf.begin(), sk_prf.end());
+  seed.insert(seed.end(), pk_seed.begin(), pk_seed.end());
+
+  std::vector<uint8_t> public_key(slh_dsa_public_key_bytes(params));
+  std::vector<uint8_t> private_key(slh_dsa_private_key_bytes(params));
+  if (!slh_dsa_keypair_internal(params, public_key.data(), public_key.size(),
+                                private_key.data(), private_key.size(),
+                                seed.data(), seed.size())) {
+    return false;
+  }
+  return write_reply({Span<const uint8_t>(public_key),
+                      Span<const uint8_t>(private_key)});
+}
+
+template <const SLHDSA_PARAMS *(*Params)()>
+static bool SLH_DSA_SIGGEN(const Span<const uint8_t> args[],
+                           ReplyCallback write_reply) {
+  const SLHDSA_PARAMS *params = Params();
+  const Span<const uint8_t> sk = args[0];
+  const Span<const uint8_t> msg = args[1];
+  const Span<const uint8_t> context = args[2];
+  // Empty for the deterministic variant.
+  const Span<const uint8_t> addrnd = args[3];
+
+  bool external;
+  int hash_nid;
+  if (!SLHDSASignatureMode(args[4], args[5], context, &external, &hash_nid)) {
+    return false;
+  }
+
+  // The public signing functions draw their randomness from the RBG, so build
+  // M' here as they do (FIPS 205, Algorithms 22 and 23) and sign it with
+  // |slh_dsa_sign_internal|, which takes the randomness as an input. The
+  // public verification functions in |SLH_DSA_SIGVER| cover the module's own
+  // construction of M'.
+  std::vector<uint8_t> pre;
+  std::vector<uint8_t> digest;
+  Span<const uint8_t> to_sign = msg;
+  if (external) {
+    if (context.size() > SLHDSA_MAX_CONTEXT_BYTES) {
+      return false;
+    }
+    pre.push_back(hash_nid == NID_undef ? 0 : 1);
+    pre.push_back(static_cast<uint8_t>(context.size()));
+    pre.insert(pre.end(), context.begin(), context.end());
+    if (hash_nid != NID_undef) {
+      // The DER encoding of the pre-hash OID, 2.16.840.1.101.3.4.2.11 for
+      // SHAKE128 or 2.16.840.1.101.3.4.2.12 for SHAKE256 (FIPS 205,
+      // Algorithm 23, lines 16 and 19).
+      static const uint8_t kOIDPrefix[] = {0x06, 0x09, 0x60, 0x86, 0x48,
+                                           0x01, 0x65, 0x03, 0x04, 0x02};
+      pre.insert(pre.end(), std::begin(kOIDPrefix), std::end(kOIDPrefix));
+      pre.push_back(hash_nid == NID_shake128 ? 0x0b : 0x0c);
+
+      digest.resize(slh_dsa_prehash_digest_bytes(params, hash_nid));
+      bssl::ScopedEVP_MD_CTX ctx;
+      if (digest.empty() ||
+          !EVP_DigestInit_ex(ctx.get(), EVP_get_digestbynid(hash_nid),
+                             nullptr) ||
+          !EVP_DigestUpdate(ctx.get(), msg.data(), msg.size()) ||
+          !EVP_DigestFinalXOF(ctx.get(), digest.data(), digest.size())) {
+        return false;
+      }
+      to_sign = digest;
+    }
+  }
+
+  std::vector<uint8_t> signature(slh_dsa_signature_bytes(params));
+  if (!slh_dsa_sign_internal(params, signature.data(), signature.size(),
+                             sk.data(), sk.size(), pre.data(), pre.size(),
+                             to_sign.data(), to_sign.size(),
+                             addrnd.empty() ? nullptr : addrnd.data(),
+                             addrnd.size())) {
+    return false;
+  }
+  return write_reply({Span<const uint8_t>(signature)});
+}
+
+template <const SLHDSA_PARAMS *(*Params)()>
+static bool SLH_DSA_SIGVER(const Span<const uint8_t> args[],
+                           ReplyCallback write_reply) {
+  const SLHDSA_PARAMS *params = Params();
+  const Span<const uint8_t> sig = args[0];
+  const Span<const uint8_t> pk = args[1];
+  const Span<const uint8_t> msg = args[2];
+  const Span<const uint8_t> context = args[3];
+
+  bool external;
+  int hash_nid;
+  if (!SLHDSASignatureMode(args[4], args[5], context, &external, &hash_nid)) {
+    return false;
+  }
+
+  // The external interface uses the public verification functions, which
+  // build M' themselves (FIPS 205, Algorithms 24 and 25).
+  int ok;
+  if (!external) {
+    ok = slh_dsa_verify_internal(params, sig.data(), sig.size(), pk.data(),
+                                 pk.size(), nullptr, 0, msg.data(), msg.size());
+  } else if (hash_nid == NID_undef) {
+    ok = slh_dsa_verify(params, sig.data(), sig.size(), pk.data(), pk.size(),
+                        msg.data(), msg.size(), context.data(),
+                        context.size());
+  } else {
+    ok = slh_dsa_prehash_verify(params, sig.data(), sig.size(), pk.data(),
+                                pk.size(), hash_nid, msg.data(), msg.size(),
+                                context.data(), context.size());
+  }
+
+  uint8_t reply[1] = {static_cast<uint8_t>(ok ? 1 : 0)};
   return write_reply({Span<const uint8_t>(reply)});
 }
 
@@ -4311,9 +4578,9 @@ static struct {
     {"ECDH/P-256", 3, ECDH<NID_X9_62_prime256v1>},
     {"ECDH/P-384", 3, ECDH<NID_secp384r1>},
     {"ECDH/P-521", 3, ECDH<NID_secp521r1>},
-    {"KAS-ECC/OneStep/P-224/SHA2-384", 8,
+    {"KAS-ECC/OneStep/P-224/SHA2-384", 9,
      ECDH_SSKDF<NID_secp224r1, EVP_sha384>},
-    {"KAS-ECC/OneStep/P-384/SHA2-384", 8,
+    {"KAS-ECC/OneStep/P-384/SHA2-384", 9,
      ECDH_SSKDF<NID_secp384r1, EVP_sha384>},
     {"FFDH", 6, FFDH},
     {"PBKDF", 5, PBKDF},
@@ -4459,7 +4726,16 @@ static struct {
     {"ML-DSA/ML-DSA-87/sigGen", 6, ML_DSA_SIGGEN<NID_MLDSA87>},
     {"ML-DSA/ML-DSA-44/sigVer", 6, ML_DSA_SIGVER<NID_MLDSA44>},
     {"ML-DSA/ML-DSA-65/sigVer", 6, ML_DSA_SIGVER<NID_MLDSA65>},
-    {"ML-DSA/ML-DSA-87/sigVer", 6, ML_DSA_SIGVER<NID_MLDSA87>}};
+    {"ML-DSA/ML-DSA-87/sigVer", 6, ML_DSA_SIGVER<NID_MLDSA87>},
+    {"SLH-DSA/SLH-DSA-SHAKE-128s/keyGen", 3, SLH_DSA_KEYGEN<slh_dsa_shake_128s_params>},
+    {"SLH-DSA/SLH-DSA-SHAKE-192s/keyGen", 3, SLH_DSA_KEYGEN<slh_dsa_shake_192s_params>},
+    {"SLH-DSA/SLH-DSA-SHAKE-256s/keyGen", 3, SLH_DSA_KEYGEN<slh_dsa_shake_256s_params>},
+    {"SLH-DSA/SLH-DSA-SHAKE-128s/sigGen", 6, SLH_DSA_SIGGEN<slh_dsa_shake_128s_params>},
+    {"SLH-DSA/SLH-DSA-SHAKE-192s/sigGen", 6, SLH_DSA_SIGGEN<slh_dsa_shake_192s_params>},
+    {"SLH-DSA/SLH-DSA-SHAKE-256s/sigGen", 6, SLH_DSA_SIGGEN<slh_dsa_shake_256s_params>},
+    {"SLH-DSA/SLH-DSA-SHAKE-128s/sigVer", 6, SLH_DSA_SIGVER<slh_dsa_shake_128s_params>},
+    {"SLH-DSA/SLH-DSA-SHAKE-192s/sigVer", 6, SLH_DSA_SIGVER<slh_dsa_shake_192s_params>},
+    {"SLH-DSA/SLH-DSA-SHAKE-256s/sigVer", 6, SLH_DSA_SIGVER<slh_dsa_shake_256s_params>}};
 
 Handler FindHandler(Span<const Span<const uint8_t>> args) {
   const bssl::Span<const uint8_t> algorithm = args[0];

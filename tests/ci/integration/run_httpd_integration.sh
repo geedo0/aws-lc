@@ -66,8 +66,9 @@ function run_httpd_test() {
   httpd_patch
   httpd_build
 
-  # Ensure httpd is linked to AWS-LC
-  nm --defined-only "${HTTPD_INSTALL_FOLDER}/bin/httpd" | grep -q awslc_version_string
+  # Ensure httpd is linked to AWS-LC.
+  # Drain nm's output so this also works when pipefail is enabled.
+  nm --defined-only "${HTTPD_INSTALL_FOLDER}/bin/httpd" | grep awslc_version_string > /dev/null
 
   # Setup Python environment and run tests
   setup_python_env
@@ -78,9 +79,10 @@ function run_httpd_test() {
 }
 
 function httpd_patch() {
-  # if the directory exists
   if [ -d "${HTTPD_PATCH_FOLDER}/${HTTPD_TAG}" ]; then
-    patch -p1 --quiet -i "${HTTPD_PATCH_FOLDER}/${HTTPD_TAG}"/*
+    for patch_file in "${HTTPD_PATCH_FOLDER}/${HTTPD_TAG}"/*.patch; do
+      patch -p1 --quiet -i "${patch_file}"
+    done
   else
     echo "No patches found for httpd tag: '${HTTPD_TAG}'"
   fi

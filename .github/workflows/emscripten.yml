@@ -4,7 +4,7 @@
 name: WASM Build & Test
 on:
   push:
-    branches: ["*"]
+    branches: ["main", "fips-*"]
   pull_request:
     branches: ["*"]
 concurrency:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
@@ -34,7 +34,7 @@ jobs:
           sudo apt-get -y --no-install-recommends install cmake ninja-build
 
       - name: Setup Emscripten SDK
-        uses: mymindstorm/setup-emsdk@v16
+        uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
           version: ${{ env.EMSDK_VERSION }}
 

@@ -19,14 +19,17 @@ const std::vector<unsigned> kStandardKeySizes = {1024, 2048, 3072, 4096};
 struct CipherTestCase {
   const char *cipher_flag;  // "-aes128", "-des3", etc.
   const char *cipher_name;  // "AES-128-CBC", "DES3-CBC", etc.
+  const char *dek_info;     // Cipher name in the PEM DEK-Info header.
 };
 
 static const CipherTestCase kCipherTestCases[] = {
-    {"-des3", "DES3-CBC"},
-    {"-aes128", "AES-128-CBC"},
-    {"-aes192", "AES-192-CBC"},
-    {"-aes256", "AES-256-CBC"},
+    {"-des3", "DES3-CBC", "DES-EDE3-CBC"},
+    {"-aes128", "AES-128-CBC", "AES-128-CBC"},
+    {"-aes192", "AES-192-CBC", "AES-192-CBC"},
+    {"-aes256", "AES-256-CBC", "AES-256-CBC"},
 };
+
+static const char kTraditionalBegin[] = "-----BEGIN RSA PRIVATE KEY-----\n";
 
 
 class GenRSATestBase : public ::testing::Test {
@@ -131,7 +134,7 @@ class GenRSATestBase : public ::testing::Test {
     } else {
       args = {std::to_string(key_size)};
     }
-    return genrsaTool(args);
+    return genrsaTool(args) == kToolExitSuccess;
   }
 
   bool HasCrossCompatibilityTools() {
@@ -205,8 +208,9 @@ TEST_P(GenRSAParamTest, OpenSSLCompatibility) {
   EXPECT_TRUE(GenerateKey(key_size, out_path_tool))
       << "AWS-LC key generation failed";
 
-  std::string verify_cmd = std::string(openssl_executable_path) + " rsa -in " +
-                           out_path_tool + " -check -noout";
+  std::string verify_cmd = ShellEscape(openssl_executable_path) +
+                           " rsa -in " + ShellEscape(out_path_tool) +
+                           " -check -noout";
   EXPECT_EQ(system(verify_cmd.c_str()), 0) << "OpenSSL verification failed";
 }
 
@@ -219,10 +223,27 @@ TEST_P(GenRSACipherParamTest, EncryptedKeyGeneration) {
   args_list_t args{cipher_test.cipher_flag, "-passout",
                    "pass:testpassword",     "-out",
                    out_path_tool,           "2048"};
-  EXPECT_TRUE(genrsaTool(args))
+  EXPECT_EQ(kToolExitSuccess, genrsaTool(args))
       << cipher_test.cipher_name << " encrypted key generation should work";
   EXPECT_TRUE(ValidateEncryptedKeyFile(out_path_tool, "testpassword"))
       << cipher_test.cipher_name << " encrypted key should be valid";
+}
+
+// Like OpenSSL 1.1.1, an encrypted key is written in the traditional PEM form
+// with RFC 1423 encryption headers, not as encrypted PKCS#8.
+TEST_P(GenRSACipherParamTest, EncryptedKeyTraditionalFormat) {
+  const CipherTestCase &cipher_test = GetParam();
+
+  args_list_t args{cipher_test.cipher_flag, "-passout",
+                   "pass:testpassword",     "-out",
+                   out_path_tool,           "2048"};
+  ASSERT_EQ(kToolExitSuccess, genrsaTool(args));
+
+  const std::string expected_prefix = std::string(kTraditionalBegin) +
+                                      "Proc-Type: 4,ENCRYPTED\n" +
+                                      "DEK-Info: " + cipher_test.dek_info + ",";
+  const std::string content = ReadFileToString(out_path_tool);
+  EXPECT_EQ(0u, content.rfind(expected_prefix, 0)) << content;
 }
 
 TEST_P(GenRSACipherParamTest, OpenSSLCompatibility) {
@@ -237,11 +258,11 @@ TEST_P(GenRSACipherParamTest, OpenSSLCompatibility) {
   args_list_t args{cipher_test.cipher_flag, "-passout",
                    "pass:testpassword",     "-out",
                    out_path_tool,           "2048"};
-  EXPECT_TRUE(genrsaTool(args))
+  EXPECT_EQ(kToolExitSuccess, genrsaTool(args))
       << "AWS-LC " << cipher_test.cipher_name << " key generation failed";
 
-  std::string verify_cmd = std::string(openssl_executable_path) + " rsa -in " +
-                           out_path_tool +
+  std::string verify_cmd = ShellEscape(openssl_executable_path) +
+                           " rsa -in " + ShellEscape(out_path_tool) +
                            " -passin pass:testpassword -check -noout";
   EXPECT_EQ(system(verify_cmd.c_str()), 0)
       << "OpenSSL verification of AWS-LC " << cipher_test.cipher_name
@@ -253,14 +274,26 @@ INSTANTIATE_TEST_SUITE_P(AllCiphers, GenRSACipherParamTest,
 
 TEST_F(GenRSATest, DefaultKeyGeneration) {
   args_list_t args{"-out", out_path_tool};
-  EXPECT_TRUE(genrsaTool(args)) << "Default key generation failed";
+  EXPECT_EQ(kToolExitSuccess, genrsaTool(args))
+      << "Default key generation failed";
   EXPECT_TRUE(ValidateKeyFile(out_path_tool))
       << "Default key file validation failed";
 }
 
+// Like OpenSSL 1.1.1, an unencrypted key is written in the traditional PEM
+// form, not as PKCS#8.
+TEST_F(GenRSATest, TraditionalFormat) {
+  args_list_t args{"-out", out_path_tool, "2048"};
+  ASSERT_EQ(kToolExitSuccess, genrsaTool(args));
+
+  const std::string content = ReadFileToString(out_path_tool);
+  EXPECT_EQ(0u, content.rfind(kTraditionalBegin, 0)) << content;
+  EXPECT_EQ(std::string::npos, content.find("Proc-Type")) << content;
+}
+
 TEST_F(GenRSATest, HelpOption) {
   args_list_t args{"-help"};
-  EXPECT_TRUE(genrsaTool(args)) << "Help command failed";
+  EXPECT_EQ(kToolExitSuccess, genrsaTool(args)) << "Help command failed";
 }
 
 TEST_F(GenRSATest, StdoutOutput) {
@@ -273,7 +306,7 @@ TEST_F(GenRSATest, StdoutOutput) {
 TEST_F(GenRSATest, FileOutput) {
   // Test file output
   args_list_t file_args{"-out", out_path_tool, "2048"};
-  EXPECT_TRUE(genrsaTool(file_args)) << "File output failed";
+  EXPECT_EQ(kToolExitSuccess, genrsaTool(file_args)) << "File output failed";
   EXPECT_TRUE(ValidateKeyFile(out_path_tool))
       << "File output validation failed";
 }
@@ -282,21 +315,22 @@ TEST_F(GenRSATest, ArgumentParsingErrors) {
   // Test incorrect argument order
   {
     args_list_t args{"2048", "-out", out_path_tool};
-    EXPECT_FALSE(genrsaTool(args))
+    EXPECT_EQ(kToolExitFailure, genrsaTool(args))
         << "Command should fail with incorrect argument order";
   }
 
   // Test invalid key size
   {
     args_list_t args{"-out", out_path_tool, "invalid"};
-    EXPECT_FALSE(genrsaTool(args))
+    EXPECT_EQ(kToolExitFailure, genrsaTool(args))
         << "Command should fail with invalid key size";
   }
 
   // Test zero key size
   {
     args_list_t args{"-out", out_path_tool, "0"};
-    EXPECT_FALSE(genrsaTool(args)) << "Command should fail with zero key size";
+    EXPECT_EQ(kToolExitFailure, genrsaTool(args))
+        << "Command should fail with zero key size";
   }
 }
 
@@ -304,7 +338,7 @@ TEST_F(GenRSATest, FileIOErrors) {
   // Test invalid output path
   {
     args_list_t args{"-out", "/nonexistent/directory/key.pem", "2048"};
-    EXPECT_FALSE(genrsaTool(args))
+    EXPECT_EQ(kToolExitFailure, genrsaTool(args))
         << "Command should fail with invalid output path";
   }
 }
@@ -313,7 +347,8 @@ TEST_F(GenRSATest, ArgumentValidation) {
   // Test help takes precedence
   {
     args_list_t args{"-help", "-out", out_path_tool, "2048"};
-    EXPECT_TRUE(genrsaTool(args)) << "Help should work even with other args";
+    EXPECT_EQ(kToolExitSuccess, genrsaTool(args))
+        << "Help should work even with other args";
   }
 }
 
@@ -322,21 +357,21 @@ TEST_F(GenRSATest, CipherMutualExclusionValidation) {
   {
     args_list_t args{"-aes128", "-aes256",     "-passout", "pass:testpassword",
                      "-out",    out_path_tool, "2048"};
-    EXPECT_FALSE(genrsaTool(args))
+    EXPECT_EQ(kToolExitFailure, genrsaTool(args))
         << "Command should fail with multiple cipher options";
   }
 
   {
     args_list_t args{"-aes128", "-des3",       "-passout", "pass:testpassword",
                      "-out",    out_path_tool, "2048"};
-    EXPECT_FALSE(genrsaTool(args))
+    EXPECT_EQ(kToolExitFailure, genrsaTool(args))
         << "Command should fail with multiple cipher options";
   }
 
   {
     args_list_t args{"-aes192", "-des3",       "-passout", "pass:testpassword",
                      "-out",    out_path_tool, "2048"};
-    EXPECT_FALSE(genrsaTool(args))
+    EXPECT_EQ(kToolExitFailure, genrsaTool(args))
         << "Command should fail with multiple cipher options";
   }
 }

@@ -140,7 +140,23 @@ OBJ = curve25519/bignum_add_p25519.o \
       generic/word_recip.o \
       mldsa/mldsa_intt.o \
       mldsa/mldsa_ntt.o \
+      mldsa/mldsa_nttunpack.o \
+      mldsa/mldsa_pointwise.o \
+      mldsa/mldsa_pointwise_acc_l4.o \
+      mldsa/mldsa_pointwise_acc_l5.o \
+      mldsa/mldsa_pointwise_acc_l7.o \
+      mldsa/mldsa_caddq.o \
+      mldsa/mldsa_chknorm.o \
+      mldsa/mldsa_decompose_32.o \
+      mldsa/mldsa_decompose_88.o \
+      mldsa/mldsa_poly_use_hint_32.o \
+      mldsa/mldsa_poly_use_hint_88.o \
+      mldsa/mldsa_polyz_unpack_17.o \
+      mldsa/mldsa_polyz_unpack_19.o \
       mldsa/mldsa_reduce.o \
+      mldsa/mldsa_rej_uniform_VARIABLE_TIME.o \
+      mldsa/mldsa_rej_uniform_eta2_VARIABLE_TIME.o \
+      mldsa/mldsa_rej_uniform_eta4_VARIABLE_TIME.o \
       mlkem/mlkem_basemul_k2.o \
       mlkem/mlkem_basemul_k3.o \
       mlkem/mlkem_basemul_k4.o \
@@ -220,15 +236,31 @@ OBJ = curve25519/bignum_add_p25519.o \
       p384/bignum_montmul_p384_alt.o \
       p384/bignum_montsqr_p384.o \
       p384/bignum_montsqr_p384_alt.o \
+      p384/bignum_mul_p384.o \
+      p384/bignum_mul_p384_alt.o \
       p384/bignum_mux_6.o \
       p384/bignum_neg_p384.o \
       p384/bignum_nonzero_6.o \
       p384/bignum_optneg_p384.o \
+      p384/bignum_sqr_p384.o \
+      p384/bignum_sqr_p384_alt.o \
       p384/bignum_sub_p384.o \
       p384/bignum_tomont_p384.o \
       p384/bignum_tomont_p384_alt.o \
       p384/bignum_triple_p384.o \
       p384/bignum_triple_p384_alt.o \
+      p384/p384_jadd.o \
+      p384/p384_jadd_alt.o \
+      p384/p384_jdouble.o \
+      p384/p384_jdouble_alt.o \
+      p384/p384_jmixadd.o \
+      p384/p384_jmixadd_alt.o \
+      p384/p384_jscalarmul.o \
+      p384/p384_jscalarmul_alt.o \
+      p384/p384_jscalarmulbase.o \
+      p384/p384_jscalarmulbase_alt.o \
+      p384/p384_jscalarmuldouble_VARIABLE_TIME.o \
+      p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.o \
       p384/p384_montjadd.o \
       p384/p384_montjadd_alt.o \
       p384/p384_montjdouble.o \
@@ -237,6 +269,10 @@ OBJ = curve25519/bignum_add_p25519.o \
       p384/p384_montjmixadd_alt.o \
       p384/p384_montjscalarmul.o \
       p384/p384_montjscalarmul_alt.o \
+      p384/p384_montjscalarmulbase.o \
+      p384/p384_montjscalarmulbase_alt.o \
+      p384/p384_montjscalarmuldouble_VARIABLE_TIME.o \
+      p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.o \
       p521/bignum_add_p521.o \
       p521/bignum_cmul_p521.o \
       p521/bignum_cmul_p521_alt.o \
@@ -279,7 +315,9 @@ OBJ = curve25519/bignum_add_p25519.o \
       secp256k1/bignum_demont_p256k1.o \
       secp256k1/bignum_double_p256k1.o \
       secp256k1/bignum_half_p256k1.o \
+      secp256k1/bignum_mod_n256k1.o \
       secp256k1/bignum_mod_n256k1_4.o \
+      secp256k1/bignum_mod_p256k1.o \
       secp256k1/bignum_mod_p256k1_4.o \
       secp256k1/bignum_montmul_p256k1.o \
       secp256k1/bignum_montmul_p256k1_alt.o \

@@ -194,6 +194,15 @@ int EVP_MD_CTX_reset(EVP_MD_CTX *ctx) {
 }
 
 int EVP_DigestInit_ex(EVP_MD_CTX *ctx, const EVP_MD *type, ENGINE *engine) {
+  if (type == NULL) {
+    // A NULL |type| restarts the digest |ctx| was last configured with.
+    if (ctx->digest == NULL) {
+      OPENSSL_PUT_ERROR(DIGEST, DIGEST_R_INPUT_NOT_INITIALIZED);
+      return 0;
+    }
+    type = ctx->digest;
+  }
+
   if (ctx->digest != type) {
     if (!used_for_hmac(ctx)) {
       // Drop any existing digest state first. On allocation failure below
@@ -211,6 +220,17 @@ int EVP_DigestInit_ex(EVP_MD_CTX *ctx, const EVP_MD *type, ENGINE *engine) {
       }
       ctx->md_data = md_data;
       ctx->update = type->update;
+    } else {
+      // |EVP_MD_CTX_copy_ex| and |EVP_MD_CTX_cleanse| size |ctx->md_data| by
+      // |ctx->digest|, which advances below, so resize the buffer to match.
+      // |ctx->update| stays, as |EVP_PKEY_HMAC| owns it. Zero it; nothing else will.
+      assert(type->ctx_size != 0);
+      uint8_t *md_data = OPENSSL_zalloc(type->ctx_size);
+      if (md_data == NULL) {
+        return 0;
+      }
+      OPENSSL_free(ctx->md_data);
+      ctx->md_data = md_data;
     }
     ctx->digest = type;
   }
@@ -279,6 +299,7 @@ int EVP_Digest(const void *data, size_t count, uint8_t *out_md,
   EVP_MD_CTX ctx;
   int ret;
 
+  GUARD_PTR(type);
   if ((EVP_MD_flags(type) & EVP_MD_FLAG_XOF) && out_size == NULL) {
     OPENSSL_PUT_ERROR(DIGEST, ERR_R_PASSED_NULL_PARAMETER);
     return 0;

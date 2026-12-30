@@ -28,6 +28,17 @@
 #define MLKEM1024_SECRET_KEY_BYTES  (3168)
 #define MLKEM1024_CIPHERTEXT_BYTES  (1568)
 
+// Return-value convention
+// =======================
+//
+// All functions below return ML_KEM_SUCCESS (0) or ML_KEM_FAILURE (1).
+// mlkem-native's MLK_ERR_* codes are not propagated at present.
+//
+// WARNING: 0-on-success is the reverse of AWS-LC's usual convention
+// (API-CONVENTIONS.md) and the inverse of ml_dsa.h, which returns 1 on success.
+#define ML_KEM_SUCCESS 0
+#define ML_KEM_FAILURE 1
+
 #if defined(__cplusplus)
 extern "C" {
 #endif
@@ -190,6 +201,13 @@ OPENSSL_EXPORT int ml_kem_1024_check_pk(const uint8_t *public_key /* IN */,
                                         size_t public_key_len /* IN  */);
 OPENSSL_EXPORT int ml_kem_1024_check_sk(const uint8_t *secret_key /* IN */,
                                         size_t secret_key_len /* IN  */);
+
+#if defined(OPENSSL_X86_64)
+// mlkem_avx2_capability_for_testing returns the result of the CPU capability
+// callback that mlkem-native uses to select its x86_64 AVX2 backend. It is
+// exposed only for tests.
+int mlkem_avx2_capability_for_testing(void);
+#endif
 
 #if defined(__cplusplus)
 }

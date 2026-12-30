@@ -49,8 +49,8 @@ class PKCS8Test : public ::testing::Test {
 // Test -in, -out, -topk8, and -nocrypt
 TEST_F(PKCS8Test, Basic) {
   args_list_t args = {"-in", in_path, "-out", out_path, "-topk8", "-nocrypt"};
-  bool result = pkcs8Tool(args);
-  ASSERT_TRUE(result);
+  int result = pkcs8Tool(args);
+  ASSERT_EQ(kToolExitSuccess, result);
   {
     bssl::UniquePtr<BIO> out_bio(BIO_new_file(out_path, "rb"));
     ASSERT_TRUE(out_bio);
@@ -62,12 +62,31 @@ TEST_F(PKCS8Test, Basic) {
   }
 }
 
+// Both unencrypted encodings must work without rewinding stdin. The fixture
+// input and the final output are the same unencrypted PKCS#8 PEM.
+TEST_F(PKCS8Test, UnencryptedDERFromPipe) {
+  const char *tool = getenv("AWSLC_TOOL_PATH");
+  if (!tool) {
+    GTEST_SKIP() << "AWSLC_TOOL_PATH not set";
+  }
+  const std::string exe = ShellEscape(tool);
+  for (const char *producer : {"rsa", "pkcs8 -topk8 -nocrypt"}) {
+    SCOPED_TRACE(producer);
+    const std::string command =
+        exe + " " + producer + " -in " + ShellEscape(in_path) +
+        " -outform DER | " + exe + " pkcs8 -inform DER -topk8 -nocrypt -out " +
+        ShellEscape(out_path);
+    ASSERT_EQ(0, ExecuteCommandExitCode(command));
+    EXPECT_EQ(ReadFileToString(in_path), ReadFileToString(out_path));
+  }
+}
+
 // Test -inform and -outform
 TEST_F(PKCS8Test, Format) {
   args_list_t args = {"-in",      in_path,   "-out", out_path,   "-topk8",
                       "-nocrypt", "-inform", "PEM",  "-outform", "PEM"};
-  bool result = pkcs8Tool(args);
-  ASSERT_TRUE(result);
+  int result = pkcs8Tool(args);
+  ASSERT_EQ(kToolExitSuccess, result);
 }
 
 // Test -v2 with aes-256-cbc and -passout
@@ -76,8 +95,8 @@ TEST_F(PKCS8Test, Encryption) {
   args_list_t args = {"-in",         in_path,    "-out",
                       out_path,      "-topk8",   "-v2",
                       "aes-256-cbc", "-passout", passout.c_str()};
-  bool result = pkcs8Tool(args);
-  ASSERT_TRUE(result);
+  int result = pkcs8Tool(args);
+  ASSERT_EQ(kToolExitSuccess, result);
 }
 
 // Verify failure output contains "Error decrypting key"
@@ -97,7 +116,7 @@ TEST_F(PKCS8Test, PKCS8ErrorDecryptingKey) {
       in_path,          "-topk8",   "-v2",     "aes-256-cbc", "-passout",
       passfile.c_str(), "-outform", "PEM",     "-out",        out_path};
 
-  ASSERT_TRUE(pkcs8Tool(args_encrypt));
+  ASSERT_EQ(kToolExitSuccess, pkcs8Tool(args_encrypt));
 
   // Phase 2: Try to decrypt with wrong password (should fail)
   args_list_t args_verify = {
@@ -107,10 +126,10 @@ TEST_F(PKCS8Test, PKCS8ErrorDecryptingKey) {
 
   // Capture stderr to verify the error message
   testing::internal::CaptureStderr();
-  bool verify_result = pkcs8Tool(args_verify);
+  int verify_result = pkcs8Tool(args_verify);
   std::string captured_stderr = testing::internal::GetCapturedStderr();
 
-  ASSERT_FALSE(verify_result)
+  ASSERT_EQ(kToolExitFailure, verify_result)
       << "Expected decryption to fail with wrong password";
   EXPECT_TRUE(captured_stderr.find("Error decrypting key") != std::string::npos)
       << "Expected 'Error decrypting key' in stderr, but got: "
@@ -122,7 +141,7 @@ TEST_F(PKCS8Test, PKCS8ErrorDecryptingKey) {
       "-in",     out_path,         "-outform", "PEM",
   };
 
-  ASSERT_TRUE(pkcs8Tool(args_decrypt));
+  ASSERT_EQ(kToolExitSuccess, pkcs8Tool(args_decrypt));
 }
 
 // Test with a direct password rather than using environment variables
@@ -130,8 +149,9 @@ TEST_F(PKCS8Test, EnvVarPassword) {
   // Phase 1: Create an unencrypted PKCS8 file first
   {
     args_list_t args = {"-in", in_path, "-out", out_path, "-topk8", "-nocrypt"};
-    bool result = pkcs8Tool(args);
-    ASSERT_TRUE(result) << "Failed to create unencrypted PKCS8 file";
+    int result = pkcs8Tool(args);
+    ASSERT_EQ(kToolExitSuccess, result)
+        << "Failed to create unencrypted PKCS8 file";
 
     // Verify the unencrypted output exists and can be read
     struct stat st;
@@ -172,8 +192,8 @@ TEST_F(PKCS8Test, V2Default) {
   // Ensure the output file doesn't exist before we start
   ::remove(out_path);
 
-  bool result = pkcs8Tool(args);
-  ASSERT_TRUE(result) << "pkcs8Tool failed to execute";
+  int result = pkcs8Tool(args);
+  ASSERT_EQ(kToolExitSuccess, result) << "pkcs8Tool failed to execute";
 
   // Verify the output file exists
   struct stat st;
@@ -196,8 +216,8 @@ TEST_F(PKCS8Test, PRF) {
   args_list_t args = {"-in",          in_path,    "-out",         out_path,
                       "-topk8",       "-v2",      "aes-256-cbc",  "-v2prf",
                       "hmacWithSHA1", "-passout", passout.c_str()};
-  bool result = pkcs8Tool(args);
-  ASSERT_TRUE(result);
+  int result = pkcs8Tool(args);
+  ASSERT_EQ(kToolExitSuccess, result);
 }
 
 // Test that unsupported PRF algorithms are rejected
@@ -207,8 +227,8 @@ TEST_F(PKCS8Test, UnsupportedPRF) {
                       out_path,      "-topk8",       "-v2",
                       "aes-256-cbc", "-v2prf",       "hmacWithSHA256",
                       "-passout",    passout.c_str()};
-  bool result = pkcs8Tool(args);
-  ASSERT_FALSE(result);
+  int result = pkcs8Tool(args);
+  ASSERT_EQ(kToolExitFailure, result);
 }
 
 // Test that invalid -v2 cipher name is rejected (not silently unencrypted)
@@ -219,10 +239,11 @@ TEST_F(PKCS8Test, InvalidV2CipherRejected) {
                       "aes-256-ccb",  "-passout", passout.c_str()};
 
   testing::internal::CaptureStderr();
-  bool result = pkcs8Tool(args);
+  int result = pkcs8Tool(args);
   std::string captured_stderr = testing::internal::GetCapturedStderr();
 
-  ASSERT_FALSE(result) << "Expected pkcs8Tool to fail with invalid cipher name";
+  ASSERT_EQ(kToolExitFailure, result)
+      << "Expected pkcs8Tool to fail with invalid cipher name";
   EXPECT_TRUE(captured_stderr.find("Unsupported PKCS#8 cipher") !=
               std::string::npos)
       << "Expected 'Unsupported PKCS#8 cipher' in stderr, but got: "
@@ -233,8 +254,9 @@ class PKCS8OptionUsageErrorsTest : public PKCS8Test {
  protected:
   static void TestOptionUsageErrors(const std::vector<std::string> &args) {
     // Inline the error testing logic directly
-    EXPECT_FALSE(pkcs8Tool(args)) << "Expected pkcs8Tool to fail with args: "
-                                  << testing::PrintToString(args);
+    EXPECT_EQ(kToolExitFailure, pkcs8Tool(args))
+        << "Expected pkcs8Tool to fail with args: "
+        << testing::PrintToString(args);
   }
 };
 
@@ -312,12 +334,14 @@ class PKCS8ComparisonTest : public ::testing::Test {
 // Test against OpenSSL output "openssl pkcs8 -topk8 -nocrypt -in file -out
 // file"
 TEST_F(PKCS8ComparisonTest, Unencrypted) {
-  std::string tool_command = std::string(tool_executable_path) +
-                             " pkcs8 -topk8 -nocrypt -in " + in_path +
-                             " -out " + out_path_tool;
-  std::string openssl_command = std::string(openssl_executable_path) +
-                                " pkcs8 -topk8 -nocrypt -in " + in_path +
-                                " -out " + out_path_openssl;
+  std::string tool_command = ShellEscape(tool_executable_path) +
+                             " pkcs8 -topk8 -nocrypt -in " +
+                             ShellEscape(in_path) + " -out " +
+                             ShellEscape(out_path_tool);
+  std::string openssl_command = ShellEscape(openssl_executable_path) +
+                                " pkcs8 -topk8 -nocrypt -in " +
+                                ShellEscape(in_path) + " -out " +
+                                ShellEscape(out_path_openssl);
 
   RunCommandsAndCompareOutput(tool_command, openssl_command, out_path_tool,
                               out_path_openssl, tool_output_str,
@@ -342,8 +366,9 @@ TEST_F(PKCS8ComparisonTest, Unencrypted) {
 TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_AWSLC_To_OpenSSL) {
   // Step 1: Use AWS-LC to encrypt the private key
   std::string encrypt_command =
-      std::string(tool_executable_path) + " pkcs8 -topk8 -v2 aes-256-cbc -in " +
-      in_path + " -out " + out_path_tool + " -passout file:" + pass_path;
+      ShellEscape(tool_executable_path) + " pkcs8 -topk8 -v2 aes-256-cbc -in " +
+      ShellEscape(in_path) + " -out " + ShellEscape(out_path_tool) +
+      " -passout file:" + ShellEscape(pass_path);
 
   int result = system(encrypt_command.c_str());
   ASSERT_EQ(0, result) << "AWS-LC encryption command failed";
@@ -358,9 +383,10 @@ TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_AWSLC_To_OpenSSL) {
       << "AWS-LC output has incorrect PEM boundaries";
 
   // Step 2: Use OpenSSL to decrypt the AWS-LC encrypted file
-  std::string decrypt_command = std::string(openssl_executable_path) +
-                                " pkcs8 -in " + out_path_tool + " -out " +
-                                decrypt_path + " -passin file:" + pass_path;
+  std::string decrypt_command = ShellEscape(openssl_executable_path) +
+                                " pkcs8 -in " + ShellEscape(out_path_tool) +
+                                " -out " + ShellEscape(decrypt_path) +
+                                " -passin file:" + ShellEscape(pass_path);
 
   result = system(decrypt_command.c_str());
   ASSERT_EQ(0, result) << "OpenSSL decryption of AWS-LC output failed";
@@ -378,10 +404,11 @@ TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_AWSLC_To_OpenSSL) {
 // Test cross-compatibility: OpenSSL encrypts, AWS-LC decrypts
 TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_OpenSSL_To_AWSLC) {
   // Step 1: Use OpenSSL to encrypt the private key
-  std::string encrypt_command = std::string(openssl_executable_path) +
-                                " pkcs8 -topk8 -v2 aes-256-cbc -in " + in_path +
-                                " -out " + out_path_openssl +
-                                " -passout file:" + pass_path;
+  std::string encrypt_command = ShellEscape(openssl_executable_path) +
+                                " pkcs8 -topk8 -v2 aes-256-cbc -in " +
+                                ShellEscape(in_path) + " -out " +
+                                ShellEscape(out_path_openssl) +
+                                " -passout file:" + ShellEscape(pass_path);
 
   int result = system(encrypt_command.c_str());
   ASSERT_EQ(0, result) << "OpenSSL encryption command failed";
@@ -397,9 +424,10 @@ TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_OpenSSL_To_AWSLC) {
       << "OpenSSL output has incorrect PEM boundaries";
 
   // Step 2: Use AWS-LC to decrypt the OpenSSL encrypted file
-  std::string decrypt_command = std::string(tool_executable_path) +
-                                " pkcs8 -in " + out_path_openssl + " -out " +
-                                decrypt_path + " -passin file:" + pass_path;
+  std::string decrypt_command = ShellEscape(tool_executable_path) +
+                                " pkcs8 -in " + ShellEscape(out_path_openssl) +
+                                " -out " + ShellEscape(decrypt_path) +
+                                " -passin file:" + ShellEscape(pass_path);
 
   result = system(decrypt_command.c_str());
   ASSERT_EQ(0, result) << "AWS-LC decryption of OpenSSL output failed";
@@ -417,12 +445,14 @@ TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_OpenSSL_To_AWSLC) {
 // Original format comparison test kept for backward compatibility
 TEST_F(PKCS8ComparisonTest, Encrypted) {
   std::string tool_command =
-      std::string(tool_executable_path) + " pkcs8 -topk8 -v2 aes-256-cbc -in " +
-      in_path + " -out " + out_path_tool + " -passout file:" + pass_path;
-  std::string openssl_command = std::string(openssl_executable_path) +
-                                " pkcs8 -topk8 -v2 aes-256-cbc -in " + in_path +
-                                " -out " + out_path_openssl +
-                                " -passout file:" + pass_path;
+      ShellEscape(tool_executable_path) + " pkcs8 -topk8 -v2 aes-256-cbc -in " +
+      ShellEscape(in_path) + " -out " + ShellEscape(out_path_tool) +
+      " -passout file:" + ShellEscape(pass_path);
+  std::string openssl_command = ShellEscape(openssl_executable_path) +
+                                " pkcs8 -topk8 -v2 aes-256-cbc -in " +
+                                ShellEscape(in_path) + " -out " +
+                                ShellEscape(out_path_openssl) +
+                                " -passout file:" + ShellEscape(pass_path);
 
   RunCommandsAndCompareOutput(tool_command, openssl_command, out_path_tool,
                               out_path_openssl, tool_output_str,
@@ -461,12 +491,14 @@ TEST_F(PKCS8ComparisonTest, Encrypted) {
 
 // Test against OpenSSL output with DER format
 TEST_F(PKCS8ComparisonTest, DERFormat) {
-  std::string tool_command = std::string(tool_executable_path) +
-                             " pkcs8 -topk8 -nocrypt -in " + in_path +
-                             " -outform DER -out " + out_path_tool;
-  std::string openssl_command = std::string(openssl_executable_path) +
-                                " pkcs8 -topk8 -nocrypt -in " + in_path +
-                                " -outform DER -out " + out_path_openssl;
+  std::string tool_command = ShellEscape(tool_executable_path) +
+                             " pkcs8 -topk8 -nocrypt -in " +
+                             ShellEscape(in_path) + " -outform DER -out " +
+                             ShellEscape(out_path_tool);
+  std::string openssl_command = ShellEscape(openssl_executable_path) +
+                                " pkcs8 -topk8 -nocrypt -in " +
+                                ShellEscape(in_path) + " -outform DER -out " +
+                                ShellEscape(out_path_openssl);
 
   RunCommandsAndCompareOutput(tool_command, openssl_command, out_path_tool,
                               out_path_openssl, tool_output_str,
@@ -478,9 +510,10 @@ TEST_F(PKCS8ComparisonTest, DERFormat) {
 TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_AWSLC_To_OpenSSL_WithPRF) {
   // Step 1: Use AWS-LC to encrypt the private key with custom PRF
   std::string encrypt_command =
-      std::string(tool_executable_path) +
-      " pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA1 -in " + in_path +
-      " -out " + out_path_tool + " -passout file:" + pass_path;
+      ShellEscape(tool_executable_path) +
+      " pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA1 -in " +
+      ShellEscape(in_path) + " -out " + ShellEscape(out_path_tool) +
+      " -passout file:" + ShellEscape(pass_path);
 
   int result = system(encrypt_command.c_str());
   ASSERT_EQ(0, result) << "AWS-LC encryption command with PRF failed";
@@ -496,9 +529,10 @@ TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_AWSLC_To_OpenSSL_WithPRF) {
       << "AWS-LC output with PRF has incorrect PEM boundaries";
 
   // Step 2: Use OpenSSL to decrypt the AWS-LC encrypted file
-  std::string decrypt_command = std::string(openssl_executable_path) +
-                                " pkcs8 -in " + out_path_tool + " -out " +
-                                decrypt_path + " -passin file:" + pass_path;
+  std::string decrypt_command = ShellEscape(openssl_executable_path) +
+                                " pkcs8 -in " + ShellEscape(out_path_tool) +
+                                " -out " + ShellEscape(decrypt_path) +
+                                " -passin file:" + ShellEscape(pass_path);
 
   result = system(decrypt_command.c_str());
   ASSERT_EQ(0, result) << "OpenSSL decryption of AWS-LC output with PRF failed";
@@ -518,9 +552,10 @@ TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_AWSLC_To_OpenSSL_WithPRF) {
 TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_OpenSSL_To_AWSLC_WithPRF) {
   // Step 1: Use OpenSSL to encrypt the private key with custom PRF
   std::string encrypt_command =
-      std::string(openssl_executable_path) +
-      " pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA1 -in " + in_path +
-      " -out " + out_path_openssl + " -passout file:" + pass_path;
+      ShellEscape(openssl_executable_path) +
+      " pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA1 -in " +
+      ShellEscape(in_path) + " -out " + ShellEscape(out_path_openssl) +
+      " -passout file:" + ShellEscape(pass_path);
 
   int result = system(encrypt_command.c_str());
   ASSERT_EQ(0, result) << "OpenSSL encryption command with PRF failed";
@@ -537,9 +572,10 @@ TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_OpenSSL_To_AWSLC_WithPRF) {
       << "OpenSSL output with PRF has incorrect PEM boundaries";
 
   // Step 2: Use AWS-LC to decrypt the OpenSSL encrypted file
-  std::string decrypt_command = std::string(tool_executable_path) +
-                                " pkcs8 -in " + out_path_openssl + " -out " +
-                                decrypt_path + " -passin file:" + pass_path;
+  std::string decrypt_command = ShellEscape(tool_executable_path) +
+                                " pkcs8 -in " + ShellEscape(out_path_openssl) +
+                                " -out " + ShellEscape(decrypt_path) +
+                                " -passin file:" + ShellEscape(pass_path);
 
   result = system(decrypt_command.c_str());
   ASSERT_EQ(0, result) << "AWS-LC decryption of OpenSSL output with PRF failed";
@@ -557,13 +593,15 @@ TEST_F(PKCS8ComparisonTest, PKCS8ToolCrossCompat_OpenSSL_To_AWSLC_WithPRF) {
 // Original format comparison test with PRF kept for backward compatibility
 TEST_F(PKCS8ComparisonTest, V2prf) {
   std::string tool_command =
-      std::string(tool_executable_path) +
-      " pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA1 -in " + in_path +
-      " -out " + out_path_tool + " -passout file:" + pass_path;
+      ShellEscape(tool_executable_path) +
+      " pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA1 -in " +
+      ShellEscape(in_path) + " -out " + ShellEscape(out_path_tool) +
+      " -passout file:" + ShellEscape(pass_path);
   std::string openssl_command =
-      std::string(openssl_executable_path) +
-      " pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA1 -in " + in_path +
-      " -out " + out_path_openssl + " -passout file:" + pass_path;
+      ShellEscape(openssl_executable_path) +
+      " pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA1 -in " +
+      ShellEscape(in_path) + " -out " + ShellEscape(out_path_openssl) +
+      " -passout file:" + ShellEscape(pass_path);
 
   RunCommandsAndCompareOutput(tool_command, openssl_command, out_path_tool,
                               out_path_openssl, tool_output_str,

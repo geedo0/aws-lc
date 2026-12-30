@@ -4,7 +4,11 @@
 #include <gtest/gtest.h>
 #include <signal.h>
 
+#include <vector>
+
 #include <openssl/base.h>
+#include <openssl/err.h>
+#include <openssl/pem.h>
 
 #include "internal.h"
 #include "../test/test_util.h"
@@ -12,6 +16,7 @@
 #if !defined(OPENSSL_NO_TTY)
 
 #if defined(OPENSSL_WINDOWS)
+#include <windows.h>
 #include <io.h>
 #define dup _dup
 #define dup2 _dup2
@@ -117,6 +122,26 @@ class PemPasswdTest : public testing::Test {
   const char* default_prompt = "Enter password:";
 };
 
+TEST_F(PemPasswdTest, DefaultCallbackReportsReadError) {
+  ASSERT_TRUE(openssl_console_close());
+  openssl_console_release_mutex();
+
+  char buf[32];
+  memset(buf, 0x5a, sizeof(buf));
+  clearerr(stdin);
+  const int ret = PEM_def_callback(buf, sizeof(buf), 1, nullptr);
+  clearerr(stdin);
+
+  openssl_console_acquire_mutex();
+  ASSERT_TRUE(openssl_console_open());
+
+  EXPECT_EQ(-1, ret);
+  for (const char value : buf) {
+    EXPECT_EQ(0, value);
+  }
+  ERR_clear_error();
+}
+
 // Test basic password functionality with various inputs
 TEST_F(PemPasswdTest, PasswordInputVariations) {
   struct TestCase {
@@ -163,6 +188,22 @@ TEST_F(PemPasswdTest, PasswordInputVariations) {
     ASSERT_TRUE(output.find(default_prompt) != std::string::npos);
 
     ResetTempFiles();
+  }
+}
+
+TEST_F(PemPasswdTest, RedirectedCRLFInput) {
+  // createRawTempFILE opens in binary mode, like the Windows CLI's stdin.
+  MockStdinInput("password\r\n\r\nwith\rcarriage\r\n");
+#if defined(OPENSSL_WINDOWS)
+  const char *expected[] = {"password", "", "with\rcarriage"};
+#else
+  // A CR is part of the password on POSIX, not a line terminator.
+  const char *expected[] = {"password\r", "\r", "with\rcarriage\r"};
+#endif
+  for (const char *password : expected) {
+    char buf[1024];
+    ASSERT_EQ(0, openssl_console_read(buf, 0, sizeof(buf), 0));
+    EXPECT_STREQ(password, buf);
   }
 }
 
@@ -254,5 +295,159 @@ TEST_F(PemPasswdTest, EchoModes) {
   ASSERT_STREQ(buf_with_echo, "test_password");
 }
 #endif
+
+#if defined(OPENSSL_WINDOWS) && GTEST_HAS_DEATH_TEST
+// The interactive Windows path (|ReadConsoleW| + |WideCharToMultiByte|) needs a
+// real console. Each case runs in a death-test child so it can swap the
+// process console without affecting the test runner.
+
+static bool WriteConsoleLine(HANDLE in, const wchar_t *line) {
+  std::vector<INPUT_RECORD> records;
+  for (const wchar_t *c = line;; c++) {
+    INPUT_RECORD rec = {};
+    rec.EventType = KEY_EVENT;
+    rec.Event.KeyEvent.bKeyDown = TRUE;
+    rec.Event.KeyEvent.wRepeatCount = 1;
+    if (*c == L'\0') {
+      rec.Event.KeyEvent.wVirtualKeyCode = VK_RETURN;
+      rec.Event.KeyEvent.uChar.UnicodeChar = L'\r';
+    } else {
+      rec.Event.KeyEvent.uChar.UnicodeChar = *c;
+    }
+    records.push_back(rec);
+    if (*c == L'\0') {
+      break;
+    }
+  }
+  DWORD written = 0;
+  return FlushConsoleInputBuffer(in) &&
+         WriteConsoleInputW(in, records.data(), (DWORD)records.size(),
+                            &written) &&
+         written == records.size();
+}
+
+// Wine's console emulation does not support driving input this way, and Intel
+// SDE's Pin crashes in the death-test child; neither is the code path these
+// tests exist to cover.
+static bool RunningUnderWine() {
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  return ntdll != NULL && GetProcAddress(ntdll, "wine_get_version") != NULL;
+}
+
+// Types |line| into a fresh console and reads it back with a |kMaxSize|-byte
+// buffer followed by a canary. Exits 0 if the result and canary are as
+// expected, nonzero otherwise.
+static void ReadFromConsoleAndExit(const wchar_t *line, int expected_ret,
+                                   const char *expected_buf) {
+  static const int kMaxSize = 8;
+  static const char kCanary = 0x5a;
+
+  FreeConsole();
+  if (!AllocConsole()) {
+    fprintf(stderr, "AllocConsole failed: %lu\n", GetLastError());
+    exit(3);
+  }
+  HANDLE in = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                          OPEN_EXISTING, 0, NULL);
+  if (in == INVALID_HANDLE_VALUE || !SetStdHandle(STD_INPUT_HANDLE, in) ||
+      !WriteConsoleLine(in, line)) {
+    fprintf(stderr, "console setup failed: %lu\n", GetLastError());
+    exit(3);
+  }
+
+  char buf[kMaxSize + 1];
+  memset(buf, 0, sizeof(buf));
+  buf[kMaxSize] = kCanary;
+
+  openssl_console_acquire_mutex();
+  if (!openssl_console_open()) {
+    exit(4);
+  }
+  int ret = openssl_console_read(buf, 0, kMaxSize, 0);
+  openssl_console_close();
+  openssl_console_release_mutex();
+
+  if (buf[kMaxSize] != kCanary) {
+    fprintf(stderr, "canary overwritten\n");
+    exit(5);
+  }
+  if (ret != expected_ret) {
+    fprintf(stderr, "ret = %d, want %d\n", ret, expected_ret);
+    exit(6);
+  }
+  if (expected_buf != NULL && strcmp(buf, expected_buf) != 0) {
+    fprintf(stderr, "buf mismatch\n");
+    exit(7);
+  }
+  exit(0);
+}
+
+static void EchoDisableFailureAndExit() {
+  FreeConsole();
+  if (!AllocConsole()) {
+    exit(3);
+  }
+  HANDLE in = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                          OPEN_EXISTING, 0, NULL);
+  if (in == INVALID_HANDLE_VALUE || !SetStdHandle(STD_INPUT_HANDLE, in)) {
+    exit(3);
+  }
+
+  openssl_console_acquire_mutex();
+  if (!openssl_console_open() ||
+      !SetStdHandle(STD_INPUT_HANDLE, INVALID_HANDLE_VALUE)) {
+    exit(4);
+  }
+
+  ERR_clear_error();
+  char buf[8] = {0};
+  const int ret = openssl_console_read(buf, 0, sizeof(buf), 0);
+  const uint32_t error = ERR_get_error();
+
+  SetStdHandle(STD_INPUT_HANDLE, in);
+  openssl_console_close();
+  openssl_console_release_mutex();
+
+  if (ret != -1) {
+    exit(5);
+  }
+  if (ERR_GET_LIB(error) != ERR_LIB_SYS) {
+    exit(6);
+  }
+  exit(0);
+}
+
+TEST(ConsoleWindowsTest, EchoDisableFailureStopsRead) {
+  if (RunningUnderWine() || runtimeEmulationIsIntelSde()) {
+    GTEST_SKIP() << "Not supported under Wine or Intel SDE";
+  }
+  EXPECT_EXIT(EchoDisableFailureAndExit(), ::testing::ExitedWithCode(0), "");
+}
+
+// U+00E9 is one UTF-16 unit and two UTF-8 bytes. With |kMaxSize| = 8, the
+// trailing newline the console appends is stripped, but it and the NUL still
+// count against the buffer during conversion.
+TEST(ConsoleWindowsTest, ReadConsoleUtf8FitsExactly) {
+  if (RunningUnderWine() || runtimeEmulationIsIntelSde()) {
+    GTEST_SKIP() << "Not supported under Wine or Intel SDE";
+  }
+  // 6 bytes + '\n' + NUL = 8 bytes.
+  EXPECT_EXIT(ReadFromConsoleAndExit(L"\u00e9\u00e9\u00e9", 0,
+                                     "\xc3\xa9\xc3\xa9\xc3\xa9"),
+              ::testing::ExitedWithCode(0), "");
+}
+
+TEST(ConsoleWindowsTest, ReadConsoleUtf8OneByteTooLong) {
+  if (RunningUnderWine() || runtimeEmulationIsIntelSde()) {
+    GTEST_SKIP() << "Not supported under Wine or Intel SDE";
+  }
+  // 7 bytes + '\n' + NUL = 9 bytes: must be rejected without writing past
+  // the buffer.
+  EXPECT_EXIT(ReadFromConsoleAndExit(L"\u00e9\u00e9\u00e9a", -1, NULL),
+              ::testing::ExitedWithCode(0), "");
+}
+#endif  // OPENSSL_WINDOWS && GTEST_HAS_DEATH_TEST
 
 #endif  // !OPENSSL_NO_TTY

@@ -14,18 +14,32 @@
 #define MLDSA44_SIGNATURE_BYTES 2420
 #define MLDSA44_KEYGEN_SEED_BYTES 32
 #define MLDSA44_SIGNATURE_SEED_BYTES 32
+#define MLDSA44_EXTMU_BYTES 64
 
 #define MLDSA65_PUBLIC_KEY_BYTES 1952
 #define MLDSA65_PRIVATE_KEY_BYTES 4032
 #define MLDSA65_SIGNATURE_BYTES 3309
 #define MLDSA65_KEYGEN_SEED_BYTES 32
 #define MLDSA65_SIGNATURE_SEED_BYTES 32
+#define MLDSA65_EXTMU_BYTES 64
 
 #define MLDSA87_PUBLIC_KEY_BYTES 2592
 #define MLDSA87_PRIVATE_KEY_BYTES 4896
 #define MLDSA87_SIGNATURE_BYTES 4627
 #define MLDSA87_KEYGEN_SEED_BYTES 32
 #define MLDSA87_SIGNATURE_SEED_BYTES 32
+#define MLDSA87_EXTMU_BYTES 64
+
+// Return-value convention
+// =======================
+//
+// All functions below return ML_DSA_SUCCESS (1) or ML_DSA_FAILURE (0), per
+// AWS-LC's usual convention (API-CONVENTIONS.md). mldsa-native's MLD_ERR_*
+// codes are not propagated at present.
+//
+// WARNING: this is the inverse of ml_kem.h, which returns 0 on success.
+#define ML_DSA_SUCCESS 1
+#define ML_DSA_FAILURE 0
 
 #if defined(__cplusplus)
 extern "C" {
@@ -197,6 +211,14 @@ OPENSSL_EXPORT int ml_dsa_extmu_87_verify_internal(const uint8_t *public_key,
                                                    const uint8_t *sig, size_t sig_len,
                                                    const uint8_t *mu, size_t mu_len,
                                                    const uint8_t *pre, size_t pre_len);
+
+#if defined(OPENSSL_X86_64)
+// mldsa_avx2_capability_for_testing returns the result of the CPU capability
+// callback that mldsa-native uses to select its x86_64 AVX2 backend. It is
+// exposed only for tests.
+int mldsa_avx2_capability_for_testing(void);
+#endif
+
 #if defined(__cplusplus)
 }
 #endif

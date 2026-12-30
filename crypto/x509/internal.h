@@ -449,6 +449,11 @@ int x509V3_add_value_asn1_string(const char *name, const ASN1_STRING *value,
 int x509v3_ext_free_with_method(const X509V3_EXT_METHOD *ext_method,
                                 void *ext_data);
 
+// x509v3_ext_d2i_with_nid behaves like |X509V3_EXT_d2i|, but takes the type of
+// |ext| as |nid| instead of looking it up. |nid| must be the result of calling
+// |OBJ_obj2nid| on |ext|'s type.
+void *x509v3_ext_d2i_with_nid(const X509_EXTENSION *ext, int nid);
+
 // X509V3_NAME_from_section adds attributes to |nm| by interpreting the
 // key/value pairs in |dn_sk|. It returns one on success and zero on error.
 // |chtype|, which should be one of |MBSTRING_*| constants, determines the
@@ -503,9 +508,16 @@ int X509V3_add_value_int(const char *name, const ASN1_INTEGER *aint,
 
 int NAME_CONSTRAINTS_check_CN(X509 *x, NAME_CONSTRAINTS *nc);
 
-// GENERAL_NAME_cmp returns zero if |a| and |b| are equal and a non-zero
-// value otherwise. Note this function does not provide a comparison suitable
-// for sorting.
+// GENERAL_NAME_cmp returns zero if |a| and |b| are equal. Otherwise, it returns
+// a negative value if |a| sorts before |b| and a positive value if |a| sorts
+// after |b|. Names of different types sort by |type|, so a |GEN_EMAIL| name
+// sorts before a |GEN_URI| name. Names of the same type sort by their contents.
+// x509_vfy.c relies on this order to sort and binary-search CRL distribution
+// point names. If |a| or |b| is NULL, it returns -1.
+//
+// |GEN_DIRNAME| names use |X509_NAME_cmp|, which returns -2 if it cannot encode
+// a name. The result is then not a valid order. This cannot happen for names
+// parsed from DER, such as those in a certificate or CRL.
 //
 // This function is exported for testing.
 OPENSSL_EXPORT int GENERAL_NAME_cmp(const GENERAL_NAME *a,
@@ -528,9 +540,6 @@ GENERAL_NAMES *v2i_GENERAL_NAMES(const X509V3_EXT_METHOD *method,
 // TODO(https://crbug.com/boringssl/407): Make |issuer| const once the
 // |X509_NAME| issue is resolved.
 int X509_check_akid(X509 *issuer, const AUTHORITY_KEYID *akid);
-
-// TODO(https://crbug.com/boringssl/695): Remove this.
-int DIST_POINT_set_dpname(DIST_POINT_NAME *dpn, X509_NAME *iname);
 
 // Exported for testing purposes only. Used for validating that the CIDR mask bytes
 // from a IP Name Constraint is a valid CIDR prefix.

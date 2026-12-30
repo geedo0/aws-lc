@@ -1,7 +1,7 @@
 name: Code Coverage
 on:
   push:
-    branches: [ '*' ]
+    branches: ['main', 'fips-*']
   pull_request:
     branches: [ '*' ]
 concurrency:
@@ -24,7 +24,7 @@ jobs:
       - name: Upload code coverage report to Codecov
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-        uses: codecov/codecov-action@v7
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: "./build/coverage-default.info,./build/coverage-no-asm.info"

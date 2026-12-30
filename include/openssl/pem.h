@@ -347,6 +347,10 @@ OPENSSL_EXPORT STACK_OF(X509_INFO) *PEM_X509_INFO_read_bio(
 // certificate (x509), it will be written after the private key (if any). Other
 // fields in X509_INFO (such as CRLs) are currently ignored.
 //
+// An unencrypted private key is written in the legacy, per-algorithm format, as
+// in |PEM_write_bio_PrivateKey_traditional|, so that |PEM_X509_INFO_read_bio|
+// can read it back.
+//
 // It returns 1 on success and 0 on failure.
 OPENSSL_EXPORT int PEM_X509_INFO_write_bio(BIO *bp, X509_INFO *xi,
                                            EVP_CIPHER *enc, unsigned char *kstr,
@@ -379,9 +383,8 @@ OPENSSL_EXPORT int PEM_ASN1_write(i2d_of_void *i2d, const char *name, FILE *fp,
 // the user for a password using the prompt from EVP_get_pw_prompt() (or default
 // "Enter PEM pass phrase:"). For encryption (|rwflag|=1), a minimum password
 // length is enforced, while for decryption (|rwflag|=0) any password length is
-// accepted. Returns the length of the password (excluding null
-// terminator) on success, or 0 on error or if |buf| is null, if |buf| is too small,
-// or |size| is negative, or |size| is smaller than user input length.
+// accepted. Returns the length of the password (excluding the null terminator)
+// on success, including zero for an explicit empty password, or -1 on error.
 OPENSSL_EXPORT int PEM_def_callback(char *buf, int size, int rwflag,
                                     void *userdata);
 

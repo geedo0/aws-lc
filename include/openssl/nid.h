@@ -4291,14 +4291,17 @@ extern "C" {
 #define OBJ_PQDSA 2L, 16L, 840L, 1L, 101L, 3L, 4L, 3L
 
 #define SN_MLDSA44 "MLDSA44"
+#define LN_MLDSA44 "ML-DSA-44"
 #define NID_MLDSA44 994
 #define OBJ_MLDSA44 2L, 16L, 840L, 1L, 101L, 3L, 4L, 3L, 17L
 
 #define SN_MLDSA65 "MLDSA65"
+#define LN_MLDSA65 "ML-DSA-65"
 #define NID_MLDSA65 995
 #define OBJ_MLDSA65 2L, 16L, 840L, 1L, 101L, 3L, 4L, 3L, 18L
 
 #define SN_MLDSA87 "MLDSA87"
+#define LN_MLDSA87 "ML-DSA-87"
 #define NID_MLDSA87 996
 #define OBJ_MLDSA87 2L, 16L, 840L, 1L, 101L, 3L, 4L, 3L, 19L
 
@@ -4308,6 +4311,45 @@ extern "C" {
 #define SN_SecP384r1MLKEM1024 "SecP384r1MLKEM1024"
 #define NID_SecP384r1MLKEM1024 998
 #define OBJ_SecP384r1MLKEM1024 1L, 3L, 6L, 1L, 4L, 1L, 42235L, 6L
+
+#define SN_ct_precert_scts "ct_precert_scts"
+#define LN_ct_precert_scts "CT Precertificate SCTs"
+#define NID_ct_precert_scts 999
+#define OBJ_ct_precert_scts 1L, 3L, 6L, 1L, 4L, 1L, 11129L, 2L, 4L, 2L
+
+#define SN_chacha20 "ChaCha20"
+#define LN_chacha20 "chacha20"
+#define NID_chacha20 1000
+
+#define SN_sha512_224WithRSAEncryption "RSA-SHA512/224"
+#define LN_sha512_224WithRSAEncryption "sha512-224WithRSAEncryption"
+#define NID_sha512_224WithRSAEncryption 1001
+#define OBJ_sha512_224WithRSAEncryption 1L, 2L, 840L, 113549L, 1L, 1L, 15L
+
+#define SN_sha512_256WithRSAEncryption "RSA-SHA512/256"
+#define LN_sha512_256WithRSAEncryption "sha512-256WithRSAEncryption"
+#define NID_sha512_256WithRSAEncryption 1002
+#define OBJ_sha512_256WithRSAEncryption 1L, 2L, 840L, 113549L, 1L, 1L, 16L
+
+#define SN_RSA_SHA3_224 "id-rsassa-pkcs1-v1_5-with-sha3-224"
+#define LN_RSA_SHA3_224 "RSA-SHA3-224"
+#define NID_RSA_SHA3_224 1003
+#define OBJ_RSA_SHA3_224 2L, 16L, 840L, 1L, 101L, 3L, 4L, 3L, 13L
+
+#define SN_RSA_SHA3_256 "id-rsassa-pkcs1-v1_5-with-sha3-256"
+#define LN_RSA_SHA3_256 "RSA-SHA3-256"
+#define NID_RSA_SHA3_256 1004
+#define OBJ_RSA_SHA3_256 2L, 16L, 840L, 1L, 101L, 3L, 4L, 3L, 14L
+
+#define SN_RSA_SHA3_384 "id-rsassa-pkcs1-v1_5-with-sha3-384"
+#define LN_RSA_SHA3_384 "RSA-SHA3-384"
+#define NID_RSA_SHA3_384 1005
+#define OBJ_RSA_SHA3_384 2L, 16L, 840L, 1L, 101L, 3L, 4L, 3L, 15L
+
+#define SN_RSA_SHA3_512 "id-rsassa-pkcs1-v1_5-with-sha3-512"
+#define LN_RSA_SHA3_512 "RSA-SHA3-512"
+#define NID_RSA_SHA3_512 1006
+#define OBJ_RSA_SHA3_512 2L, 16L, 840L, 1L, 101L, 3L, 4L, 3L, 16L
 
 #if defined(__cplusplus)
 } /* extern C */

@@ -18,12 +18,109 @@
  * non-"alt" versions, but can be better suited to some microarchitectures:
  *
  *      - On x86, the "_alt" forms avoid BMI and ADX instruction set
- *        extensions, so will run on any x86_64 machine, even older ones
+ *        extensions, so will run on any x86_64 machine, even older ones.
+ *        Where a non-"alt" form also needs AVX2, its comment says so.
  *
  *      - On ARM, the "_alt" forms target machines with higher multiplier
  *        throughput, generally offering higher performance there.
  * ----------------------------------------------------------------------------
  */
+
+struct s2n_bignum_aes_key_st {
+  uint64_t rd_key[30];
+  int rounds;
+};
+typedef struct s2n_bignum_aes_key_st s2n_bignum_AES_KEY;
+
+/* AES_XTS_DECRYPT (256-bit) */
+/* The length must be from 16 through 2^24 bytes (one data unit). Lengths below 16 return without writing; lengths above 2^24 are not rejected, so the caller must enforce the upper limit. */
+/* The buffers in and out must not overlap key1, key2 or iv, which must not overlap each other; out must either be in (in-place operation) or not overlap it. */
+/* Inputs in[length], length, key1[244], key2[244], iv[16]; output out[length] */
+extern void aes_xts_decrypt(const uint8_t *in, uint8_t *out, size_t length,
+        const s2n_bignum_AES_KEY *key1, const s2n_bignum_AES_KEY *key2, const uint8_t iv[16]);
+
+/* AES_XTS_ENCRYPT (256-bit) */
+/* The length must be from 16 through 2^24 bytes (one data unit). Lengths below 16 return without writing; lengths above 2^24 are not rejected, so the caller must enforce the upper limit. */
+/* The buffers in and out must not overlap key1, key2 or iv, which must not overlap each other; out must either be in (in-place operation) or not overlap it. */
+/* Inputs in[length], length, key1[244], key2[244], iv[16]; output out[length] */
+extern void aes_xts_encrypt(const uint8_t *in, uint8_t *out, size_t length,
+        const s2n_bignum_AES_KEY *key1, const s2n_bignum_AES_KEY *key2, const uint8_t iv[16]);
+
+/* AES128_GCM_DEC (AES-128-GCM bulk decryption of whole blocks with GHASH tag update) */
+/* It processes floor(len_bits/128) blocks, reading the first 96 bytes of the H table produced by AWS-LC's gcm_init_v8, and returns len_bits/8. */
+/* The buffers out, tag and ivec must not overlap each other, key or htable, and tag and ivec must not overlap in; out must either be in (in-place operation) or not overlap it. */
+/* This routine does not enforce the NIST GCM message limit. */
+/* Callers must ensure the cumulative message length does not exceed 2^36 - 32 bytes (2^39 - 256 bits). */
+/* Inputs in[len_bits/8], len_bits, tag[2], ivec[16], key[176], htable[12]; outputs out[len_bits/8], tag[2], ivec[16], returns len_bits/8 */
+extern uint64_t aes128_gcm_dec(const uint8_t *in, uint64_t len_bits, uint8_t *out,
+        uint64_t *tag, uint8_t *ivec, const s2n_bignum_AES_KEY *key, const uint64_t *htable);
+
+/* AES128_GCM_DEC_ALT (AES-128-GCM bulk decryption of whole blocks with GHASH tag update, 8 blocks at a time) */
+/* Alternative to aes128_gcm_dec for processors with FEAT_SHA3: it reads the complete 192-byte H table produced by AWS-LC's gcm_init_v8, */
+/* returns 0 without touching memory unless len_bits is a nonzero multiple of 128, and otherwise requires in + len_bits/8 < 2^63. */
+/* The buffers out, tag and ivec must not overlap each other, key or htable, and tag and ivec must not overlap in; out must either be in (in-place operation) or not overlap it. */
+/* This routine does not enforce the NIST GCM message limit. */
+/* Callers must ensure the cumulative message length does not exceed 2^36 - 32 bytes (2^39 - 256 bits). */
+/* Inputs in[len_bits/8], len_bits, tag[2], ivec[16], key[176], htable[24]; outputs out[len_bits/8], tag[2], ivec[16], returns bytes processed */
+extern uint64_t aes128_gcm_dec_alt(const uint8_t *in, uint64_t len_bits, uint8_t *out,
+        uint64_t *tag, uint8_t *ivec, const s2n_bignum_AES_KEY *key, const uint64_t *htable);
+
+/* AES128_GCM_ENC (AES-128-GCM bulk encryption of whole blocks with GHASH tag update) */
+/* It processes floor(len_bits/128) blocks, reading the first 96 bytes of the H table produced by AWS-LC's gcm_init_v8, and returns len_bits/8. */
+/* The buffers out, tag and ivec must not overlap each other, key or htable, and tag and ivec must not overlap in; out must either be in (in-place operation) or not overlap it. */
+/* This routine does not enforce the NIST GCM message limit. */
+/* Callers must ensure the cumulative message length does not exceed 2^36 - 32 bytes (2^39 - 256 bits). */
+/* Inputs in[len_bits/8], len_bits, tag[2], ivec[16], key[176], htable[12]; outputs out[len_bits/8], tag[2], ivec[16], returns len_bits/8 */
+extern uint64_t aes128_gcm_enc(const uint8_t *in, uint64_t len_bits, uint8_t *out,
+        uint64_t *tag, uint8_t *ivec, const s2n_bignum_AES_KEY *key, const uint64_t *htable);
+
+/* AES128_GCM_ENC_ALT (AES-128-GCM bulk encryption of whole blocks with GHASH tag update, 8 blocks at a time) */
+/* Alternative to aes128_gcm_enc for processors with FEAT_SHA3: it reads the complete 192-byte H table produced by AWS-LC's gcm_init_v8, */
+/* returns 0 without touching memory unless len_bits is a nonzero multiple of 128, and otherwise requires in + len_bits/8 < 2^63. */
+/* The buffers out, tag and ivec must not overlap each other, key or htable, and tag and ivec must not overlap in; out must either be in (in-place operation) or not overlap it. */
+/* This routine does not enforce the NIST GCM message limit. */
+/* Callers must ensure the cumulative message length does not exceed 2^36 - 32 bytes (2^39 - 256 bits). */
+/* Inputs in[len_bits/8], len_bits, tag[2], ivec[16], key[176], htable[24]; outputs out[len_bits/8], tag[2], ivec[16], returns bytes processed */
+extern uint64_t aes128_gcm_enc_alt(const uint8_t *in, uint64_t len_bits, uint8_t *out,
+        uint64_t *tag, uint8_t *ivec, const s2n_bignum_AES_KEY *key, const uint64_t *htable);
+
+/* AES256_GCM_DEC (AES-256-GCM bulk decryption of whole blocks with GHASH tag update) */
+/* It processes floor(len_bits/128) blocks, reading the first 96 bytes of the H table produced by AWS-LC's gcm_init_v8, and returns len_bits/8. */
+/* The buffers out, tag and ivec must not overlap each other, key or htable, and tag and ivec must not overlap in; out must either be in (in-place operation) or not overlap it. */
+/* This routine does not enforce the NIST GCM message limit. */
+/* Callers must ensure the cumulative message length does not exceed 2^36 - 32 bytes (2^39 - 256 bits). */
+/* Inputs in[len_bits/8], len_bits, tag[2], ivec[16], key[240], htable[12]; outputs out[len_bits/8], tag[2], ivec[16], returns len_bits/8 */
+extern uint64_t aes256_gcm_dec(const uint8_t *in, uint64_t len_bits, uint8_t *out,
+        uint64_t *tag, uint8_t *ivec, const s2n_bignum_AES_KEY *key, const uint64_t *htable);
+
+/* AES256_GCM_DEC_ALT (AES-256-GCM bulk decryption of whole blocks with GHASH tag update, 8 blocks at a time) */
+/* Alternative to aes256_gcm_dec for processors with FEAT_SHA3: it reads the complete 192-byte H table produced by AWS-LC's gcm_init_v8, */
+/* returns 0 without touching memory unless len_bits is a nonzero multiple of 128, and otherwise requires in + len_bits/8 < 2^63. */
+/* The buffers out, tag and ivec must not overlap each other, key or htable, and tag and ivec must not overlap in; out must either be in (in-place operation) or not overlap it. */
+/* This routine does not enforce the NIST GCM message limit. */
+/* Callers must ensure the cumulative message length does not exceed 2^36 - 32 bytes (2^39 - 256 bits). */
+/* Inputs in[len_bits/8], len_bits, tag[2], ivec[16], key[240], htable[24]; outputs out[len_bits/8], tag[2], ivec[16], returns bytes processed */
+extern uint64_t aes256_gcm_dec_alt(const uint8_t *in, uint64_t len_bits, uint8_t *out,
+        uint64_t *tag, uint8_t *ivec, const s2n_bignum_AES_KEY *key, const uint64_t *htable);
+
+/* AES256_GCM_ENC (AES-256-GCM bulk encryption of whole blocks with GHASH tag update) */
+/* It processes floor(len_bits/128) blocks, reading the first 96 bytes of the H table produced by AWS-LC's gcm_init_v8, and returns len_bits/8. */
+/* The buffers out, tag and ivec must not overlap each other, key or htable, and tag and ivec must not overlap in; out must either be in (in-place operation) or not overlap it. */
+/* This routine does not enforce the NIST GCM message limit. */
+/* Callers must ensure the cumulative message length does not exceed 2^36 - 32 bytes (2^39 - 256 bits). */
+/* Inputs in[len_bits/8], len_bits, tag[2], ivec[16], key[240], htable[12]; outputs out[len_bits/8], tag[2], ivec[16], returns len_bits/8 */
+extern uint64_t aes256_gcm_enc(const uint8_t *in, uint64_t len_bits, uint8_t *out,
+        uint64_t *tag, uint8_t *ivec, const s2n_bignum_AES_KEY *key, const uint64_t *htable);
+
+/* AES256_GCM_ENC_ALT (AES-256-GCM bulk encryption of whole blocks with GHASH tag update, 8 blocks at a time) */
+/* Alternative to aes256_gcm_enc for processors with FEAT_SHA3: it reads the complete 192-byte H table produced by AWS-LC's gcm_init_v8, */
+/* returns 0 without touching memory unless len_bits is a nonzero multiple of 128, and otherwise requires in + len_bits/8 < 2^63. */
+/* The buffers out, tag and ivec must not overlap each other, key or htable, and tag and ivec must not overlap in; out must either be in (in-place operation) or not overlap it. */
+/* This routine does not enforce the NIST GCM message limit. */
+/* Callers must ensure the cumulative message length does not exceed 2^36 - 32 bytes (2^39 - 256 bits). */
+/* Inputs in[len_bits/8], len_bits, tag[2], ivec[16], key[240], htable[24]; outputs out[len_bits/8], tag[2], ivec[16], returns bytes processed */
+extern uint64_t aes256_gcm_enc_alt(const uint8_t *in, uint64_t len_bits, uint8_t *out,
+        uint64_t *tag, uint8_t *ivec, const s2n_bignum_AES_KEY *key, const uint64_t *htable);
 
 /* Add, z := x + y */
 /* Inputs x[m], y[n]; outputs function return (carry-out) and z[p] */
@@ -445,6 +542,10 @@ extern void bignum_mod_n256_alt (uint64_t z[4], uint64_t k, const uint64_t *x);
 extern void bignum_mod_n256_4 (uint64_t z[4], const uint64_t x[4]);
 
 /* Reduce modulo group order, z := x mod n_256k1 */
+/* Input x[k]; output z[4] */
+extern void bignum_mod_n256k1 (uint64_t z[4], uint64_t k, const uint64_t *x);
+
+/* Reduce modulo group order, z := x mod n_256k1 */
 /* Input x[4]; output z[4] */
 extern void bignum_mod_n256k1_4 (uint64_t z[4], const uint64_t x[4]);
 
@@ -483,6 +584,10 @@ extern void bignum_mod_p256_alt (uint64_t z[4], uint64_t k, const uint64_t *x);
 /* Reduce modulo field characteristic, z := x mod p_256 */
 /* Input x[4]; output z[4] */
 extern void bignum_mod_p256_4 (uint64_t z[4], const uint64_t x[4]);
+
+/* Reduce modulo field characteristic, z := x mod p_256k1 */
+/* Input x[k]; output z[4] */
+extern void bignum_mod_p256k1 (uint64_t z[4], uint64_t k, const uint64_t *x);
 
 /* Reduce modulo field characteristic, z := x mod p_256k1 */
 /* Input x[4]; output z[4] */
@@ -644,6 +749,11 @@ extern void bignum_mul_p25519_alt (uint64_t z[4], const uint64_t x[4], const uin
 extern void bignum_mul_p256k1 (uint64_t z[4], const uint64_t x[4], const uint64_t y[4]);
 extern void bignum_mul_p256k1_alt (uint64_t z[4], const uint64_t x[4], const uint64_t y[4]);
 
+/* Multiply modulo p_384, z := (x * y) mod p_384 */
+/* Inputs x[6], y[6]; output z[6] */
+extern void bignum_mul_p384 (uint64_t z[6], const uint64_t x[6], const uint64_t y[6]);
+extern void bignum_mul_p384_alt (uint64_t z[6], const uint64_t x[6], const uint64_t y[6]);
+
 /* Multiply modulo p_521, z := (x * y) mod p_521, assuming x and y reduced */
 /* Inputs x[9], y[9]; output z[9] */
 extern void bignum_mul_p521 (uint64_t z[9], const uint64_t x[9], const uint64_t y[9]);
@@ -802,6 +912,11 @@ extern void bignum_sqr_p25519_alt (uint64_t z[4], const uint64_t x[4]);
 extern void bignum_sqr_p256k1 (uint64_t z[4], const uint64_t x[4]);
 extern void bignum_sqr_p256k1_alt (uint64_t z[4], const uint64_t x[4]);
 
+/* Square modulo p_384, z := (x^2) mod p_384 */
+/* Input x[6]; output z[6] */
+extern void bignum_sqr_p384 (uint64_t z[6], const uint64_t x[6]);
+extern void bignum_sqr_p384_alt (uint64_t z[6], const uint64_t x[6]);
+
 /* Square modulo p_521, z := (x^2) mod p_521, assuming x reduced */
 /* Input x[9]; output z[9] */
 extern void bignum_sqr_p521 (uint64_t z[9], const uint64_t x[9]);
@@ -857,7 +972,7 @@ extern void bignum_tolebytes_4 (uint8_t z[32], const uint64_t x[4]);
 extern void bignum_tolebytes_6 (uint8_t z[48], const uint64_t x[6]);
 
 /* Convert 9-digit 528-bit bignum to little-endian bytes */
-/* Input x[6]; output z[66] (bytes) */
+/* Input x[9]; output z[66] (bytes) */
 extern void bignum_tolebytes_p521 (uint8_t z[66], const uint64_t x[9]);
 
 /* Convert to Montgomery form z := (2^256 * x) mod p_256 */
@@ -977,17 +1092,142 @@ extern void edwards25519_scalarmulbase_alt(uint64_t res[8],const uint64_t scalar
 extern void edwards25519_scalarmuldouble(uint64_t res[8],const uint64_t scalar[4], const uint64_t point[8],const uint64_t bscalar[4]);
 extern void edwards25519_scalarmuldouble_alt(uint64_t res[8],const uint64_t scalar[4], const uint64_t point[8],const uint64_t bscalar[4]);
 
-// Inverse number-theoretic transform for ML-DSA
-// Input a[256], zetas[624] (signed 32-bit words); output a[256] (signed 32-bit words)
+/* Forward number-theoretic transform for ML-DSA */
+/* Input a[256], z_012345[144], z_67[384] (signed 32-bit words); output a[256] (signed 32-bit words) */
+extern void mldsa_ntt_arm(int32_t a[256], const int32_t z_012345[144], const int32_t z_67[384]);
+
+/* Inverse number-theoretic transform for ML-DSA */
+/* Input a[256], z_78[384], z_123456[160] (signed 32-bit words); output a[256] (signed 32-bit words) */
+extern void mldsa_intt_arm(int32_t a[256], const int32_t z_78[384], const int32_t z_123456[160]);
+
+/* Inverse number-theoretic transform for ML-DSA */
+/* Input a[256], zetas[624] (signed 32-bit words); output a[256] (signed 32-bit words) */
 extern void mldsa_intt(int32_t a[256], const int32_t zetas[624]);
 
 /* Forward number-theoretic transform for ML-DSA */
 /* Input a[256], zetas[624] (signed 32-bit words); output a[256] (signed 32-bit words) */
 extern void mldsa_ntt(int32_t a[256], const int32_t zetas[624]);
 
+/* NTT unpack for ML-DSA (rearrange coefficients from bitreversed to standard order) */
+/* Input a[256] (signed 32-bit words); output a[256] (signed 32-bit words) */
+extern void mldsa_nttunpack(int32_t a[256]);
+
+/* Uniform rejection sampling for ML-DSA: extract 23-bit coefficients from */
+/* 3-byte-packed input, keeping only those strictly less than q = 8380417. */
+/* Returns the number of accepted coefficients (at most 256). */
+/* Inputs buf[840] (uint8_t), table[256] (uint64_t lookup table); */
+/* output r[256] (int32_t). */
+extern uint32_t mldsa_rej_uniform_VARIABLE_TIME_x86(int32_t r[256], const uint8_t buf[840], const uint64_t table[256]);
+
+/* Pointwise multiplication of polynomials in NTT domain (Montgomery form) for ML-DSA */
+/* Inputs a[256], b[256] (signed 32-bit words); output r[256] (signed 32-bit words) */
+extern void mldsa_pointwise(int32_t r[256], const int32_t a[256], const int32_t b[256]);
+
+/* Pointwise multiplication of polynomials in NTT domain (Montgomery form) for ML-DSA, x86 version */
+/* Inputs a[256], b[256], qdata[16] (signed 32-bit words); output c[256] (signed 32-bit words) */
+extern void mldsa_pointwise_x86(int32_t c[256], const int32_t a[256], const int32_t b[256], const int32_t qdata[16]);
+
+/* Pointwise multiplication with accumulation for ML-DSA L4 */
+/* Inputs a[1024], b[1024] (signed 32-bit words); output r[256] (signed 32-bit words) */
+extern void mldsa_pointwise_acc_l4(int32_t r[256], const int32_t a[1024], const int32_t b[1024]);
+
+/* Pointwise multiplication with accumulation for ML-DSA L4, x86 version */
+/* Inputs a[1024], b[1024], qdata[16] (signed 32-bit words); output c[256] (signed 32-bit words) */
+extern void mldsa_pointwise_acc_l4_x86(int32_t c[256], const int32_t a[1024], const int32_t b[1024], const int32_t qdata[16]);
+
+/* Pointwise multiplication with accumulation for ML-DSA L5 */
+/* Inputs a[1280], b[1280] (signed 32-bit words); output r[256] (signed 32-bit words) */
+extern void mldsa_pointwise_acc_l5(int32_t r[256], const int32_t a[1280], const int32_t b[1280]);
+
+/* Pointwise multiplication with accumulation for ML-DSA L5, x86 version */
+/* Inputs a[1280], b[1280], qdata[16] (signed 32-bit words); output c[256] (signed 32-bit words) */
+extern void mldsa_pointwise_acc_l5_x86(int32_t c[256], const int32_t a[1280], const int32_t b[1280], const int32_t qdata[16]);
+
+/* Pointwise multiplication with accumulation for ML-DSA L7 */
+/* Inputs a[1792], b[1792] (signed 32-bit words); output r[256] (signed 32-bit words) */
+extern void mldsa_pointwise_acc_l7(int32_t r[256], const int32_t a[1792], const int32_t b[1792]);
+
+/* Pointwise multiplication with accumulation for ML-DSA L7, x86 version */
+/* Inputs a[1792], b[1792], qdata[16] (signed 32-bit words); output c[256] (signed 32-bit words) */
+extern void mldsa_pointwise_acc_l7_x86(int32_t c[256], const int32_t a[1792], const int32_t b[1792], const int32_t qdata[16]);
+/* Conditional addition of Q to polynomial coefficients for ML-DSA */
+/* Input a[256] (signed 32-bit words); output a[256] (signed 32-bit words) */
+extern void mldsa_caddq(int32_t a[256]);
+
+/* Infinity-norm check of polynomial coefficients for ML-DSA */
+/* Returns 1 if any coefficient has absolute value >= bound, 0 otherwise */
+/* Input a[256] (signed 32-bit words), bound (unsigned 32-bit); output function return */
+extern uint64_t mldsa_chknorm(const int32_t a[256], uint64_t bound);
+
+/* Coefficient decomposition for ML-DSA (GAMMA2 = (Q-1)/32, parameter sets 65/87) */
+/* Input a0[256] (signed 32-bit words); outputs a1[256] (high parts) and a0[256] (low parts) */
+extern void mldsa_decompose_32(int32_t a1[256], int32_t a0[256]);
+
+/* Coefficient decomposition for ML-DSA (GAMMA2 = (Q-1)/88, parameter set 44) */
+/* Input a0[256] (signed 32-bit words); outputs a1[256] (high parts) and a0[256] (low parts) */
+extern void mldsa_decompose_88(int32_t a1[256], int32_t a0[256]);
+
+/* Unpack packed z polynomial for ML-DSA (GAMMA1 = 2^17, parameter set 44) */
+/* Inputs b[576], t[64] (bytes); output r[256] (signed 32-bit words) */
+extern void mldsa_polyz_unpack_17_arm(int32_t r[256], const uint8_t b[576], const uint8_t t[64]);
+/* x86 variant unpacks directly from the byte buffer (no shuffle table argument) */
+/* Input b[576] (bytes); output r[256] (signed 32-bit words) */
+extern void mldsa_polyz_unpack_17_x86(int32_t r[256], const uint8_t b[576]);
+
+/* Unpack packed z polynomial for ML-DSA (GAMMA1 = 2^19, parameter sets 65/87) */
+/* Inputs b[640], t[64] (bytes); output r[256] (signed 32-bit words) */
+extern void mldsa_polyz_unpack_19_arm(int32_t r[256], const uint8_t b[640], const uint8_t t[64]);
+/* x86 variant unpacks directly from the byte buffer (no shuffle table argument) */
+/* Input b[640] (bytes); output r[256] (signed 32-bit words) */
+extern void mldsa_polyz_unpack_19_x86(int32_t r[256], const uint8_t b[640]);
+
 /* Canonical reduction of polynomial coefficients for ML-DSA */
+/* Result is centered, -6283009 <= r <= 6283008, and congruent mod 8380417 */
+/* Assumes each coefficient is <= 0x7fbfffff (else the reduction overflows) */
 /* Input a[256] (signed 32-bit words); output a[256] (signed 32-bit words) */
 extern void mldsa_reduce(int32_t a[256]);
+
+/* Use hint to correct high bits of decomposition for ML-DSA (parameter sets 65/87) */
+/* The x86 variant operates in place on a[256]; the ARM variant writes b[256] */
+#ifdef __x86_64__
+/* Inputs a[256], h[256] (signed 32-bit words); output a[256] (signed 32-bit words, in place) */
+extern void mldsa_poly_use_hint_32(int32_t a[256], const int32_t h[256]);
+#else
+/* Inputs a[256], h[256] (signed 32-bit words); output b[256] (signed 32-bit words) */
+extern void mldsa_poly_use_hint_32(int32_t b[256], const int32_t a[256], const int32_t h[256]);
+#endif
+
+/* Use hint to correct high bits of decomposition for ML-DSA (parameter set 44) */
+/* The x86 variant operates in place on a[256]; the ARM variant writes b[256] */
+#ifdef __x86_64__
+/* Inputs a[256], h[256] (signed 32-bit words); output a[256] (signed 32-bit words, in place) */
+extern void mldsa_poly_use_hint_88(int32_t a[256], const int32_t h[256]);
+#else
+/* Inputs a[256], h[256] (signed 32-bit words); output b[256] (signed 32-bit words) */
+extern void mldsa_poly_use_hint_88(int32_t b[256], const int32_t a[256], const int32_t h[256]);
+#endif
+
+/* Rejection sampling for ML-DSA secret key (eta = 2; parameter sets 44/87) */
+/* The x86 (AVX2) backend has a divergent interface from the Arm (NEON) one: */
+/* x86 reads a fixed-size input buffer and a 2048-byte table, so it uses an */
+/* _x86-suffixed symbol; Arm takes a variable buflen and a 4096-byte table. */
+/* Inputs buf[buflen], buflen, table[4096] (uint8_t); output r[256] (signed 32-bit words) */
+extern uint64_t mldsa_rej_uniform_eta2_VARIABLE_TIME(int32_t r[256], const uint8_t *buf, unsigned buflen, const uint8_t table[4096]);
+/* Inputs buf[136], table[2048] (uint8_t); output r[256] (signed 32-bit words) */
+extern uint64_t mldsa_rej_uniform_eta2_VARIABLE_TIME_x86(int32_t r[256], const uint8_t buf[136], const uint8_t table[2048]);
+
+/* Rejection sampling for ML-DSA secret key (eta = 4; parameter set 65) */
+/* The x86 (AVX2) backend has a divergent interface from the Arm (NEON) one: */
+/* x86 reads a fixed-size input buffer and a 2048-byte table, so it uses an */
+/* _x86-suffixed symbol; Arm takes a variable buflen and a 4096-byte table. */
+/* Inputs buf[buflen], buflen, table[4096] (uint8_t); output r[256] (signed 32-bit words) */
+extern uint64_t mldsa_rej_uniform_eta4_VARIABLE_TIME(int32_t r[256], const uint8_t *buf, unsigned buflen, const uint8_t table[4096]);
+/* Inputs buf[272], table[2048] (uint8_t); output r[256] (signed 32-bit words) */
+extern uint64_t mldsa_rej_uniform_eta4_VARIABLE_TIME_x86(int32_t r[256], const uint8_t buf[272], const uint8_t table[2048]);
+
+/* Uniform rejection sampling for ML-DSA */
+/* Inputs *buf (unsigned bytes), buflen, table (unsigned bytes); output r[256] (signed 32-bit words), return */
+extern uint64_t mldsa_rej_uniform_VARIABLE_TIME(int32_t r[256],const uint8_t *buf,uint64_t buflen,const uint8_t *table);
 
 /* Scalar product of 2-element polynomial vectors in NTT domain, with mulcache */
 /* Inputs a[512], b[512], bt[256] (signed 16-bit words); output r[256] (signed 16-bit words) */
@@ -1005,9 +1245,21 @@ extern void mlkem_basemul_k4(int16_t r[256],const int16_t a[1024],const int16_t 
 /* Input a[256] (signed 16-bit words), z_01234[80] (signed 16-bit words), z_56[384] (signed 16-bit words); output a[256] (signed 16-bit words) */
 extern void mlkem_intt(int16_t a[256],const int16_t z_01234[80],const int16_t z_56[384]);
 
+/* Inverse number-theoretic transform from ML-KEM */
+/* Input a[256] (signed 16-bit words), qdata[624]; output a[256] (signed 16-bit words) */
+extern void mlkem_intt_x86(int16_t a[256],const int16_t qdata[624]);
+
 /* Precompute the mulcache data for a polynomial in the NTT domain */
 /* Inputs a[256], z[128] and t[128] (signed 16-bit words); output x[128] (signed 16-bit words) */
 extern void mlkem_mulcache_compute(int16_t x[128],const int16_t a[256],const int16_t z[128],const int16_t t[128]);
+
+/* Precompute the mulcache data for a polynomial in the NTT domain */
+/* Inputs a[256], qdata[624] (signed 16-bit words); output x[128] (signed 16-bit words) */
+extern void mlkem_mulcache_compute_x86(int16_t x[128],const int16_t a[256],const int16_t qdata[624]);
+
+/* Forward number-theoretic transform from ML-KEM x86 implementation */
+/* Input a[256] (signed 16-bit words), qdata[624]; output a[256] (signed 16-bit words) */
+extern void mlkem_ntt_x86(int16_t a[256],const int16_t qdata[624]);
 
 /* Forward number-theoretic transform from ML-KEM */
 /* Input a[256] (signed 16-bit words), z_01234[80] (signed 16-bit words), z_56[384] (signed 16-bit words); output a[256] (signed 16-bit words) */
@@ -1016,6 +1268,10 @@ extern void mlkem_ntt(int16_t a[256],const int16_t z_01234[80],const int16_t z_5
 /* Canonical modular reduction of polynomial coefficients for ML-KEM */
 /* Input a[256] (signed 16-bit words); output a[256] (signed 16-bit words) */
 extern void mlkem_reduce(int16_t a[256]);
+
+/* Unpack ML-KEM polynomial coefficients */
+/* Input a[384] (bytes); output r[256] (signed 16-bit words) */
+extern void mlkem_frombytes(int16_t r[256],const uint8_t a[384]);
 
 /* Pack ML-KEM polynomial coefficients as 12-bit numbers */
 /* Input a[256] (signed 16-bit words); output r[384] (bytes) */
@@ -1028,6 +1284,10 @@ extern void mlkem_tomont(int16_t a[256]);
 /* Uniform rejection sampling for ML-KEM */
 /* Inputs *buf (unsigned bytes), buflen, table (unsigned bytes); output r[256] (signed 16-bit words), return */
 extern uint64_t mlkem_rej_uniform_VARIABLE_TIME(int16_t r[256],const uint8_t *buf,uint64_t buflen,const uint8_t *table);
+
+/* Reorders ML-KEM polynomial coefficients for x86 implementation */
+/* Input a[256] (signed 16-bit words); output a[256] (signed 16-bit words) */
+extern void mlkem_unpack(int16_t a[256]);
 
 /* Point addition on NIST curve P-256 in Montgomery-Jacobian coordinates */
 /* Inputs p1[12], p2[12]; output p3[12] */
@@ -1059,6 +1319,38 @@ extern void p256_scalarmul_alt(uint64_t res[8],const uint64_t scalar[4],const ui
 extern void p256_scalarmulbase(uint64_t res[8],const uint64_t scalar[4],uint64_t blocksize,const uint64_t *table);
 extern void p256_scalarmulbase_alt(uint64_t res[8],const uint64_t scalar[4],uint64_t blocksize,const uint64_t *table);
 
+/* Point addition on NIST curve P-384 in Jacobian coordinates */
+/* Inputs p1[18], p2[18]; output p3[18] */
+extern void p384_jadd(uint64_t p3[18],const uint64_t p1[18],const uint64_t p2[18]);
+extern void p384_jadd_alt(uint64_t p3[18],const uint64_t p1[18],const uint64_t p2[18]);
+
+/* Point doubling on NIST curve P-384 in Jacobian coordinates */
+/* Input p1[18]; output p3[18] */
+extern void p384_jdouble(uint64_t p3[18],const uint64_t p1[18]);
+extern void p384_jdouble_alt(uint64_t p3[18],const uint64_t p1[18]);
+
+/* Point mixed addition on NIST curve P-384 in Jacobian coordinates */
+/* Inputs p1[18], p2[12]; output p3[18] */
+extern void p384_jmixadd(uint64_t p3[18],const uint64_t p1[18],const uint64_t p2[12]);
+extern void p384_jmixadd_alt(uint64_t p3[18],const uint64_t p1[18],const uint64_t p2[12]);
+
+/* Jacobian form scalar multiplication for P-384 */
+/* Input scalar[6], point[18]; output res[18] */
+extern void p384_jscalarmul(uint64_t res[18],const uint64_t scalar[6],const uint64_t point[18]);
+extern void p384_jscalarmul_alt(uint64_t res[18],const uint64_t scalar[6],const uint64_t point[18]);
+
+/* Jacobian form scalar multiplication for the P-384 generator */
+/* On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2) */
+/* Input scalar[6]; output res[18] */
+extern void p384_jscalarmulbase(uint64_t res[18],const uint64_t scalar[6]);
+extern void p384_jscalarmulbase_alt(uint64_t res[18],const uint64_t scalar[6]);
+
+/* Jacobian form double scalar multiplication for P-384, scalar * point + bscalar * G, variable time */
+/* NOT constant-time: run time and memory accesses depend on the inputs, for public data only */
+/* Inputs scalar[6], point[18], bscalar[6]; output res[18] */
+extern void p384_jscalarmuldouble_VARIABLE_TIME(uint64_t res[18],const uint64_t scalar[6],const uint64_t point[18],const uint64_t bscalar[6]);
+extern void p384_jscalarmuldouble_VARIABLE_TIME_alt(uint64_t res[18],const uint64_t scalar[6],const uint64_t point[18],const uint64_t bscalar[6]);
+
 /* Point addition on NIST curve P-384 in Montgomery-Jacobian coordinates */
 /* Inputs p1[18], p2[18]; output p3[18] */
 extern void p384_montjadd(uint64_t p3[18],const uint64_t p1[18],const uint64_t p2[18]);
@@ -1078,6 +1370,18 @@ extern void p384_montjmixadd_alt(uint64_t p3[18],const uint64_t p1[18],const uin
 /* Input scalar[6], point[18]; output res[18] */
 extern void p384_montjscalarmul(uint64_t res[18],const uint64_t scalar[6],const uint64_t point[18]);
 extern void p384_montjscalarmul_alt(uint64_t res[18],const uint64_t scalar[6],const uint64_t point[18]);
+
+/* Montgomery-Jacobian form scalar multiplication for the P-384 generator */
+/* On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2) */
+/* Input scalar[6]; output res[18] */
+extern void p384_montjscalarmulbase(uint64_t res[18],const uint64_t scalar[6]);
+extern void p384_montjscalarmulbase_alt(uint64_t res[18],const uint64_t scalar[6]);
+
+/* Double scalar multiplication for P-384, scalar * point + bscalar * G, variable time */
+/* NOT constant-time: run time and memory accesses depend on the inputs, for public data only */
+/* Inputs scalar[6], point[18], bscalar[6]; output res[18] */
+extern void p384_montjscalarmuldouble_VARIABLE_TIME(uint64_t res[18],const uint64_t scalar[6],const uint64_t point[18],const uint64_t bscalar[6]);
+extern void p384_montjscalarmuldouble_VARIABLE_TIME_alt(uint64_t res[18],const uint64_t scalar[6],const uint64_t point[18],const uint64_t bscalar[6]);
 
 /* Point addition on NIST curve P-521 in Jacobian coordinates */
 /* Inputs p1[27], p2[27]; output p3[27] */
@@ -1115,20 +1419,27 @@ extern void secp256k1_jmixadd(uint64_t p3[12],const uint64_t p1[12],const uint64
 extern void secp256k1_jmixadd_alt(uint64_t p3[12],const uint64_t p1[12],const uint64_t p2[8]);
 
 /* Keccak-f1600 permutation for SHA3 */
+/* On AArch64, sha3_keccak_f1600_alt needs FEAT_SHA3 */
 /* Inputs a[25], rc[24]; output a[25] */
 extern void sha3_keccak_f1600(uint64_t a[25],const uint64_t rc[24]);
 extern void sha3_keccak_f1600_alt(uint64_t a[25],const uint64_t rc[24]);
 extern void sha3_keccak_f1600_alt2(uint64_t a[25],const uint64_t rc[24]);
 
 /* Batched 2-way Keccak-f1600 permutation for SHA3 */
+/* On AArch64, both sha3_keccak2_f1600 and sha3_keccak2_f1600_alt need FEAT_SHA3 */
 /* Inputs a[50], rc[24]; output a[50] */
 extern void sha3_keccak2_f1600(uint64_t a[50],const uint64_t rc[24]);
 extern void sha3_keccak2_f1600_alt(uint64_t a[50],const uint64_t rc[24]);
 
 /* Batched 4-way Keccak-f1600 permutation for SHA3 */
+/* On AArch64, sha3_keccak4_f1600 and sha3_keccak4_f1600_alt2 need FEAT_SHA3 */
 /* Inputs a[100], rc[24]; output a[100] */
 extern void sha3_keccak4_f1600(uint64_t a[100],const uint64_t rc[24]);
+#ifdef __x86_64__
+extern void sha3_keccak4_f1600_alt(uint64_t a[100],const uint64_t rc[24],const uint64_t rho8[4],const uint64_t rho56[4]);
+#else
 extern void sha3_keccak4_f1600_alt(uint64_t a[100],const uint64_t rc[24]);
+#endif
 extern void sha3_keccak4_f1600_alt2(uint64_t a[100],const uint64_t rc[24]);
 
 /* Point addition on CC curve SM2 in Montgomery-Jacobian coordinates */

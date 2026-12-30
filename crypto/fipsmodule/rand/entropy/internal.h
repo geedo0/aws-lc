@@ -15,7 +15,7 @@ extern "C" {
 
 #define OVERRIDDEN_ENTROPY_SOURCE 0
 #define TREE_DRBG_JITTER_ENTROPY_SOURCE 1
-#define OPT_OUT_CPU_JITTER_ENTROPY_SOURCE 2
+#define OPERATING_SYSTEM_ENTROPY_SOURCE 2
 
 #define ENTROPY_JITTER_MAX_NUM_TRIES (3)
 
@@ -61,6 +61,15 @@ OPENSSL_EXPORT int get_entropy_source_method_id_FOR_TESTING(void);
   OPENSSL_EXPORT void tree_jitter_free_thread_drbg(struct entropy_source_t *entropy_source);
   OPENSSL_EXPORT int tree_jitter_get_seed(
     const struct entropy_source_t *entropy_source, uint8_t seed[CTR_DRBG_ENTROPY_LEN]);
+
+  // tree_jitter_zeroize_reseed_material_FOR_TESTING exposes the material that
+  // the tree-DRBG zeroization reseeds with. It fills |out| and returns 1 if
+  // the operating system entropy source was called, 0 if |out| was zeroed
+  // instead. On Windows it must be the latter: the zeroization can run from a
+  // |DLL_PROCESS_DETACH| where reaching |CRYPTO_sysrand| is unsafe. See
+  // https://github.com/aws/aws-lc/issues/3540.
+  OPENSSL_EXPORT int tree_jitter_zeroize_reseed_material_FOR_TESTING(
+    uint8_t out[CTR_DRBG_ENTROPY_LEN]);
 #else // !defined(DISABLE_CPU_JITTER_ENTROPY)
   // Define stubs for tree-DRBG functions that implements the entropy source
   // interface.
@@ -70,8 +79,31 @@ OPENSSL_EXPORT int get_entropy_source_method_id_FOR_TESTING(void);
   static inline int tree_jitter_get_seed(const struct entropy_source_t *entropy_source, uint8_t seed[CTR_DRBG_ENTROPY_LEN]) { return 0; }
 #endif // !defined(DISABLE_CPU_JITTER_ENTROPY)
 
+// hw_rng_multiple8_with_retry_FOR_TESTING exposes the retry logic that
+// |rndr_multiple8| and |rdrand_multiple8| use, but with an injectable hardware
+// rng |hw_rng|. This allows testing the retry logic on any platform and without
+// depending on transient hardware rng failures actually occurring.
+// |max_attempts| must be positive.
+// Outputs 1 on success, 0 otherwise.
+OPENSSL_EXPORT int hw_rng_multiple8_with_retry_FOR_TESTING(
+  int (*hw_rng)(uint8_t *buf, size_t len), uint8_t *buf, size_t len,
+  size_t max_attempts);
+
+// A read of the rndr system register can fail transiently [1]: if a random
+// number cannot be returned "in a reasonable period of time", PSTATE.NZCV is
+// set to 0b0100 and the returned value is 0. This has been observed in the wild
+// per [2].
+// The Arm architecture does not specify a failure probability. Therefore, use
+// the same attempt bound as for rdrand.
+// [1] https://developer.arm.com/documentation/ddi0601/2024-09/AArch64-Registers/RNDR--Random-Number
+// [2] https://github.com/aws/aws-lc/issues/3453
+#define RNDR_MAX_ATTEMPTS 10
+OPENSSL_STATIC_ASSERT(RNDR_MAX_ATTEMPTS > 0, rndr_max_attempts_must_be_positive)
+
 // rndr_multiple8 writes |len| number of bytes to |buf| generated using the
-// rndr instruction. |len| must be a multiple of 8.
+// rndr instruction. |len| must be a multiple of 8. Makes up to
+// |RNDR_MAX_ATTEMPTS| attempts, because a read of rndr is allowed to fail
+// transiently.
 // Outputs 1 on success, 0 otherwise.
 OPENSSL_EXPORT int rndr_multiple8(uint8_t *buf, const size_t len);
 
@@ -103,8 +135,17 @@ OPENSSL_INLINE int have_hw_rng_aarch64(void) {
 
 #endif  // defined(OPENSSL_AARCH64) && !defined(OPENSSL_NO_ASM)
 
+// rdrand maximum attempts as suggested by:
+// Intel® Digital Random Number Generator (DRNG) Software Implementation Guide
+// Revision 2.1
+// https://software.intel.com/content/www/us/en/develop/articles/intel-digital-random-number-generator-drng-software-implementation-guide.html
+#define RDRAND_MAX_ATTEMPTS 10
+OPENSSL_STATIC_ASSERT(RDRAND_MAX_ATTEMPTS > 0, rdrand_max_attempts_must_be_positive)
+
 // rdrand_multiple8 writes |len| number of bytes to |buf| generated using the
-// rdrand instruction. |len| must be a multiple of 8. Retries 
+// rdrand instruction. |len| must be a multiple of 8. Makes up to
+// |RDRAND_MAX_ATTEMPTS| attempts, because a read of rdrand is allowed to fail
+// transiently.
 // Outputs 1 on success, 0 otherwise.
 OPENSSL_EXPORT int rdrand_multiple8(uint8_t *buf, size_t len);
 

@@ -342,6 +342,14 @@ static const uint16_t kSignSignatureAlgorithms[] = {
     SSL_SIGN_RSA_PKCS1_SHA1,
 };
 
+Span<const uint16_t> tls12_get_default_sign_sigalgs(void) {
+  return Span<const uint16_t>(kSignSignatureAlgorithms);
+}
+
+Span<const uint16_t> tls12_get_default_verify_sigalgs(void) {
+  return Span<const uint16_t>(kVerifySignatureAlgorithms);
+}
+
 static Span<const uint16_t> tls12_get_verify_sigalgs(const SSL_HANDSHAKE *hs) {
   if (hs->config->verify_sigalgs.empty()) {
     return Span<const uint16_t>(kVerifySignatureAlgorithms);
@@ -3450,13 +3458,13 @@ bool ssl_add_clienthello_tlsext(SSL_HANDSHAKE *hs, CBB *out, CBB *out_encoded,
     const size_t bytes_written = CBB_len(&extensions) - len_before;
     if (bytes_written != 0) {
       hs->extensions.sent |= (1u << i);
+      // If the difference in lengths is only four bytes then the extension had
+      // an empty body.
+      last_was_empty = (bytes_written == 4);
     }
-    // If the difference in lengths is only four bytes then the extension had
-    // an empty body.
-    last_was_empty = (bytes_written == 4);
   }
 
-  if (!custom_ext_add_clienthello(hs, &extensions)) {
+  if (!custom_ext_add_clienthello(hs, &extensions, &last_was_empty)) {
     OPENSSL_PUT_ERROR(SSL, ERR_R_INTERNAL_ERROR);
     return 0;
   }

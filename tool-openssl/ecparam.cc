@@ -62,7 +62,7 @@ static const argument_t kArguments[] = {
     {"-genkey", kBooleanArgument, "Generate ec key"},
     {"", kOptionalArgument, ""}};
 
-bool ecparamTool(const args_list_t &args) {
+int ecparamTool(const args_list_t &args) {
   using namespace ordered_args;
   ordered_args_map_t parsed_args;
   args_list_t extra_args;
@@ -71,12 +71,12 @@ bool ecparamTool(const args_list_t &args) {
                                      kArguments) ||
       extra_args.size() > 0) {
     PrintUsage(kArguments);
-    return false;
+    return kToolExitFailure;
   }
 
   if (HasArgument(parsed_args, "-help")) {
     PrintUsage(kArguments);
-    return true;
+    return kToolExitSuccess;
   }
 
   bool ret = false;
@@ -133,6 +133,8 @@ bool ecparamTool(const args_list_t &args) {
   // Set up output BIO
   if (out_path.empty()) {
     out_bio.reset(BIO_new_fp(stdout, BIO_NOCLOSE));
+  } else if (genkey) {
+    out_bio = NewPrivateFileBIO(out_path);
   } else {
     out_bio.reset(BIO_new_file(out_path.c_str(),
                                output_format == FORMAT_DER ? "wb" : "w"));
@@ -158,7 +160,6 @@ bool ecparamTool(const args_list_t &args) {
     // Set point conversion form on the key
     EC_KEY_set_conv_form(eckey.get(), point_form);
 
-    SetUmaskForPrivateKey();
     if (output_format == FORMAT_PEM) {
       if (!PEM_write_bio_ECPrivateKey(out_bio.get(), eckey.get(), nullptr,
                                       nullptr, 0, nullptr, nullptr)) {
@@ -191,5 +192,5 @@ bool ecparamTool(const args_list_t &args) {
 
 err:
   ERR_print_errors_fp(stderr);
-  return ret;
+  return ret ? kToolExitSuccess : kToolExitFailure;
 }

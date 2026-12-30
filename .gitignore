@@ -32,11 +32,13 @@ util/bot/win_toolchain.json
 util/bot/yasm-win32.exe
 
 tests/ci/.env
+tests/ci/devicefarm-run.json
 tests/ci/cdk/cdk.context.json
 tests/ci/lambda/target
 test_build_dir/
 cmake-build-debug/
 symbols.txt
+/integration-failure.txt
 
 .DS_Store
 .idea/
@@ -49,3 +51,5 @@ awslcTestTmpFile*
 /pages-output
 util/backport/.backport-runs/
 util/backport/.backport-worktrees/
+
+.duvet/reports/*

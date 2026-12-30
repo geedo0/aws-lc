@@ -4,16 +4,22 @@
 #include <algorithm>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
+#include <openssl/asn1.h>
 #include <openssl/bio.h>
+#include <openssl/cipher.h>
+#include <openssl/digest.h>
 #include <openssl/err.h>
 #include <openssl/mem.h>
 
 #include <array>
+#include <climits>
 
 #include "../internal.h"
+#include "../pkcs7/internal.h"
 #include "../test/file_util.h"
 #include "../test/test_util.h"
 
@@ -53,6 +59,299 @@ TEST(BIOTest, Printf) {
 
     ASSERT_TRUE(BIO_reset(bio.get()));
   }
+}
+
+TEST(BIOTest, HandshakeControl) {
+  bssl::UniquePtr<BIO_METHOD> method(
+      BIO_meth_new(BIO_TYPE_FILTER, "handshake control"));
+  ASSERT_TRUE(method);
+  ASSERT_TRUE(BIO_meth_set_ctrl(
+      method.get(), [](BIO *, int cmd, long num, void *ptr) -> long {
+        EXPECT_EQ(BIO_C_DO_STATE_MACHINE, cmd);
+        EXPECT_EQ(0, num);
+        EXPECT_EQ(nullptr, ptr);
+        return LONG_MAX;
+      }));
+  bssl::UniquePtr<BIO> bio(BIO_new(method.get()));
+  ASSERT_TRUE(bio);
+
+  // Check both the exported signature and that the control result is not
+  // narrowed to int on platforms where long is wider.
+  long (*handshake)(BIO *) = BIO_do_handshake;
+  EXPECT_EQ(LONG_MAX, handshake(bio.get()));
+  EXPECT_EQ(0, handshake(nullptr));
+}
+
+TEST(BIOTest, FilterHandshake) {
+  bssl::UniquePtr<BIO_METHOD> method(
+      BIO_meth_new(BIO_TYPE_SOURCE_SINK, "handshake transport"));
+  ASSERT_TRUE(method);
+  ASSERT_TRUE(BIO_meth_set_ctrl(method.get(),
+                                [](BIO *bio, int cmd, long, void *) -> long {
+                                  if (cmd != BIO_C_DO_STATE_MACHINE) {
+                                    return 0;
+                                  }
+                                  return BIO_should_retry(bio) ? -1 : 1;
+                                }));
+
+  for (const BIO_METHOD *filter :
+       {BIO_f_base64(), BIO_f_md(), BIO_f_cipher()}) {
+    bssl::UniquePtr<BIO> head(BIO_new(filter));
+    bssl::UniquePtr<BIO> transport(BIO_new(method.get()));
+    ASSERT_TRUE(head);
+    ASSERT_TRUE(transport);
+    SCOPED_TRACE(BIO_method_name(head.get()));
+    BIO *next = transport.get();
+    ASSERT_EQ(head.get(), BIO_push(head.get(), transport.release()));
+
+    BIO_set_retry_special(next);
+    BIO_set_retry_reason(next, BIO_RR_CONNECT);
+    EXPECT_EQ(-1, BIO_do_handshake(head.get()));
+    EXPECT_EQ(BIO_FLAGS_IO_SPECIAL | BIO_FLAGS_SHOULD_RETRY,
+              BIO_get_retry_flags(head.get()));
+    EXPECT_EQ(BIO_RR_CONNECT, BIO_get_retry_reason(head.get()));
+
+    BIO_clear_retry_flags(next);
+    EXPECT_EQ(1, BIO_do_handshake(head.get()));
+    EXPECT_EQ(0, BIO_get_retry_flags(head.get()));
+    EXPECT_EQ(0, BIO_get_retry_reason(head.get()));
+
+    transport.reset(BIO_pop(head.get()));
+    BIO_set_retry_special(head.get());
+    BIO_set_retry_reason(head.get(), BIO_RR_CONNECT);
+    EXPECT_EQ(0, BIO_do_handshake(head.get()));
+    EXPECT_EQ(0, BIO_get_retry_flags(head.get()));
+    EXPECT_EQ(0, BIO_get_retry_reason(head.get()));
+    EXPECT_EQ(0u, ERR_peek_error());
+  }
+}
+
+static void CheckBase64ChainIO() {
+  for (bool no_newline : {false, true}) {
+    SCOPED_TRACE(no_newline);
+    bssl::UniquePtr<BIO> encoder(BIO_new(BIO_f_base64()));
+    bssl::UniquePtr<BIO> memory(BIO_new(BIO_s_mem()));
+    bssl::UniquePtr<BIO> decoder(BIO_new(BIO_f_base64()));
+    ASSERT_TRUE(encoder);
+    ASSERT_TRUE(memory);
+    ASSERT_TRUE(decoder);
+    if (no_newline) {
+      BIO_set_flags(encoder.get(), BIO_FLAGS_BASE64_NO_NL);
+      BIO_set_flags(decoder.get(), BIO_FLAGS_BASE64_NO_NL);
+    }
+    ASSERT_EQ(encoder.get(), BIO_push(encoder.get(), memory.release()));
+    ASSERT_EQ(2, BIO_write(encoder.get(), "he", 2));
+    // POP/PUSH must preserve the encoder's buffered partial block.
+    memory.reset(BIO_pop(encoder.get()));
+    ASSERT_TRUE(memory);
+    ASSERT_EQ(encoder.get(), BIO_push(encoder.get(), memory.release()));
+    ASSERT_EQ(3, BIO_write(encoder.get(), "llo", 3));
+    ASSERT_EQ(1, BIO_flush(encoder.get()));
+    memory.reset(BIO_pop(encoder.get()));
+    ASSERT_TRUE(memory);
+    const uint8_t *contents = nullptr;
+    size_t len = 0;
+    ASSERT_TRUE(BIO_mem_contents(memory.get(), &contents, &len));
+    EXPECT_EQ(Bytes(no_newline ? "aGVsbG8=" : "aGVsbG8=\n"),
+              Bytes(contents, len));
+    // This input is finite, not a temporarily empty writable memory BIO.
+    ASSERT_TRUE(BIO_set_mem_eof_return(memory.get(), 0));
+    ASSERT_EQ(decoder.get(), BIO_push(decoder.get(), memory.release()));
+    uint8_t out[5];
+    ASSERT_EQ(5, BIO_read(decoder.get(), out, sizeof(out)));
+    EXPECT_EQ(Bytes("hello"), Bytes(out));
+    EXPECT_EQ(0, BIO_read(decoder.get(), out, sizeof(out)));
+    EXPECT_EQ(0u, ERR_peek_error());
+  }
+}
+
+TEST(BIOTest, ChainNotifications) {
+  ASSERT_NO_FATAL_FAILURE(CheckBase64ChainIO());
+  struct Notification {
+    BIO *bio;
+    int cmd;
+    const BIO *ptr;
+    BIO *next;
+    bool returned;
+  };
+  struct State {
+    std::vector<Notification> controls;
+    std::vector<Notification> callbacks;
+  };
+
+  for (bool extended : {false, true}) {
+    SCOPED_TRACE(extended);
+    State head_state, middle_state, tail_state;
+    bssl::UniquePtr<BIO_METHOD> method(
+        BIO_meth_new(BIO_TYPE_FILTER, "chain notifications"));
+    ASSERT_TRUE(method);
+    ASSERT_TRUE(BIO_meth_set_ctrl(
+        method.get(), [](BIO *bio, int cmd, long num, void *ptr) -> long {
+          EXPECT_TRUE(cmd == BIO_CTRL_PUSH || cmd == BIO_CTRL_POP);
+          EXPECT_EQ(0, num);
+          auto *state = static_cast<State *>(BIO_get_data(bio));
+          state->controls.push_back(
+              {bio, cmd, static_cast<BIO *>(ptr), BIO_next(bio), false});
+          // A failing notification must not prevent linking or unlinking.
+          return -1;
+        }));
+    bssl::UniquePtr<BIO> head(BIO_new(method.get()));
+    bssl::UniquePtr<BIO> middle(BIO_new(method.get()));
+    bssl::UniquePtr<BIO> tail(BIO_new(method.get()));
+    ASSERT_TRUE(head);
+    ASSERT_TRUE(middle);
+    ASSERT_TRUE(tail);
+    BIO_set_data(head.get(), &head_state);
+    BIO_set_data(middle.get(), &middle_state);
+    BIO_set_data(tail.get(), &tail_state);
+    BIO_set_callback_arg(head.get(), reinterpret_cast<char *>(&head_state));
+    if (extended) {
+      BIO_set_callback_ex(head.get(),
+                          [](BIO *bio, int oper, const char *ptr, size_t,
+                             int cmd, long num, int ret, size_t *) -> long {
+                            if ((oper & ~BIO_CB_RETURN) == BIO_CB_CTRL) {
+                              EXPECT_EQ(0, num);
+                              auto *state = reinterpret_cast<State *>(
+                                  BIO_get_callback_arg(bio));
+                              state->callbacks.push_back(
+                                  {bio, cmd, reinterpret_cast<const BIO *>(ptr),
+                                   BIO_next(bio), (oper & BIO_CB_RETURN) != 0});
+                            }
+                            return ret;
+                          });
+    } else {
+      BIO_set_callback(head.get(),
+                       [](BIO *bio, int oper, const char *ptr, int cmd,
+                          long num, long ret) -> long {
+                         if ((oper & ~BIO_CB_RETURN) == BIO_CB_CTRL) {
+                           EXPECT_EQ(0, num);
+                           auto *state = reinterpret_cast<State *>(
+                               BIO_get_callback_arg(bio));
+                           state->callbacks.push_back(
+                               {bio, cmd, reinterpret_cast<const BIO *>(ptr),
+                                BIO_next(bio), (oper & BIO_CB_RETURN) != 0});
+                         }
+                         return ret;
+                       });
+    }
+
+    BIO *middle_ptr = middle.get();
+    BIO *tail_ptr = tail.get();
+    ASSERT_EQ(head.get(), BIO_push(head.get(), middle.release()));
+    ASSERT_EQ(head.get(), BIO_push(head.get(), tail.release()));
+    bssl::UniquePtr<BIO> rest(BIO_pop(head.get()));
+    EXPECT_EQ(middle_ptr, rest.get());
+    EXPECT_EQ(nullptr, BIO_next(head.get()));
+
+    const Notification expected[] = {
+        {head.get(), BIO_CTRL_PUSH, head.get(), middle_ptr, false},
+        {head.get(), BIO_CTRL_PUSH, middle_ptr, middle_ptr, false},
+        {head.get(), BIO_CTRL_POP, head.get(), middle_ptr, false},
+    };
+    ASSERT_EQ(3u, head_state.controls.size());
+    ASSERT_EQ(6u, head_state.callbacks.size());
+    for (size_t i = 0; i < 3; i++) {
+      EXPECT_EQ(expected[i].bio, head_state.controls[i].bio);
+      EXPECT_EQ(expected[i].cmd, head_state.controls[i].cmd);
+      EXPECT_EQ(expected[i].ptr, head_state.controls[i].ptr);
+      EXPECT_EQ(expected[i].next, head_state.controls[i].next);
+      for (size_t j = 0; j < 2; j++) {
+        const auto &callback = head_state.callbacks[2 * i + j];
+        EXPECT_EQ(expected[i].bio, callback.bio);
+        EXPECT_EQ(expected[i].cmd, callback.cmd);
+        EXPECT_EQ(expected[i].ptr, callback.ptr);
+        EXPECT_EQ(expected[i].next, callback.next);
+        EXPECT_EQ(j != 0, callback.returned);
+      }
+    }
+    EXPECT_TRUE(middle_state.controls.empty());
+    EXPECT_TRUE(tail_state.controls.empty());
+
+    bssl::UniquePtr<BIO> popped_tail(BIO_pop(rest.get()));
+    EXPECT_EQ(tail_ptr, popped_tail.get());
+    ASSERT_EQ(1u, middle_state.controls.size());
+    EXPECT_EQ(middle_ptr, middle_state.controls[0].bio);
+    EXPECT_EQ(BIO_CTRL_POP, middle_state.controls[0].cmd);
+    EXPECT_EQ(middle_ptr, middle_state.controls[0].ptr);
+    EXPECT_EQ(tail_ptr, middle_state.controls[0].next);
+
+    // Destroying a BIO is not a POP notification, even when it has a ctrl hook.
+    head.reset();
+    rest.reset();
+    popped_tail.reset();
+    EXPECT_EQ(3u, head_state.controls.size());
+    EXPECT_EQ(6u, head_state.callbacks.size());
+    EXPECT_EQ(1u, middle_state.controls.size());
+    EXPECT_TRUE(tail_state.controls.empty());
+  }
+}
+
+TEST(BIOTest, ChainNotificationsWithoutCtrl) {
+  bssl::UniquePtr<BIO_METHOD> method(
+      BIO_meth_new(BIO_TYPE_SOURCE_SINK, "no control"));
+  ASSERT_TRUE(method);
+  const BIO_METHOD *filters[] = {nullptr, BIO_f_base64(), BIO_f_md(),
+                                 BIO_f_cipher()};
+  for (const BIO_METHOD *filter : filters) {
+    bssl::UniquePtr<BIO> head(
+        BIO_new(filter == nullptr ? method.get() : filter));
+    bssl::UniquePtr<BIO> next(BIO_new(method.get()));
+    bssl::UniquePtr<BIO> tail(BIO_new(method.get()));
+    ASSERT_TRUE(head);
+    ASSERT_TRUE(next);
+    ASSERT_TRUE(tail);
+    SCOPED_TRACE(BIO_method_name(head.get()));
+    void *data = BIO_get_data(head.get());
+    int init = BIO_get_init(head.get());
+    BIO_set_retry_read(head.get());
+    BIO_set_retry_reason(head.get(), BIO_RR_ACCEPT);
+
+    ERR_clear_error();
+    OPENSSL_PUT_ERROR(BIO, BIO_R_UNSUPPORTED_METHOD);
+    uint32_t error = ERR_peek_error();
+    BIO *next_ptr = next.get();
+    BIO *tail_ptr = tail.get();
+    ASSERT_EQ(head.get(), BIO_push(head.get(), next.release()));
+    ASSERT_EQ(head.get(), BIO_push(head.get(), tail.release()));
+    EXPECT_EQ(next_ptr, BIO_next(head.get()));
+    EXPECT_EQ(tail_ptr, BIO_next(next_ptr));
+    EXPECT_EQ(0, BIO_ctrl(head.get(), BIO_CTRL_PUSH, 0, next_ptr));
+    EXPECT_EQ(0, BIO_ctrl(head.get(), BIO_CTRL_POP, 0, head.get()));
+    bssl::UniquePtr<BIO> popped(BIO_pop(head.get()));
+    EXPECT_EQ(next_ptr, popped.get());
+    EXPECT_EQ(nullptr, BIO_next(head.get()));
+    EXPECT_EQ(data, BIO_get_data(head.get()));
+    EXPECT_EQ(init, BIO_get_init(head.get()));
+    EXPECT_EQ(BIO_FLAGS_READ | BIO_FLAGS_SHOULD_RETRY,
+              BIO_get_retry_flags(head.get()));
+    EXPECT_EQ(BIO_RR_ACCEPT, BIO_get_retry_reason(head.get()));
+    EXPECT_EQ(error, ERR_get_error());
+    EXPECT_EQ(0u, ERR_get_error());
+
+    // Only advisory PUSH/POP controls suppress unsupported-method errors.
+    EXPECT_EQ(-2, BIO_ctrl(popped.get(), BIO_CTRL_FLUSH, 0, nullptr));
+    error = ERR_get_error();
+    EXPECT_EQ(ERR_LIB_BIO, ERR_GET_LIB(error));
+    EXPECT_EQ(BIO_R_UNSUPPORTED_METHOD, ERR_GET_REASON(error));
+    EXPECT_EQ(0u, ERR_get_error());
+  }
+}
+
+TEST(BIOTest, RetrySpecial) {
+  bssl::UniquePtr<BIO> bio(BIO_new(BIO_s_mem()));
+  ASSERT_TRUE(bio);
+  BIO_set_retry_reason(bio.get(), BIO_RR_SSL_X509_LOOKUP);
+  BIO_set_retry_special(bio.get());
+  EXPECT_EQ(BIO_FLAGS_IO_SPECIAL | BIO_FLAGS_SHOULD_RETRY,
+            BIO_get_retry_flags(bio.get()));
+  EXPECT_TRUE(BIO_should_io_special(bio.get()));
+  EXPECT_TRUE(BIO_should_retry(bio.get()));
+  EXPECT_FALSE(BIO_should_read(bio.get()));
+  EXPECT_FALSE(BIO_should_write(bio.get()));
+  EXPECT_EQ(BIO_RR_SSL_X509_LOOKUP, BIO_get_retry_reason(bio.get()));
+  BIO_clear_retry_flags(bio.get());
+  EXPECT_EQ(0, BIO_get_retry_flags(bio.get()));
+  EXPECT_EQ(0, BIO_get_retry_reason(bio.get()));
 }
 
 TEST(BIOTest, CloseFlags) {
@@ -215,6 +514,160 @@ TEST(BIOTest, ReadASN1) {
       EXPECT_EQ(Bytes(input.data(), t.expected_len), Bytes(out, out_len));
     }
   }
+}
+
+namespace {
+
+// ReadASN1Reason runs |BIO_read_asn1| over |input| and returns the first error
+// reason on the queue, or zero if the call succeeded.
+static int ReadASN1Reason(const std::vector<uint8_t> &input, size_t max_len) {
+  bssl::UniquePtr<BIO> bio(BIO_new_mem_buf(input.data(), input.size()));
+  if (!bio) {
+    return -1;
+  }
+
+  ERR_clear_error();
+  uint8_t *out;
+  size_t out_len;
+  if (BIO_read_asn1(bio.get(), &out, &out_len, max_len)) {
+    OPENSSL_free(out);
+    return 0;
+  }
+  return ERR_GET_REASON(ERR_peek_error());
+}
+
+struct ChunkedState {
+  const uint8_t *data;
+  size_t len;
+  // max_request is the largest read length the BIO was asked for.
+  size_t max_request;
+};
+
+// ChunkedMethod returns a |BIO_METHOD| that serves a |ChunkedState| a few bytes
+// at a time, so |BIO_read_asn1| has to cope with partial reads, and records the
+// largest read it was asked for. |BIO_read_asn1| reads into the buffer it just
+// allocated, so that number is also the memory committed before any content.
+static const size_t kChunkedMax = 7;
+
+static bssl::UniquePtr<BIO_METHOD> ChunkedMethod() {
+  bssl::UniquePtr<BIO_METHOD> method(BIO_meth_new(0, nullptr));
+  if (!method ||
+      !BIO_meth_set_read(method.get(), [](BIO *b, char *out, int len) -> int {
+        ChunkedState *state = static_cast<ChunkedState *>(BIO_get_data(b));
+        size_t todo = len < 0 ? 0 : (size_t)len;
+        state->max_request = std::max(state->max_request, todo);
+        todo = std::min(todo, std::min(kChunkedMax, state->len));
+        OPENSSL_memcpy(out, state->data, todo);
+        state->data += todo;
+        state->len -= todo;
+        return (int)todo;
+      })) {
+    return nullptr;
+  }
+  return method;
+}
+
+}  // namespace
+
+// A header that claims a huge length must not get a buffer that size. If it
+// did, a few attacker-controlled bytes would be enough to force a
+// multi-gigabyte allocation from any caller passing |INT_MAX| as |max_len|.
+TEST(BIOTest, ReadASN1HugeClaimedLength) {
+  // A SEQUENCE claiming ~2 GiB of content, followed by only four bytes of it.
+  const std::vector<uint8_t> input = {0x30, 0x84, 0x7f, 0xff, 0xff, 0xf0,
+                                      0x01, 0x02, 0x03, 0x04};
+  bssl::UniquePtr<BIO_METHOD> method = ChunkedMethod();
+  ASSERT_TRUE(method);
+  ChunkedState state = {input.data(), input.size(), 0};
+  bssl::UniquePtr<BIO> bio(BIO_new(method.get()));
+  ASSERT_TRUE(bio);
+  BIO_set_data(bio.get(), &state);
+  BIO_set_init(bio.get(), 1);
+
+  ERR_clear_error();
+  uint8_t *out;
+  size_t out_len;
+  EXPECT_FALSE(BIO_read_asn1(bio.get(), &out, &out_len, INT_MAX));
+  // The header is well formed and only the content is missing, so the error
+  // should be the truncated body rather than a failed allocation.
+  EXPECT_EQ(ASN1_R_NOT_ENOUGH_DATA, ERR_GET_REASON(ERR_peek_error()));
+  EXPECT_LE(state.max_request, 1024u * 1024u)
+      << "buffered " << state.max_request << " bytes for a 10-byte input";
+}
+
+// An object big enough to need several growth steps must still be read
+// correctly, into a buffer exactly the object's length.
+TEST(BIOTest, ReadASN1MultipleChunks) {
+  // 300000 bytes crosses the initial 16 KiB chunk and several doublings.
+  static const size_t kPayloadLen = 300000;
+  std::vector<uint8_t> input = {0x30, 0x83, (kPayloadLen >> 16) & 0xff,
+                                (kPayloadLen >> 8) & 0xff, kPayloadLen & 0xff};
+  const size_t expected_len = input.size() + kPayloadLen;
+  for (size_t i = 0; i < kPayloadLen; i++) {
+    input.push_back((uint8_t)i);
+  }
+  // Anything after the object must be left in the BIO.
+  input.push_back(0xff);
+
+  bssl::UniquePtr<BIO_METHOD> method = ChunkedMethod();
+  ASSERT_TRUE(method);
+  ChunkedState state = {input.data(), input.size(), 0};
+  bssl::UniquePtr<BIO> bio(BIO_new(method.get()));
+  ASSERT_TRUE(bio);
+  BIO_set_data(bio.get(), &state);
+  BIO_set_init(bio.get(), 1);
+
+  uint8_t *out;
+  size_t out_len;
+  ASSERT_TRUE(BIO_read_asn1(bio.get(), &out, &out_len, INT_MAX));
+  bssl::UniquePtr<uint8_t> out_storage(out);
+  EXPECT_EQ(expected_len, out_len);
+  EXPECT_EQ(Bytes(input.data(), expected_len), Bytes(out, out_len));
+}
+
+// A claim larger than |max_len| must be rejected before any of the content is
+// read, so that rejecting it stays cheap.
+TEST(BIOTest, ReadASN1MaxLenRejectedUpFront) {
+  std::vector<uint8_t> input = {0x30, 0x81, 0x80};  // Claims 128 bytes.
+  input.resize(input.size() + 128, 0);
+  bssl::UniquePtr<BIO> bio(BIO_new_mem_buf(input.data(), input.size()));
+  ASSERT_TRUE(bio);
+
+  uint8_t *out;
+  size_t out_len;
+  EXPECT_FALSE(BIO_read_asn1(bio.get(), &out, &out_len, 100));
+  // Only the header should have been consumed.
+  EXPECT_EQ(128u, BIO_pending(bio.get()));
+}
+
+// Callers depend on each error code |BIO_read_asn1| reports, so check them all.
+TEST(BIOTest, ReadASN1Errors) {
+  // OpenSSL historically returned |ASN1_R_HEADER_TOO_LONG| when the BIO was
+  // empty, and CPython still checks for it.
+  EXPECT_EQ(ASN1_R_HEADER_TOO_LONG, ReadASN1Reason({}, 100));
+
+  // Truncated inputs.
+  EXPECT_EQ(ASN1_R_NOT_ENOUGH_DATA, ReadASN1Reason({0x30}, 100));
+  EXPECT_EQ(ASN1_R_NOT_ENOUGH_DATA, ReadASN1Reason({0x30, 0x82, 0x01}, 100));
+  EXPECT_EQ(ASN1_R_NOT_ENOUGH_DATA,
+            ReadASN1Reason({0x30, 0x03, 0x01, 0x02}, 100));
+
+  // Long-form tags are not supported.
+  EXPECT_EQ(ASN1_R_DECODE_ERROR, ReadASN1Reason({0x3f, 0x02, 0x01, 0x02}, 100));
+
+  // Lengths must be minimally encoded.
+  EXPECT_EQ(ASN1_R_DECODE_ERROR, ReadASN1Reason({0x30, 0x81, 0x01, 0x00}, 100));
+  EXPECT_EQ(ASN1_R_DECODE_ERROR,
+            ReadASN1Reason({0x30, 0x82, 0x00, 0x81, 0x00}, 100));
+  // A length-of-length of zero (on a primitive type) or over four is rejected.
+  EXPECT_EQ(ASN1_R_DECODE_ERROR, ReadASN1Reason({0x04, 0x80, 0x00}, 100));
+  EXPECT_EQ(ASN1_R_DECODE_ERROR,
+            ReadASN1Reason({0x30, 0x85, 0x01, 0x02, 0x03, 0x04, 0x05}, 100));
+
+  // Lengths over |max_len| or |INT_MAX| are rejected.
+  EXPECT_EQ(ASN1_R_TOO_LONG, ReadASN1Reason({0x30, 0x81, 0x80}, 100));
+  EXPECT_EQ(ASN1_R_TOO_LONG,
+            ReadASN1Reason({0x30, 0x84, 0xff, 0xff, 0xff, 0xff}, SIZE_MAX));
 }
 
 TEST(BIOTest, MemReadOnly) {
@@ -1052,7 +1505,7 @@ static int callback_invoked = 0;
 
 static long callback(BIO *b, int state, int res) {
   callback_invoked = 1;
-  EXPECT_EQ(state, 0);
+  EXPECT_EQ(state, 3 /* BIO_CONN_S_ERROR */);
   EXPECT_EQ(res, -1);
   return 0;
 }
@@ -1060,6 +1513,8 @@ static long callback(BIO *b, int state, int res) {
 TEST(BIOTest, InvokeConnectCallback) {
 #if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
   GTEST_SKIP() << "InvokeConnectCallback does not run on iOS";
+#elif defined(OPENSSL_WASM)
+  GTEST_SKIP() << "InvokeConnectCallback requires socket support";
 #endif
 
   ASSERT_EQ(callback_invoked, 0);

@@ -25,10 +25,19 @@
 #include <openssl/span.h>
 
 #include "../../ec_extra/internal.h"
+#include "../../test/abi_test.h"
 #include "../../test/file_test.h"
 #include "../../test/test_util.h"
 #include "../bn/internal.h"
+#include "../cpucap/internal.h"
+#include "ec_nistp.h"
 #include "internal.h"
+
+#if defined(EC_NISTP_USE_S2N_BIGNUM) && !defined(OPENSSL_SMALL)
+extern "C" {
+#include "../../../third_party/s2n-bignum/s2n-bignum_aws-lc.h"
+}
+#endif
 
 
 // kECKeyWithoutPublic is an ECPrivateKey with the optional publicKey field
@@ -1710,6 +1719,16 @@ TEST_P(ECCurveTest, GenerateFIPS) {
   ASSERT_TRUE(EC_KEY_generate_key_fips(key.get()));
 }
 
+TEST_P(ECCurveTest, CheckFIPSAffinePublicKey) {
+  // An affine public key takes the coordinate range check, which allocates
+  // temporary BIGNUMs. Malloc-failure test builds exercise their failure path.
+  bssl::UniquePtr<EC_KEY> key(EC_KEY_new_by_curve_name(GetParam().nid));
+  ASSERT_TRUE(key);
+  ASSERT_TRUE(
+      EC_KEY_set_public_key(key.get(), EC_GROUP_get0_generator(group())));
+  EXPECT_TRUE(EC_KEY_check_fips(key.get()));
+}
+
 TEST_P(ECCurveTest, AddingEqualPoints) {
   bssl::UniquePtr<EC_KEY> key(EC_KEY_new_by_curve_name(GetParam().nid));
   ASSERT_TRUE(key);
@@ -1948,6 +1967,247 @@ TEST_P(ECCurveTest, DoubleSpecialCase) {
       ec_point_mul_scalar_public(group(), &p->raw, &one, &g->raw, &one));
   EXPECT_EQ(0, EC_POINT_cmp(group(), p.get(), two_g.get(), nullptr));
 }
+
+// Test the scalar inversion methods against |BN_mod_inverse| on boundary and
+// random inputs. They are called through |EC_METHOD|, as
+// |ec_scalar_inv0_montgomery| and |ec_scalar_to_montgomery_inv_vartime| do,
+// since those are not exported from shared builds.
+TEST_P(ECCurveTest, ScalarInverse) {
+  const EC_METHOD *meth = group()->meth;
+  const BIGNUM *order = EC_GROUP_get0_order(group());
+  bssl::UniquePtr<BN_CTX> ctx(BN_CTX_new());
+  ASSERT_TRUE(ctx);
+
+  // |scalar_inv0_montgomery| takes and returns Montgomery form, so it maps a
+  // to a^-1 * R^2, while |scalar_to_montgomery_inv_vartime| maps a to
+  // a^-1 * R, where R = 2^(BN_BITS2 * width) is the Montgomery factor.
+  bssl::UniquePtr<BIGNUM> r(BN_new()), rr(BN_new());
+  ASSERT_TRUE(r);
+  ASSERT_TRUE(rr);
+  ASSERT_TRUE(BN_set_bit(r.get(), BN_BITS2 * order->width));
+  ASSERT_TRUE(BN_nnmod(r.get(), r.get(), order, ctx.get()));
+  ASSERT_TRUE(BN_mod_mul(rr.get(), r.get(), r.get(), order, ctx.get()));
+
+  auto scalar_to_bn = [&](const EC_SCALAR *s) -> bssl::UniquePtr<BIGNUM> {
+    uint8_t buf[EC_MAX_BYTES];
+    size_t len;
+    ec_scalar_to_bytes(group(), buf, &len, s);
+    return bssl::UniquePtr<BIGNUM>(BN_bin2bn(buf, len, nullptr));
+  };
+
+  auto check = [&](const BIGNUM *a) {
+    bssl::UniquePtr<char> hex(BN_bn2hex(a));
+    SCOPED_TRACE(hex.get());
+    EC_SCALAR a_scalar, out;
+    ASSERT_TRUE(ec_bignum_to_scalar(group(), &a_scalar, a));
+
+    // |scalar_inv0_montgomery| must not leak its input, even whether it is
+    // zero. With CONSTANT_TIME_VALIDATION, valgrind checks that here.
+    EC_SCALAR secret = a_scalar;
+    CONSTTIME_SECRET(&secret, sizeof(secret));
+    meth->scalar_inv0_montgomery(group(), &out, &secret);
+    CONSTTIME_DECLASSIFY(&out, sizeof(out));
+    bssl::UniquePtr<BIGNUM> got = scalar_to_bn(&out);
+    ASSERT_TRUE(got);
+    if (BN_is_zero(a)) {
+      EXPECT_TRUE(BN_is_zero(got.get()));
+      EXPECT_FALSE(
+          meth->scalar_to_montgomery_inv_vartime(group(), &out, &a_scalar));
+      return;
+    }
+
+    bssl::UniquePtr<BIGNUM> inv(BN_new()), want(BN_new());
+    ASSERT_TRUE(inv);
+    ASSERT_TRUE(want);
+    ASSERT_TRUE(BN_mod_inverse(inv.get(), a, order, ctx.get()));
+    ASSERT_TRUE(BN_mod_mul(want.get(), inv.get(), rr.get(), order, ctx.get()));
+    EXPECT_EQ(0, BN_cmp(want.get(), got.get()));
+
+    ASSERT_TRUE(
+        meth->scalar_to_montgomery_inv_vartime(group(), &out, &a_scalar));
+    got = scalar_to_bn(&out);
+    ASSERT_TRUE(got);
+    ASSERT_TRUE(BN_mod_mul(want.get(), inv.get(), r.get(), order, ctx.get()));
+    EXPECT_EQ(0, BN_cmp(want.get(), got.get()));
+  };
+
+  bssl::UniquePtr<BIGNUM> a(BN_new());
+  ASSERT_TRUE(a);
+  for (BN_ULONG w : {0, 1, 2, 3, 0xffff}) {
+    ASSERT_TRUE(BN_set_word(a.get(), w));
+    check(a.get());
+    ASSERT_TRUE(BN_sub(a.get(), order, a.get()));
+    if (!BN_is_zero(a.get()) && BN_cmp(a.get(), order) < 0) {
+      check(a.get());  // n - w
+    }
+  }
+  // (n - 1) / 2, (n + 1) / 2, and powers of two.
+  ASSERT_TRUE(BN_rshift1(a.get(), order));
+  check(a.get());
+  ASSERT_TRUE(BN_add_word(a.get(), 1));
+  check(a.get());
+  for (unsigned i = 0; i < BN_num_bits(order); i += 37) {
+    ASSERT_TRUE(BN_set_word(a.get(), 0));
+    ASSERT_TRUE(BN_set_bit(a.get(), static_cast<int>(i)));
+    check(a.get());
+  }
+  for (int i = 0; i < 100; i++) {
+    ASSERT_TRUE(BN_rand_range(a.get(), order));
+    check(a.get());
+  }
+}
+
+// Compare |ec_point_mul_scalar_public|, which computes a * G + b * P in
+// variable time, with |EC_POINT_mul|, which computes the two products
+// separately in constant time and adds them. Besides random inputs, use
+// points P = k * G for small |k| (including P = infinity) with a chosen so
+// that the two products coincide, are each other's negation, or nearly so.
+TEST_P(ECCurveTest, MulPublicMatchesMul) {
+  const BIGNUM *order = EC_GROUP_get0_order(group());
+  bssl::UniquePtr<BN_CTX> ctx(BN_CTX_new());
+  ASSERT_TRUE(ctx);
+  bssl::UniquePtr<EC_POINT> p(EC_POINT_new(group())),
+      want(EC_POINT_new(group())), got(EC_POINT_new(group()));
+  ASSERT_TRUE(p);
+  ASSERT_TRUE(want);
+  ASSERT_TRUE(got);
+  bssl::UniquePtr<BIGNUM> a(BN_new()), b(BN_new()), c(BN_new()), k(BN_new());
+  ASSERT_TRUE(a);
+  ASSERT_TRUE(b);
+  ASSERT_TRUE(c);
+  ASSERT_TRUE(k);
+
+  auto check = [&]() {
+    ASSERT_TRUE(EC_POINT_mul(group(), want.get(), a.get(), p.get(), b.get(),
+                             ctx.get()));
+    EC_SCALAR a_scalar, b_scalar;
+    ASSERT_TRUE(ec_bignum_to_scalar(group(), &a_scalar, a.get()));
+    ASSERT_TRUE(ec_bignum_to_scalar(group(), &b_scalar, b.get()));
+    ASSERT_TRUE(ec_point_mul_scalar_public(group(), &got->raw, &a_scalar,
+                                           &p->raw, &b_scalar));
+    EXPECT_EQ(0, EC_POINT_cmp(group(), want.get(), got.get(), ctx.get()));
+  };
+
+  // Each check costs two constant-time scalar multiplications, which are slow
+  // for the curves with only generic code, so keep the number of cases small.
+  for (int i = 0; i < 20; i++) {
+    SCOPED_TRACE(i);
+    ASSERT_TRUE(BN_rand_range(a.get(), order));
+    ASSERT_TRUE(BN_rand_range(b.get(), order));
+    ASSERT_TRUE(BN_rand_range(k.get(), order));
+    ASSERT_TRUE(
+        EC_POINT_mul(group(), p.get(), k.get(), nullptr, nullptr, ctx.get()));
+    check();
+  }
+
+  for (int kk = -3; kk <= 3; kk++) {
+    SCOPED_TRACE(kk);
+    ASSERT_TRUE(BN_set_word(k.get(), abs(kk)));
+    if (kk < 0) {
+      ASSERT_TRUE(BN_sub(k.get(), order, k.get()));
+    }
+    ASSERT_TRUE(
+        EC_POINT_mul(group(), p.get(), k.get(), nullptr, nullptr, ctx.get()));
+    for (int i = 0; i < 8; i++) {
+      SCOPED_TRACE(i);
+      if (i < 5) {
+        ASSERT_TRUE(BN_set_word(b.get(), i));
+      } else {
+        ASSERT_TRUE(BN_rand_range(b.get(), order));
+      }
+      // b * P = c * G. Try a = c, -c, c + 1 and c - 1 (mod n).
+      ASSERT_TRUE(BN_mod_mul(c.get(), b.get(), k.get(), order, ctx.get()));
+      ASSERT_TRUE(BN_copy(a.get(), c.get()));
+      check();
+      ASSERT_TRUE(BN_sub(a.get(), order, c.get()));
+      ASSERT_TRUE(BN_nnmod(a.get(), a.get(), order, ctx.get()));
+      check();
+      ASSERT_TRUE(
+          BN_mod_add(a.get(), c.get(), BN_value_one(), order, ctx.get()));
+      check();
+      ASSERT_TRUE(
+          BN_mod_sub(a.get(), c.get(), BN_value_one(), order, ctx.get()));
+      check();
+    }
+  }
+}
+
+#if defined(SUPPORTS_ABI_TEST) && defined(EC_NISTP_USE_S2N_BIGNUM) && \
+    !defined(OPENSSL_SMALL)
+// Check that the s2n-bignum functions that P-384 calls follow the platform
+// ABI.
+TEST(ECTest, P384S2nBignumABI) {
+  // Any inputs will do. These are the generator G (x, y, z = 1) and the order
+  // n of P-384 and two scalars below n, least significant word first.
+  static const uint64_t kG[18] = {
+      UINT64_C(0x3a545e3872760ab7), UINT64_C(0x5502f25dbf55296c),
+      UINT64_C(0x59f741e082542a38), UINT64_C(0x6e1d3b628ba79b98),
+      UINT64_C(0x8eb1c71ef320ad74), UINT64_C(0xaa87ca22be8b0537),
+      UINT64_C(0x7a431d7c90ea0e5f), UINT64_C(0x0a60b1ce1d7e819d),
+      UINT64_C(0xe9da3113b5f0b8c0), UINT64_C(0xf8f41dbd289a147c),
+      UINT64_C(0x5d9e98bf9292dc29), UINT64_C(0x3617de4a96262c6f),
+      1, 0, 0, 0, 0, 0};
+  static const uint64_t kOrder[6] = {
+      UINT64_C(0xecec196accc52973), UINT64_C(0x581a0db248b0a77a),
+      UINT64_C(0xc7634d81f4372ddf), UINT64_C(0xffffffffffffffff),
+      UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff)};
+  static const uint64_t kA[6] = {
+      UINT64_C(0x4e5d881a0b61a1e7), UINT64_C(0xb8540cb78691ac66),
+      UINT64_C(0x6bf10e4bc278d576), UINT64_C(0xc46f8780bdb24532),
+      UINT64_C(0x065ccd08ef9cfe25), UINT64_C(0xd1353dfef51a7b45)};
+  static const uint64_t kB[6] = {
+      UINT64_C(0xb4b82801c625fc2d), UINT64_C(0xeb35bdcd94c121c3),
+      UINT64_C(0x969f7a0a19cf6529), UINT64_C(0x3b9acd1c8eeed390),
+      UINT64_C(0xf209d61c612a948b), UINT64_C(0x8709451448ab7279)};
+  uint64_t res[18], z[6], tmp[18];
+  uint8_t bytes[48];
+
+  // The functions with a single version.
+  CHECK_ABI(bignum_add_p384, z, kA, kB);
+  CHECK_ABI(bignum_sub_p384, z, kA, kB);
+  CHECK_ABI(bignum_neg_p384, z, kA);
+  CHECK_ABI(bignum_nonzero_6, kA);
+  CHECK_ABI(bignum_tolebytes_6, bytes, kA);
+  CHECK_ABI(bignum_fromlebytes_6, z, bytes);
+  CHECK_ABI(bignum_montinv_p384, z, kA);
+  CHECK_ABI(bignum_modinv, 6, z, kA, kOrder, tmp);
+
+  // The _alt versions, which run on any CPU.
+  CHECK_ABI(bignum_tomont_p384_alt, z, kA);
+  CHECK_ABI(bignum_deamont_p384_alt, z, kA);
+  CHECK_ABI(bignum_montmul_p384_alt, z, kA, kB);
+  CHECK_ABI(bignum_montsqr_p384_alt, z, kA);
+  CHECK_ABI(p384_montjdouble_alt, res, kG);
+  // The scalar multiplications run for about 0.2M to 1.5M instructions each,
+  // and the unwind test, where it is enabled (x86_64 Linux with libunwind),
+  // single-steps every one, so they are checked without it.
+  CHECK_ABI_NO_UNWIND(p384_jscalarmul_alt, res, kA, kG);
+  CHECK_ABI_NO_UNWIND(p384_jscalarmulbase_alt, res, kA);
+  CHECK_ABI_NO_UNWIND(p384_jscalarmuldouble_VARIABLE_TIME_alt, res, kA, kG,
+                      kB);
+
+  // On x86_64 the non-_alt versions need BMI2 and ADX, and
+  // p384_jscalarmulbase also AVX2.
+#if defined(OPENSSL_X86_64)
+  const bool bmi2_adx = CRYPTO_is_BMI2_capable() && CRYPTO_is_ADX_capable();
+  const bool avx2 = CRYPTO_is_AVX2_capable();
+#else
+  const bool bmi2_adx = true, avx2 = true;
+#endif
+  if (bmi2_adx) {
+    CHECK_ABI(bignum_tomont_p384, z, kA);
+    CHECK_ABI(bignum_deamont_p384, z, kA);
+    CHECK_ABI(bignum_montmul_p384, z, kA, kB);
+    CHECK_ABI(bignum_montsqr_p384, z, kA);
+    CHECK_ABI(p384_montjdouble, res, kG);
+    CHECK_ABI_NO_UNWIND(p384_jscalarmul, res, kA, kG);
+    CHECK_ABI_NO_UNWIND(p384_jscalarmuldouble_VARIABLE_TIME, res, kA, kG, kB);
+    if (avx2) {
+      CHECK_ABI_NO_UNWIND(p384_jscalarmulbase, res, kA);
+    }
+  }
+}
+#endif  // SUPPORTS_ABI_TEST && EC_NISTP_USE_S2N_BIGNUM && !OPENSSL_SMALL
 
 // This a regression test for a P-224 bug, but we may as well run it for all
 // curves.
@@ -2782,6 +3042,169 @@ TEST(ECTest, ECEngine) {
   EC_KEY_free(key);
   ENGINE_free(engine);
   EC_KEY_METHOD_free(eng_funcs);
+}
+
+TEST(ECTest, ECPKParametersBufferRoundTrip) {
+  const EC_GROUP *const kGroups[] = {EC_group_p256(), EC_group_p384()};
+
+  for (const EC_GROUP *group : kGroups) {
+    SCOPED_TRACE(EC_GROUP_get_curve_name(group));
+
+    const int encoded_len = i2d_ECPKParameters(group, nullptr);
+    ASSERT_GT(encoded_len, 0);
+
+    std::vector<uint8_t> encoded(static_cast<size_t>(encoded_len) + 1, 0xa5);
+    uint8_t *out = encoded.data();
+    EXPECT_EQ(encoded_len, i2d_ECPKParameters(group, &out));
+    EXPECT_EQ(encoded.data() + encoded_len, out);
+    EXPECT_EQ(0xa5, encoded.back());
+
+    // |i2d_ECPKParameters| also supports allocating the output buffer when
+    // |*outp| is NULL, which is how OpenSSL-compatible callers typically use
+    // it.
+    uint8_t *allocated = nullptr;
+    const int allocated_len = i2d_ECPKParameters(group, &allocated);
+    bssl::UniquePtr<uint8_t> free_allocated(allocated);
+    ASSERT_EQ(encoded_len, allocated_len);
+    ASSERT_TRUE(allocated);
+    EXPECT_EQ(Bytes(encoded.data(), encoded_len), Bytes(allocated, encoded_len));
+
+    const uint8_t *inp = encoded.data();
+    bssl::UniquePtr<EC_GROUP> decoded(
+        d2i_ECPKParameters(nullptr, &inp, static_cast<long>(encoded.size())));
+    ASSERT_TRUE(decoded);
+    // Named curves decode to the static built-in group, not a copy.
+    EXPECT_EQ(group, decoded.get());
+    EXPECT_EQ(encoded.data() + encoded_len, inp);
+  }
+}
+
+TEST(ECTest, ECPKParametersReplacesOutputGroup) {
+  const int encoded_len = i2d_ECPKParameters(EC_group_p256(), nullptr);
+  ASSERT_GT(encoded_len, 0);
+
+  std::vector<uint8_t> encoded(static_cast<size_t>(encoded_len));
+  uint8_t *out = encoded.data();
+  ASSERT_EQ(encoded_len, i2d_ECPKParameters(EC_group_p256(), &out));
+
+  // Use a mutable group so the |EC_GROUP_free| of the old |*out_group| is a
+  // real free that leak and address sanitizers can check. Built-in groups are
+  // static and |EC_GROUP_free| on them is a no-op.
+  bssl::UniquePtr<EC_GROUP> original(
+      EC_GROUP_new_by_curve_name_mutable(NID_secp384r1));
+  ASSERT_TRUE(original);
+
+  // On failure, |*out_group| must be left untouched. |PEM_read_bio_ECPKParameters|
+  // relies on this.
+  const uint8_t kMalformed[] = {0x06, 0x02, 0x2a};
+  const uint8_t *inp = kMalformed;
+  EC_GROUP *out_group = original.get();
+  EXPECT_EQ(nullptr, d2i_ECPKParameters(&out_group, &inp, sizeof(kMalformed)));
+  EXPECT_EQ(original.get(), out_group);
+  EXPECT_EQ(kMalformed, inp);
+  ERR_clear_error();
+
+  // On success, the original |*out_group| is freed and replaced by the parsed
+  // group, which is the static built-in P-256 group.
+  out_group = original.release();
+  inp = encoded.data();
+  bssl::UniquePtr<EC_GROUP> decoded(
+      d2i_ECPKParameters(&out_group, &inp, static_cast<long>(encoded.size())));
+  ASSERT_TRUE(decoded);
+  EXPECT_EQ(decoded.get(), out_group);
+  EXPECT_EQ(EC_group_p256(), out_group);
+  EXPECT_EQ(encoded.data() + encoded.size(), inp);
+}
+
+TEST(ECTest, ECPKParametersBufferArgumentErrors) {
+  ERR_clear_error();
+  EXPECT_EQ(nullptr, d2i_ECPKParameters(nullptr, nullptr, 0));
+  EXPECT_EQ(EC_R_DECODE_ERROR, ERR_GET_REASON(ERR_peek_last_error()));
+  ERR_clear_error();
+
+  const uint8_t kMalformed[] = {0x06, 0x02, 0x2a};
+  const uint8_t *inp = kMalformed;
+  EXPECT_EQ(nullptr, d2i_ECPKParameters(nullptr, &inp, -1));
+  EXPECT_EQ(kMalformed, inp);
+  EXPECT_EQ(EC_R_DECODE_ERROR, ERR_GET_REASON(ERR_peek_last_error()));
+  ERR_clear_error();
+
+  EXPECT_EQ(nullptr, d2i_ECPKParameters(nullptr, &inp, sizeof(kMalformed)));
+  EXPECT_EQ(kMalformed, inp);
+  EXPECT_EQ(EC_R_DECODE_ERROR, ERR_GET_REASON(ERR_peek_last_error()));
+  ERR_clear_error();
+
+  uint8_t *out = nullptr;
+  EXPECT_EQ(-1, i2d_ECPKParameters(nullptr, &out));
+  EXPECT_EQ(nullptr, out);
+  EXPECT_EQ(ERR_R_PASSED_NULL_PARAMETER, ERR_GET_REASON(ERR_peek_last_error()));
+  ERR_clear_error();
+}
+
+// Extracts the explicitly-encoded ECPKParameters from |kECKeySpecifiedCurve|.
+static bool GetSpecifiedCurveParameters(CBS *out) {
+  CBS key, ec_private_key, private_key;
+  CBS_init(&key, kECKeySpecifiedCurve, sizeof(kECKeySpecifiedCurve));
+  uint64_t version = 0;
+  return CBS_get_asn1(&key, &ec_private_key, CBS_ASN1_SEQUENCE) &&
+         CBS_get_asn1_uint64(&ec_private_key, &version) && version == 1 &&
+         CBS_get_asn1(&ec_private_key, &private_key, CBS_ASN1_OCTETSTRING) &&
+         CBS_get_asn1(&ec_private_key, out,
+                      CBS_ASN1_CONSTRUCTED | CBS_ASN1_CONTEXT_SPECIFIC | 0) &&
+         CBS_len(&ec_private_key) == 0 && CBS_len(&key) == 0;
+}
+
+TEST(ECTest, ECPKParametersExplicitCurve) {
+  CBS explicit_parameters;
+  ASSERT_TRUE(GetSpecifiedCurveParameters(&explicit_parameters));
+
+  const uint8_t *const der = CBS_data(&explicit_parameters);
+  const size_t der_len = CBS_len(&explicit_parameters);
+
+  // An explicitly-encoded named curve decodes to the built-in group.
+  const uint8_t *inp = der;
+  EXPECT_EQ(EC_group_p256(),
+            d2i_ECPKParameters(nullptr, &inp, static_cast<long>(der_len)));
+  EXPECT_EQ(der + der_len, inp);
+
+  // Locate the group order INTEGER via the ASN.1 structure rather than by
+  // offset. ECParameters is SEQUENCE { version, fieldID, curve, base, order,
+  // cofactor OPTIONAL }.
+  CBS seq, child;
+  ASSERT_TRUE(CBS_get_asn1(&explicit_parameters, &seq, CBS_ASN1_SEQUENCE));
+  for (int i = 0; i < 4; i++) {
+    ASSERT_TRUE(CBS_get_any_asn1_element(&seq, &child, nullptr, nullptr));
+  }
+  CBS order;
+  ASSERT_TRUE(CBS_get_asn1(&seq, &order, CBS_ASN1_INTEGER));
+  ASSERT_GT(CBS_len(&order), 0u);
+
+  // Flip the low bit of the final byte of the order so the DER stays
+  // well-formed but no longer matches a supported named curve.
+  std::vector<uint8_t> unsupported(der, der + der_len);
+  const size_t order_last_byte = CBS_data(&order) + CBS_len(&order) - 1 - der;
+  unsupported[order_last_byte] ^= 1;
+  inp = unsupported.data();
+  EXPECT_EQ(nullptr, d2i_ECPKParameters(nullptr, &inp,
+                                        static_cast<long>(unsupported.size())));
+  EXPECT_EQ(unsupported.data(), inp);
+  EXPECT_EQ(EC_R_UNKNOWN_GROUP, ERR_GET_REASON(ERR_peek_last_error()));
+  ERR_clear_error();
+}
+
+TEST(ECTest, ECPKParametersRejectsUnnamedCurve) {
+  // Only named curves may be serialized, even if the parameters are identical
+  // to a named curve.
+  bssl::UniquePtr<BIGNUM> p(BN_new()), a(BN_new()), b(BN_new());
+  ASSERT_TRUE(p && a && b);
+  ASSERT_TRUE(EC_GROUP_get_curve_GFp(EC_group_p256(), p.get(), a.get(), b.get(),
+                                     nullptr));
+  bssl::UniquePtr<EC_GROUP> custom_group(
+      EC_GROUP_new_curve_GFp(p.get(), a.get(), b.get(), nullptr));
+  ASSERT_TRUE(custom_group);
+  EXPECT_EQ(-1, i2d_ECPKParameters(custom_group.get(), nullptr));
+  EXPECT_EQ(EC_R_UNKNOWN_GROUP, ERR_GET_REASON(ERR_peek_last_error()));
+  ERR_clear_error();
 }
 
 TEST(ECTest, ECPKParmatersBio) {

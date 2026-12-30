@@ -10,9 +10,12 @@
 #include <gtest/gtest.h>
 
 #include <openssl/aead.h>
+#include <openssl/aes.h>
 #include <openssl/cipher.h>
 #include <openssl/err.h>
+#include <openssl/sha.h>
 
+#include "../fipsmodule/aes/internal.h"
 #include "../fipsmodule/cipher/internal.h"
 #include "../internal.h"
 #include "../test/abi_test.h"
@@ -868,6 +871,87 @@ TEST_P(PerAEADTest, TruncatedTags) {
   EXPECT_EQ(Bytes(plaintext), Bytes(plaintext2, plaintext2_len));
 }
 
+// CtxBytes returns the raw bytes of |ctx|, for checking that operations which
+// take a const |EVP_AEAD_CTX| do not mutate it.
+static std::vector<uint8_t> CtxBytes(const EVP_AEAD_CTX *ctx) {
+  const uint8_t *p = reinterpret_cast<const uint8_t *>(ctx);
+  return std::vector<uint8_t>(p, p + sizeof(EVP_AEAD_CTX));
+}
+
+// ContextImmutability verifies that seal/open/seal_scatter/open_gather, on both
+// success and failure, leave an |EVP_AEAD_CTX| unchanged for AEADs flagged
+// |kConcurrent|. This is the property that makes concurrent use of a shared
+// context safe. Unlike |ConcurrentStability|, it is single-threaded and
+// deterministic, so it also covers the CPU-specific dispatch paths reached
+// under Intel SDE, where the threaded test is skipped. It cannot detect
+// mutation of memory the context points to, but no |kConcurrent| AEAD keeps
+// state outside |ctx->state|.
+TEST_P(PerAEADTest, ContextImmutability) {
+  if (!(GetParam().flags & kConcurrent)) {
+    return;
+  }
+
+  uint8_t key[EVP_AEAD_MAX_KEY_LENGTH];
+  OPENSSL_memset(key, 0x2a, sizeof(key));
+  uint8_t nonce[EVP_AEAD_MAX_NONCE_LENGTH];
+  OPENSSL_memset(nonce, 0x5c, sizeof(nonce));
+  const size_t nonce_len = EVP_AEAD_nonce_length(aead());
+  const size_t max_overhead = EVP_AEAD_max_overhead(aead());
+
+  bssl::ScopedEVP_AEAD_CTX ctx;
+  ASSERT_TRUE(EVP_AEAD_CTX_init(ctx.get(), aead(), key,
+                                EVP_AEAD_key_length(aead()),
+                                EVP_AEAD_DEFAULT_TAG_LENGTH, nullptr));
+  const std::vector<uint8_t> before = CtxBytes(ctx.get());
+
+  // Cover partial blocks and multi-block inputs, which may take different
+  // assembly paths.
+  const uint8_t kAd[5] = {1, 2, 3, 4, 5};
+  for (size_t len : {0, 1, 16, 33, 257}) {
+    SCOPED_TRACE(len);
+    std::vector<uint8_t> in(len, 0x11);
+
+    std::vector<uint8_t> ct(len + max_overhead);
+    size_t ct_len;
+    ASSERT_TRUE(EVP_AEAD_CTX_seal(ctx.get(), ct.data(), &ct_len, ct.size(),
+                                  nonce, nonce_len, in.data(), in.size(), kAd,
+                                  sizeof(kAd)));
+    ct.resize(ct_len);
+    EXPECT_EQ(Bytes(before), Bytes(CtxBytes(ctx.get())));
+
+    std::vector<uint8_t> pt(ct.size());
+    size_t pt_len;
+    ASSERT_TRUE(EVP_AEAD_CTX_open(ctx.get(), pt.data(), &pt_len, pt.size(),
+                                  nonce, nonce_len, ct.data(), ct.size(), kAd,
+                                  sizeof(kAd)));
+    EXPECT_EQ(Bytes(in), Bytes(pt.data(), pt_len));
+    EXPECT_EQ(Bytes(before), Bytes(CtxBytes(ctx.get())));
+
+    // A failed open must not mutate the context either.
+    ct.back() ^= 0x80;
+    EXPECT_FALSE(EVP_AEAD_CTX_open(ctx.get(), pt.data(), &pt_len, pt.size(),
+                                   nonce, nonce_len, ct.data(), ct.size(), kAd,
+                                   sizeof(kAd)));
+    ERR_clear_error();
+    EXPECT_EQ(Bytes(before), Bytes(CtxBytes(ctx.get())));
+
+    std::vector<uint8_t> out(len);
+    std::vector<uint8_t> tag(max_overhead);
+    size_t tag_len;
+    ASSERT_TRUE(EVP_AEAD_CTX_seal_scatter(
+        ctx.get(), out.data(), tag.data(), &tag_len, tag.size(), nonce,
+        nonce_len, in.data(), in.size(), nullptr, 0, kAd, sizeof(kAd)));
+    EXPECT_EQ(Bytes(before), Bytes(CtxBytes(ctx.get())));
+
+    std::vector<uint8_t> pt2(len);
+    ASSERT_TRUE(EVP_AEAD_CTX_open_gather(
+        ctx.get(), pt2.data(), nonce, nonce_len, out.data(), out.size(),
+        tag.data(), tag_len, kAd, sizeof(kAd)));
+    EXPECT_EQ(Bytes(in), Bytes(pt2));
+    EXPECT_EQ(Bytes(before), Bytes(CtxBytes(ctx.get())));
+  }
+}
+
 #if defined(OPENSSL_THREADS)
 // ConcurrentStability verifies that the seal/open/seal_scatter/open_gather
 // functions of AEADs flagged |kConcurrent| may be safely called concurrently on
@@ -886,6 +970,13 @@ TEST_P(PerAEADTest, TruncatedTags) {
 TEST_P(PerAEADTest, ConcurrentStability) {
   if (!(GetParam().flags & kConcurrent)) {
     return;
+  }
+  // Intel SDE (Pin) intermittently crashes inside the tool itself under this
+  // test's thread churn. |ContextImmutability| covers the SDE-specific dispatch
+  // paths deterministically instead; OPENSSL_ia32cap entries in
+  // util/all_tests.json run this test natively on down-level paths.
+  if (runtimeEmulationIsIntelSde()) {
+    GTEST_SKIP() << "Test not supported under Intel SDE";
   }
 
   const bool deterministic = !(GetParam().flags & kNondeterministic);
@@ -934,6 +1025,8 @@ TEST_P(PerAEADTest, ConcurrentStability) {
   ASSERT_TRUE(EVP_AEAD_CTX_init(global_ctx.get(), aead(), key, key_len,
                                 EVP_AEAD_DEFAULT_TAG_LENGTH, nullptr));
 
+  const std::vector<uint8_t> ctx_before = CtxBytes(global_ctx.get());
+
   std::vector<uint8_t> reference_ct;
   ASSERT_TRUE(seal(global_ctx.get(), &reference_ct));
   ASSERT_TRUE(open_and_test(global_ctx.get(), reference_ct));
@@ -981,6 +1074,8 @@ TEST_P(PerAEADTest, ConcurrentStability) {
   for (auto &thread : threads) {
     thread.join();
   }
+
+  EXPECT_EQ(Bytes(ctx_before), Bytes(CtxBytes(global_ctx.get())));
 }
 #endif  // OPENSSL_THREADS
 
@@ -1193,7 +1288,7 @@ TEST_P(PerAEADTest, InvalidNonceLength) {
   }
 }
 
-#if defined(SUPPORTS_ABI_TEST) && !defined(BORINGSSL_RELEASE_BUILD)
+#if defined(SUPPORTS_ABI_TEST)
 // CHECK_ABI can't pass enums, i.e. |evp_aead_seal| and |evp_aead_open|. Thus
 // these two wrappers.
 static int aead_ctx_init_for_seal(EVP_AEAD_CTX *ctx, const EVP_AEAD *aead,
@@ -1288,15 +1383,37 @@ TEST(ChaChaPoly1305Test, ABI) {
   for (size_t len = 0; len <= 1024; len += 5) {
     SCOPED_TRACE(len);
     union chacha20_poly1305_open_data open_ctx = {};
+#if defined(OPENSSL_X86_64)
+    CHECK_ABI(chacha20_poly1305_open_sse41, buf.get(), buf.get(), len,
+              buf.get(), len % 128, &open_ctx);
+#if !defined(MY_ASSEMBLER_IS_TOO_OLD_FOR_AVX)
+    if (chacha20_poly1305_avx2_capable()) {
+      CHECK_ABI(chacha20_poly1305_open_avx2, buf.get(), buf.get(), len,
+                buf.get(), len % 128, &open_ctx);
+    }
+#endif
+#else
     CHECK_ABI(chacha20_poly1305_open, buf.get(), buf.get(), len, buf.get(),
               len % 128, &open_ctx);
+#endif
   }
 
   for (size_t len = 0; len <= 1024; len += 5) {
     SCOPED_TRACE(len);
     union chacha20_poly1305_seal_data seal_ctx = {};
+#if defined(OPENSSL_X86_64)
+    CHECK_ABI(chacha20_poly1305_seal_sse41, buf.get(), buf.get(), len,
+              buf.get(), len % 128, &seal_ctx);
+#if !defined(MY_ASSEMBLER_IS_TOO_OLD_FOR_AVX)
+    if (chacha20_poly1305_avx2_capable()) {
+      CHECK_ABI(chacha20_poly1305_seal_avx2, buf.get(), buf.get(), len,
+                buf.get(), len % 128, &seal_ctx);
+    }
+#endif
+#else
     CHECK_ABI(chacha20_poly1305_seal, buf.get(), buf.get(), len, buf.get(),
               len % 128, &seal_ctx);
+#endif
   }
 }
 #endif  // SUPPORTS_ABI_TEST
@@ -1474,6 +1591,94 @@ TEST(AEADTest, WycheproofXChaCha20Poly1305) {
 }
 
 TEST(AEADTest, FreeNull) { EVP_AEAD_CTX_free(nullptr); }
+
+// The implicit-IV TLS CBC AEADs chain the CBC IV from one record into the next,
+// so they reuse a single |EVP_CIPHER_CTX| across records. One AEAD per block
+// size suffices below; the others differ only in key and MAC length.
+static const struct {
+  const char *name;
+  const EVP_AEAD *(*func)(void);
+} kTLSImplicitIVAEADs[] = {
+    {"AES_128_CBC_SHA1", EVP_aead_aes_128_cbc_sha1_tls_implicit_iv},
+    {"DES_EDE3_CBC_SHA1", EVP_aead_des_ede3_cbc_sha1_tls_implicit_iv},
+};
+
+// Key material, AD (which must be 11 bytes), and plaintext; contents are
+// irrelevant to both tests below.
+static const uint8_t kZeros[80] = {0};
+
+static bool InitTLSImplicitIV(EVP_AEAD_CTX *ctx, const EVP_AEAD *aead,
+                              enum evp_aead_direction_t dir) {
+  return EVP_AEAD_CTX_init_with_direction(ctx, aead, kZeros,
+                                          EVP_AEAD_key_length(aead),
+                                          EVP_AEAD_DEFAULT_TAG_LENGTH, dir);
+}
+
+// |aead_tls_open| must discard the partial block that a rejected record leaves
+// buffered in the cipher (see the comment there); otherwise the next record
+// replays it and writes more than |in_len| bytes to |out|. libssl treats the
+// first failure as fatal, but a direct |EVP_AEAD_CTX| caller need not.
+//
+// The overflowing write happens inside the cipher -- hand-written assembly for
+// AES, which sanitizers do not instrument -- so this test plants guard bytes of
+// its own. The |assert| in |aead_tls_open| is compiled out of release builds.
+TEST(AEADTest, TLSImplicitIVOpenDoesNotReplayBufferedBlock) {
+  // 47 is congruent to -1, and 33 to 1, modulo both 8 and 16, so whatever the
+  // block size the first record leaves a partial block buffered that the second
+  // would complete into an extra block of output. Both also exceed the 20-byte
+  // MAC that |aead_tls_open| requires.
+  static const size_t kInLen1 = 47, kInLen2 = 33;
+  static const uint8_t kGuard = 0xab;
+
+  for (const auto &aead : kTLSImplicitIVAEADs) {
+    SCOPED_TRACE(aead.name);
+    bssl::ScopedEVP_AEAD_CTX ctx;
+    ASSERT_TRUE(InitTLSImplicitIV(ctx.get(), aead.func(), evp_aead_open));
+
+    // The first record is rejected, but only after the cipher has buffered a
+    // partial block.
+    uint8_t out[kInLen1 + 16];
+    size_t out_len;
+    EXPECT_FALSE(EVP_AEAD_CTX_open(ctx.get(), out, &out_len, kInLen1, nullptr,
+                                   0, kZeros, kInLen1, kZeros, 11));
+    ERR_clear_error();
+
+    // The second record must not write more than |kInLen2| bytes of output.
+    OPENSSL_memset(out, kGuard, sizeof(out));
+    EXPECT_FALSE(EVP_AEAD_CTX_open(ctx.get(), out, &out_len, kInLen2, nullptr,
+                                   0, kZeros, kInLen2, kZeros, 11));
+    ERR_clear_error();
+    for (size_t i = kInLen2; i < sizeof(out); i++) {
+      ASSERT_EQ(out[i], kGuard) << "output buffer overflowed at byte " << i;
+    }
+  }
+}
+
+// The fix for the above discards only the buffered block; re-initializing the
+// cipher would rewind the chained IV. Nothing else covers that chaining, as the
+// test-vector tests reset the context after every record.
+TEST(AEADTest, TLSImplicitIVChainsAcrossRecords) {
+  for (const auto &aead : kTLSImplicitIVAEADs) {
+    SCOPED_TRACE(aead.name);
+    bssl::ScopedEVP_AEAD_CTX seal_ctx, open_ctx;
+    ASSERT_TRUE(InitTLSImplicitIV(seal_ctx.get(), aead.func(), evp_aead_seal));
+    ASSERT_TRUE(InitTLSImplicitIV(open_ctx.get(), aead.func(), evp_aead_open));
+
+    // Two records in a row, on the same pair of contexts.
+    for (int i = 0; i < 2; i++) {
+      SCOPED_TRACE(i);
+      uint8_t record[128], out[128];
+      size_t record_len, out_len;
+      ASSERT_TRUE(EVP_AEAD_CTX_seal(seal_ctx.get(), record, &record_len,
+                                    sizeof(record), nullptr, 0, kZeros, 24,
+                                    kZeros, 11));
+      ASSERT_TRUE(EVP_AEAD_CTX_open(open_ctx.get(), out, &out_len, sizeof(out),
+                                    nullptr, 0, record, record_len, kZeros,
+                                    11));
+      EXPECT_EQ(Bytes(kZeros, 24), Bytes(out, out_len));
+    }
+  }
+}
 
 // Deterministic IV generation for AES-GCM 256.
 TEST(AEADTest, AEADAES256GCMDetIVGen) {
@@ -1856,3 +2061,188 @@ TEST(EvpAeadCtxSerdeTest, ID) {
     ASSERT_TRUE(identifiers[id]);
   }
 }
+
+#if defined(AES_CBC_HMAC_SHA_STITCH) && !defined(BORINGSSL_SHARED_LIBRARY)
+// The implementation arms are internal symbols, hence the shared-build guard.
+extern "C" {
+void aesni_cbc_sha1_enc_ssse3(const void *inp, void *out, size_t blocks,
+                              const AES_KEY *key, uint8_t iv[AES_BLOCK_SIZE],
+                              SHA_CTX *ctx, const void *in0);
+void aesni_cbc_sha1_enc_avx(const void *inp, void *out, size_t blocks,
+                            const AES_KEY *key, uint8_t iv[AES_BLOCK_SIZE],
+                            SHA_CTX *ctx, const void *in0);
+void aesni_cbc_sha1_enc_shaext(const void *inp, void *out, size_t blocks,
+                               const AES_KEY *key, uint8_t iv[AES_BLOCK_SIZE],
+                               SHA_CTX *ctx, const void *in0);
+void aesni_cbc_sha256_enc_xop(const void *inp, void *out, size_t blocks,
+                              const AES_KEY *key, uint8_t iv[AES_BLOCK_SIZE],
+                              SHA256_CTX *ctx, const void *in0);
+void aesni_cbc_sha256_enc_avx(const void *inp, void *out, size_t blocks,
+                              const AES_KEY *key, uint8_t iv[AES_BLOCK_SIZE],
+                              SHA256_CTX *ctx, const void *in0);
+void aesni_cbc_sha256_enc_avx2(const void *inp, void *out, size_t blocks,
+                               const AES_KEY *key, uint8_t iv[AES_BLOCK_SIZE],
+                               SHA256_CTX *ctx, const void *in0);
+void aesni_cbc_sha256_enc_shaext(const void *inp, void *out, size_t blocks,
+                                 const AES_KEY *key, uint8_t iv[AES_BLOCK_SIZE],
+                                 SHA256_CTX *ctx, const void *in0);
+}
+
+namespace {
+
+// Words are deliberately all distinct, so a lane-selection or word-order
+// mistake in one arm cannot be masked by a repeating key or input.
+const uint8_t kStitchKey[16] = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
+                                0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c};
+const uint8_t kStitchIV[AES_BLOCK_SIZE] = {
+    0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+    0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff};
+
+constexpr size_t kStitchBlocks = 4;
+
+// Separate encrypt and hash inputs, as the real caller passes a |in0| that
+// points at a different offset from |inp|.
+void FillStitchInputs(std::vector<uint8_t> *enc_in,
+                      std::vector<uint8_t> *hash_in, size_t len) {
+  enc_in->resize(len);
+  hash_in->resize(len);
+  for (size_t i = 0; i < len; i++) {
+    (*enc_in)[i] = static_cast<uint8_t>(i * 7 + 1);
+    (*hash_in)[i] = static_cast<uint8_t>(i * 13 + 5);
+  }
+}
+
+}  // namespace
+
+TEST(AESCBCHMACSHA1Test, StitchArmsAgree) {
+  if (!hwaes_capable()) {
+    GTEST_SKIP() << "AES-NI unavailable";
+  }
+
+  constexpr size_t kLen = kStitchBlocks * SHA_CBLOCK;
+  std::vector<uint8_t> enc_in, hash_in;
+  FillStitchInputs(&enc_in, &hash_in, kLen);
+
+  AES_KEY ks;
+  ASSERT_GE(aes_hw_set_encrypt_key(kStitchKey, 128, &ks), 0);
+
+  struct Arm {
+    const char *name;
+    bool available;
+    void (*fn)(const void *, void *, size_t, const AES_KEY *, uint8_t *,
+               SHA_CTX *, const void *);
+  } arms[] = {
+      // |_ssse3| needs only the SSSE3 that every AES-NI part has.
+      {"ssse3", CRYPTO_is_SSSE3_capable() != 0, aesni_cbc_sha1_enc_ssse3},
+      {"avx", CRYPTO_is_AVX_capable() != 0, aesni_cbc_sha1_enc_avx},
+      {"shaext", CRYPTO_is_SHAEXT_capable() != 0, aesni_cbc_sha1_enc_shaext},
+  };
+
+  const char *reference = nullptr;
+  std::vector<uint8_t> want_out, want_iv;
+  SHA_CTX want_ctx;
+  for (const auto &arm : arms) {
+    if (!arm.available) {
+      continue;
+    }
+    SCOPED_TRACE(arm.name);
+
+    std::vector<uint8_t> out(kLen);
+    std::vector<uint8_t> iv(kStitchIV, kStitchIV + AES_BLOCK_SIZE);
+    SHA_CTX ctx;
+    ASSERT_TRUE(SHA1_Init(&ctx));
+
+    arm.fn(enc_in.data(), out.data(), kStitchBlocks, &ks, iv.data(), &ctx,
+           hash_in.data());
+
+    if (reference == nullptr) {
+      reference = arm.name;
+      want_out = out;
+      want_iv = iv;
+      want_ctx = ctx;
+      // A stitch that did nothing would leave |out| zeroed and the hash state
+      // at its initial value, and every arm would "agree".
+      EXPECT_NE(Bytes(out), Bytes(std::vector<uint8_t>(kLen)));
+      continue;
+    }
+    EXPECT_EQ(Bytes(want_out), Bytes(out)) << "ciphertext differs from "
+                                           << reference;
+    EXPECT_EQ(Bytes(want_iv), Bytes(iv)) << "IV differs from " << reference;
+    EXPECT_EQ(Bytes(reinterpret_cast<uint8_t *>(want_ctx.h), sizeof(want_ctx.h)),
+              Bytes(reinterpret_cast<uint8_t *>(ctx.h), sizeof(ctx.h)))
+        << "hash state differs from " << reference;
+  }
+  if (reference == nullptr) {
+    // Reachable only with SSSE3 masked out of |OPENSSL_ia32cap|; every real
+    // AES-NI part has it.
+    GTEST_SKIP() << "no SHA1 stitch arm available on this CPU";
+  }
+}
+
+TEST(AESCBCHMACSHA256Test, StitchArmsAgree) {
+  if (!hwaes_capable()) {
+    GTEST_SKIP() << "AES-NI unavailable";
+  }
+
+  constexpr size_t kLen = kStitchBlocks * SHA256_CBLOCK;
+  std::vector<uint8_t> enc_in, hash_in;
+  FillStitchInputs(&enc_in, &hash_in, kLen);
+
+  AES_KEY ks;
+  ASSERT_GE(aes_hw_set_encrypt_key(kStitchKey, 128, &ks), 0);
+
+  struct Arm {
+    const char *name;
+    bool available;
+    void (*fn)(const void *, void *, size_t, const AES_KEY *, uint8_t *,
+               SHA256_CTX *, const void *);
+  } arms[] = {
+      // Unlike SHA1 there is no SSE-only arm, so AVX is a floor here.
+      {"avx", CRYPTO_is_AVX_capable() != 0, aesni_cbc_sha256_enc_avx},
+      {"avx2",
+       CRYPTO_is_AVX2_capable() && CRYPTO_is_BMI1_capable() &&
+           CRYPTO_is_BMI2_capable(),
+       aesni_cbc_sha256_enc_avx2},
+      // XOP is permanently cleared in cpu_intel.c, so this never runs today.
+      {"xop", CRYPTO_is_AMD_XOP_support() != 0, aesni_cbc_sha256_enc_xop},
+      {"shaext", CRYPTO_is_SHAEXT_capable() != 0, aesni_cbc_sha256_enc_shaext},
+  };
+
+  const char *reference = nullptr;
+  std::vector<uint8_t> want_out, want_iv;
+  SHA256_CTX want_ctx;
+  for (const auto &arm : arms) {
+    if (!arm.available) {
+      continue;
+    }
+    SCOPED_TRACE(arm.name);
+
+    std::vector<uint8_t> out(kLen);
+    std::vector<uint8_t> iv(kStitchIV, kStitchIV + AES_BLOCK_SIZE);
+    SHA256_CTX ctx;
+    ASSERT_TRUE(SHA256_Init(&ctx));
+
+    arm.fn(enc_in.data(), out.data(), kStitchBlocks, &ks, iv.data(), &ctx,
+           hash_in.data());
+
+    if (reference == nullptr) {
+      reference = arm.name;
+      want_out = out;
+      want_iv = iv;
+      want_ctx = ctx;
+      EXPECT_NE(Bytes(out), Bytes(std::vector<uint8_t>(kLen)));
+      continue;
+    }
+    EXPECT_EQ(Bytes(want_out), Bytes(out)) << "ciphertext differs from "
+                                           << reference;
+    EXPECT_EQ(Bytes(want_iv), Bytes(iv)) << "IV differs from " << reference;
+    EXPECT_EQ(Bytes(reinterpret_cast<uint8_t *>(want_ctx.h), sizeof(want_ctx.h)),
+              Bytes(reinterpret_cast<uint8_t *>(ctx.h), sizeof(ctx.h)))
+        << "hash state differs from " << reference;
+  }
+  if (reference == nullptr) {
+    GTEST_SKIP() << "no SHA256 stitch arm available on this CPU";
+  }
+}
+
+#endif  // AES_CBC_HMAC_SHA_STITCH && !BORINGSSL_SHARED_LIBRARY

@@ -9,6 +9,20 @@
     "skip_valgrind": true
   },
   {
+    "comment": "SLH-DSA tests that generate keys or sign many times. They would take hours under valgrind and SDE.",
+    "cmd": ["crypto/crypto_test", "--gtest_also_run_disabled_tests", "--gtest_filter=All/DISABLED_SLHDSASlowTest.*"],
+    "shard": true,
+    "skip_sde": true,
+    "skip_valgrind": true
+  },
+  {
+    "comment": "Signs every SLH-DSA ACVP signature generation vector. By default crypto_test signs only two, with SLH-DSA-SHAKE-128s.",
+    "cmd": ["crypto/crypto_test", "--gtest_also_run_disabled_tests", "--gtest_filter=All/SLHDSATest.DISABLED_ACVPSigGenAll/*"],
+    "shard": true,
+    "skip_sde": true,
+    "skip_valgrind": true
+  },
+  {
     "cmd": ["crypto/crypto_test", "--gtest_also_run_disabled_tests", "--gtest_filter=RSATest.DISABLED_BlindingCacheConcurrency"],
     "skip_sde": true,
     "skip_valgrind": true
@@ -54,6 +68,30 @@
     "comment": "Test OPENSSL_ia32cap on crypto_test for x86, as urandom_test is disabled for shared builds on x86",
     "cmd": ["crypto/crypto_test", "--gtest_filter=Crypto.OnDemandIntegrityTest"],
     "env": ["OPENSSL_ia32cap=0:0"],
+    "target_arch": "x86"
+  },
+  {
+    "comment": "AEAD concurrency natively on down-level dispatch paths (skipped under SDE): no AVX-512/VAES/VPCLMULQDQ",
+    "cmd": ["crypto/crypto_test", "--gtest_filter=All/PerAEADTest.ConcurrentStability/*"],
+    "env": ["OPENSSL_ia32cap=~0:~0x60000010000"],
+    "skip_sde": true,
+    "skip_valgrind": true,
+    "target_arch": "x86"
+  },
+  {
+    "comment": "AEAD concurrency natively on down-level dispatch paths (skipped under SDE): no AES-NI/PCLMUL/AVX/AVX2/AVX-512",
+    "cmd": ["crypto/crypto_test", "--gtest_filter=All/PerAEADTest.ConcurrentStability/*"],
+    "env": ["OPENSSL_ia32cap=~0x1200000200000000:~0x60000010020"],
+    "skip_sde": true,
+    "skip_valgrind": true,
+    "target_arch": "x86"
+  },
+  {
+    "comment": "AEAD concurrency natively on down-level dispatch paths (skipped under SDE): additionally no SSSE3",
+    "cmd": ["crypto/crypto_test", "--gtest_filter=All/PerAEADTest.ConcurrentStability/*"],
+    "env": ["OPENSSL_ia32cap=~0x1200020200000000:~0x60000010020"],
+    "skip_sde": true,
+    "skip_valgrind": true,
     "target_arch": "x86"
   },
   {
@@ -143,6 +181,10 @@
     "cmd": ["crypto/tree_drbg_jitter_entropy_isolated_test"]
   },
   {
+    "comment": "Run ML-KEM private key parsing tests in isolated process",
+    "cmd": ["crypto/kem_isolated_test"]
+  },
+  {
     "cmd": [
       "crypto/rwlock_static_init"
     ]
@@ -153,5 +195,10 @@
       "tool-openssl/tool_openssl_test"
     ],
     "shard": true
+  },
+  {
+    "cmd": [
+      "tool/bssl_tool_test"
+    ]
   }
 ]

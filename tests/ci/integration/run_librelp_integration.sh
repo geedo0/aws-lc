@@ -6,6 +6,9 @@ set -exu
 
 source tests/ci/common_posix_setup.sh
 
+# Optional librelp git ref (tag or branch), defaults to librelp's "master" branch.
+LIBRELP_REF="${1:-}"
+
 # Set up environment.
 
 # SYS_ROOT
@@ -20,7 +23,8 @@ source tests/ci/common_posix_setup.sh
 SCRATCH_FOLDER="${SYS_ROOT}/LIBRELP_BUILD_ROOT"
 LIBRELP_SRC_FOLDER="${SCRATCH_FOLDER}/librelp"
 LIBRELP_BUILD_FOLDER="${SCRATCH_FOLDER}/librelp-aws-lc"
-LIBRELP_PATCH_BUILD_FOLDER="${SRC_ROOT}/tests/ci/integration/librelp_patch"
+# Patches are kept per librelp ref; the default branch uses the "main" patches.
+LIBRELP_PATCH_BUILD_FOLDER="${SRC_ROOT}/tests/ci/integration/librelp_patch/${LIBRELP_REF:-main}"
 AWS_LC_BUILD_FOLDER="${SCRATCH_FOLDER}/aws-lc-build"
 AWS_LC_INSTALL_FOLDER="${SCRATCH_FOLDER}/aws-lc-install"
 
@@ -47,7 +51,13 @@ mkdir -p ${SCRATCH_FOLDER}
 rm -rf ${SCRATCH_FOLDER}/*
 cd ${SCRATCH_FOLDER}
 
-git clone https://github.com/rsyslog/librelp.git ${LIBRELP_SRC_FOLDER} --depth 1
+# Clone the given ref (e.g. a release tag), or librelp's "master" branch when unset.
+if [[ -n "${LIBRELP_REF}" ]]; then
+  git clone --depth 1 --branch "${LIBRELP_REF}" https://github.com/rsyslog/librelp.git ${LIBRELP_SRC_FOLDER}
+else
+  git clone --depth 1 https://github.com/rsyslog/librelp.git ${LIBRELP_SRC_FOLDER}
+fi
+record_repo_commit "${LIBRELP_SRC_FOLDER}"
 mkdir -p ${AWS_LC_BUILD_FOLDER} ${AWS_LC_INSTALL_FOLDER} ${LIBRELP_BUILD_FOLDER}
 ls
 

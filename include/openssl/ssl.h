@@ -304,6 +304,15 @@ OPENSSL_EXPORT int SSL_has_pending(const SSL *ssl);
 // single record in a single packet, so |num| must be at most
 // |SSL3_RT_MAX_PLAIN_LENGTH|.
 //
+// If |num| is zero, |SSL_write| writes no application data but still writes any
+// pending handshake data, such as TLS 1.3 NewSessionTicket messages deferred
+// from the handshake (see |SSL_MODE_FLUSH_TLS13_TICKETS|) or a KeyUpdate queued
+// by |SSL_key_update|. On success, it returns zero. |SSL_get_error| reports this
+// successful zero return as |SSL_ERROR_SYSCALL|, so callers must handle zero
+// as the success result when |num| is zero. However, an underlying BIO may
+// also return zero on write failure, so zero alone cannot distinguish success
+// from failure with such BIOs.
+//
 // TODO(davidben): Ensure 0 is only returned on transport EOF.
 // https://crbug.com/466303.
 OPENSSL_EXPORT int SSL_write(SSL *ssl, const void *buf, int num);
@@ -312,6 +321,10 @@ OPENSSL_EXPORT int SSL_write(SSL *ssl, const void *buf, int num);
 // |SSL_write|, but instead of returning the number of bytes written, it returns
 // 1 on success or 0 for failure. The number bytes actually written is stored in
 // |written|.
+//
+// If |num| is zero and |written| is non-NULL, |SSL_write_ex| returns 1 without
+// writing anything, including pending handshake data. Use a zero-length
+// |SSL_write| to flush pending handshake data instead.
 //
 // This is only maintained for OpenSSL compatibility. Use |SSL_write| instead.
 OPENSSL_EXPORT int SSL_write_ex(SSL *s, const void *buf, size_t num,
@@ -438,7 +451,9 @@ OPENSSL_EXPORT int SSL_get_error(const SSL *ssl, int ret_code);
 #define SSL_ERROR_SYSCALL 5
 
 // SSL_ERROR_ZERO_RETURN indicates the operation failed because the connection
-// was cleanly shut down with a close_notify alert.
+// was cleanly shut down with a close_notify alert, or because
+// |SSL_OP_IGNORE_UNEXPECTED_EOF| is set and the peer closed the transport
+// without sending a close_notify alert.
 #define SSL_ERROR_ZERO_RETURN 6
 
 // SSL_ERROR_WANT_CONNECT indicates the operation failed attempting to connect
@@ -638,8 +653,19 @@ OPENSSL_EXPORT int SSL_version(const SSL *ssl);
 
 // SSL_OP_IGNORE_UNEXPECTED_EOF configures a connection to treat an unexpected
 // transport EOF (the peer closing the connection without sending a
-// close_notify alert) as a clean shutdown. When set, |SSL_read| reports
-// |SSL_ERROR_ZERO_RETURN| instead of |SSL_ERROR_SYSCALL|. 
+// close_notify alert) as a clean shutdown. This option only applies after the
+// handshake completes. When set, an unexpected EOF causes |SSL_read| and
+// |SSL_peek| to return zero, with |SSL_get_error| reporting
+// |SSL_ERROR_ZERO_RETURN| and an empty error queue. Otherwise, |SSL_get_error|
+// reports |SSL_ERROR_SSL| with |SSL_R_UNEXPECTED_EOF_WHILE_READING| on the
+// error queue.
+//
+// As in OpenSSL 3.x, an unexpected EOF is detected when |BIO_read| on the read
+// BIO returns zero without setting retry flags (see |BIO_should_retry|) and
+// the BIO then reports EOF through |BIO_eof|. A custom read BIO which does not
+// implement |BIO_CTRL_EOF| never reports one. Its zero return, like a negative
+// |BIO_read| return without retry flags, is reported as |SSL_ERROR_SYSCALL|
+// whether or not this option is set.
 #define SSL_OP_IGNORE_UNEXPECTED_EOF 0x00000080L
 
 // SSL_OP_CIPHER_SERVER_PREFERENCE configures servers to select ciphers and
@@ -751,6 +777,39 @@ OPENSSL_EXPORT uint32_t SSL_get_options(const SSL *ssl);
 // DO NOT ENABLE THIS if your application attempts a normal handshake. Only use
 // this in explicit fallback retries, following the guidance in RFC 7507.
 #define SSL_MODE_SEND_FALLBACK_SCSV 0x00000400L
+
+// SSL_MODE_FLUSH_TLS13_TICKETS causes a TLS 1.3 server to write its
+// NewSessionTicket messages to the transport as part of the handshake, rather
+// than deferring them to the server's next |SSL_write|. In protocols where the
+// client speaks first after the handshake, this avoids a stall between the
+// client's Nagle's algorithm and the server's delayed ACK.
+//
+// With this mode, |SSL_do_handshake| (and |SSL_accept|) does not return success
+// until the tickets have been written to the BIO. If the write cannot complete
+// on a non-blocking transport, it returns -1 with |SSL_ERROR_WANT_WRITE|; on a
+// blocking transport, it blocks. |SSL_in_init| remains true in the meantime.
+// The same applies when |SSL_read| or |SSL_write| drives the handshake
+// implicitly. A client that does not read may therefore block a server with a
+// small write buffer, which is why this mode is not the default.
+//
+// As in OpenSSL, if the transport reports that the peer closed or reset the
+// connection while the tickets are being written, the unsent tickets are
+// dropped and the handshake completes. This lets a server read data from a
+// client that closed the connection without reading its tickets. Nothing more
+// can be written to the connection afterwards. This applies when the BIO write
+// fails without requesting a retry or adding to the error queue, and leaves a
+// system error of |EPIPE| or |ECONNRESET| (|WSAECONNRESET| on Windows), as a
+// socket BIO does. Any other failed ticket write fails the handshake.
+//
+// This mode has no effect on clients, in TLS 1.2 and below, in DTLS, in QUIC
+// (which always flushes the tickets), when 0-RTT early data is accepted (the
+// tickets are then sent with the server's first flight), or when no tickets are
+// sent, such as with |SSL_OP_NO_TICKET|, a zero ticket count, or a client that
+// does not offer the psk_dhe_ke key exchange mode.
+//
+// This mode is specific to AWS-LC. Its value is taken from the high bits to
+// avoid colliding with future BoringSSL modes.
+#define SSL_MODE_FLUSH_TLS13_TICKETS 0x40000000L
 
 // SSL_CTX_set_mode enables all modes set in |mode| (which should be one or more
 // of the |SSL_MODE_*| values, ORed together) in |ctx|. It returns a bitmask
@@ -1702,6 +1761,15 @@ OPENSSL_EXPORT size_t SSL_get_all_standard_cipher_names(const char **out,
 //
 // Once an equal-preference group is used, future directives must be
 // opcode-less. Inside an equal-preference group, spaces are not allowed.
+//
+// An |SSL| uses the cipher suites of its current |SSL_CTX|, which
+// |SSL_set_SSL_CTX| may change, until any of the functions below configures
+// its own. A single call fixes both the TLS 1.3 and the TLS 1.2 and below
+// suites, copying from the |SSL_CTX| those it does not set. A server may call
+// these functions, or |SSL_set_SSL_CTX|, from the callbacks registered by
+// |SSL_CTX_set_client_hello_cb|, |SSL_CTX_set_select_certificate_cb|,
+// |SSL_CTX_set_tlsext_servername_callback|, and |SSL_CTX_set_cert_cb|, which
+// run before it selects the cipher suite.
 
 // SSL_DEFAULT_CIPHER_LIST is the default cipher suite configuration. It is
 // substituted when a cipher string starts with 'DEFAULT'.
@@ -1713,7 +1781,10 @@ OPENSSL_EXPORT size_t SSL_get_all_standard_cipher_names(const char **out,
 // anything meaningless. It updates |ctx->cipher_list| with any values in
 // |ctx->tls13_cipher_list|.
 //
-// It returns one on success and zero on failure.
+// It returns one on success and zero on failure. If |str| parses successfully
+// but selects no TLS 1.2 and below suites (including an empty |str|), it returns
+// zero and clears those suites, preserving the TLS 1.3 suites. Other failures,
+// including parsing errors, leave the configuration unchanged.
 OPENSSL_EXPORT int SSL_CTX_set_strict_cipher_list(SSL_CTX *ctx,
                                                   const char *str);
 
@@ -1721,11 +1792,17 @@ OPENSSL_EXPORT int SSL_CTX_set_strict_cipher_list(SSL_CTX *ctx,
 // |str| as a cipher string. It updates |ctx->cipher_list| with any values in
 // |ctx->tls13_cipher_list|. It returns one on success and zero on failure.
 //
-// Prefer to use |SSL_CTX_set_strict_cipher_list|. This function tolerates
-// garbage inputs, unless an empty cipher list results. However, an empty
-// string which also results in an empty cipher list, is allowed. This
-// behavior is strongly advised against and only meant for OpenSSL
-// compatibility.
+// Prefer to use |SSL_CTX_set_strict_cipher_list|. This function ignores
+// unrecognized cipher names for OpenSSL compatibility. This leniency is
+// strongly discouraged.
+//
+// If a non-empty |str| parses successfully but selects no TLS 1.2 and below
+// suites, this function returns zero and clears those suites, preserving the
+// TLS 1.3 suites. Other failures leave the configuration unchanged.
+//
+// An empty |str| clears the TLS 1.2 and below suites and returns one,
+// preserving the TLS 1.3 suites. OpenSSL instead returns zero with
+// |SSL_R_NO_CIPHER_MATCH| while still installing the TLS 1.3-only list.
 //
 // Note: this API only sets the TLSv1.2 and below ciphers.
 // Use |SSL_CTX_set_ciphersuites| to configure TLS 1.3 specific ciphers.
@@ -1735,39 +1812,74 @@ OPENSSL_EXPORT int SSL_CTX_set_cipher_list(SSL_CTX *ctx, const char *str);
 // |str| as a cipher string and returning error if |str| contains anything
 // meaningless.
 // It updates the cipher list |ssl->config->cipher_list| with any configured
-// TLS 1.3 cipher suites by first checking |ssl->config->tls13_cipher_list| and
-// otherwise falling back to |ssl->ctx->tls13_cipher_list|.
+// TLS 1.3 cipher suites from |ssl->config->tls13_cipher_list|. If |ssl| has no
+// TLS 1.3 suites of its own, it first takes a copy of |ssl->ctx|'s, so later
+// changes to the |SSL_CTX|'s, or a switch to another |SSL_CTX| with
+// |SSL_set_SSL_CTX|, no longer apply to |ssl|.
 //
-// It returns one on success and zero on failure.
+// It returns one on success and zero on failure. If |str| parses successfully
+// but selects no TLS 1.2 and below suites (including an empty |str|), it returns
+// zero and clears those suites, preserving the TLS 1.3 suites. Other failures,
+// including parsing errors, leave the configuration unchanged.
 OPENSSL_EXPORT int SSL_set_strict_cipher_list(SSL *ssl, const char *str);
 
 // SSL_CTX_set_ciphersuites configures the available TLSv1.3 ciphersuites on
 // |ctx|, evaluating |str| as a cipher string. It updates |ctx->cipher_list|
 // with any values in |ctx->tls13_cipher_list|. It returns one on success and
 // zero on failure.
+//
+// An empty |str| succeeds and configures no TLS 1.3 suites. Any failure,
+// including a non-empty |str| that matches none, leaves the configuration
+// unchanged.
+//
+// An empty list allows no TLS 1.3 suites, so handshakes that negotiate TLS 1.3
+// fail. It does not disable the TLS 1.3 protocol or enable automatic fallback
+// to TLS 1.2; OpenSSL instead fails every handshake while TLS 1.3 is enabled.
+// To disable TLS 1.3, use |SSL_CTX_set_max_proto_version| with
+// |TLS1_2_VERSION| instead.
 OPENSSL_EXPORT int SSL_CTX_set_ciphersuites(SSL_CTX *ctx, const char *str);
 
 // SSL_set_ciphersuites configures the available TLSv1.3 ciphersuites on
 // |ssl|, evaluating |str| as a cipher string. It updates
 // |ssl->config->cipher_list| with any values in
-// |ssl->config->tls13_cipher_list|. It returns one on success and zero on
-// failure.
+// |ssl->config->tls13_cipher_list|. If |ssl| has no TLS 1.2 and below suites of
+// its own, it first takes a copy of |ssl->ctx|'s, so later changes to the
+// |SSL_CTX|'s, or a switch to another |SSL_CTX| with |SSL_set_SSL_CTX|, no
+// longer apply to |ssl|. It returns one on success and zero on failure.
+//
+// An empty |str| succeeds and configures no TLS 1.3 suites. Any failure,
+// including a non-empty |str| that matches none, leaves the configuration
+// unchanged.
+//
+// An empty list allows no TLS 1.3 suites, even if |ssl|'s |SSL_CTX| has some,
+// so handshakes that negotiate TLS 1.3 fail. As with
+// |SSL_CTX_set_ciphersuites|, it does not disable the TLS 1.3 protocol or
+// enable automatic fallback to TLS 1.2. To disable TLS 1.3, use
+// |SSL_set_max_proto_version| with |TLS1_2_VERSION| instead.
 OPENSSL_EXPORT int SSL_set_ciphersuites(SSL *ssl, const char *str);
 
 // SSL_set_cipher_list configures the cipher list for |ssl|, evaluating |str| as
 // a cipher string. It updates the cipher list |ssl->config->cipher_list| with
-// any configured TLS 1.3 cipher suites by first checking
-// |ssl->config->tls13_cipher_list| and otherwise falling back to
-// |ssl->ctx->tls13_cipher_list|.
+// any configured TLS 1.3 cipher suites from |ssl->config->tls13_cipher_list|.
+// If |ssl| has no TLS 1.3 suites of its own, it first takes a copy of
+// |ssl->ctx|'s, so later changes to the |SSL_CTX|'s, or a switch to another
+// |SSL_CTX| with |SSL_set_SSL_CTX|, no longer apply to |ssl|.
 //
 // Equal-preference groups cannot be configured for TLS 1.3 through these APIs.
 //
 // It returns one on success and zero on failure.
 //
-// Prefer to use |SSL_set_strict_cipher_list|. This function tolerates garbage
-// inputs, unless an empty cipher list results. However, an empty string which
-// also results in an empty cipher list, is allowed. This behavior is strongly
-// advised against and only meant for OpenSSL compatibility.
+// Prefer to use |SSL_set_strict_cipher_list|. This function ignores
+// unrecognized cipher names for OpenSSL compatibility. This leniency is
+// strongly discouraged.
+//
+// If a non-empty |str| parses successfully but selects no TLS 1.2 and below
+// suites, this function returns zero and clears those suites, preserving the
+// TLS 1.3 suites. Other failures leave the configuration unchanged.
+//
+// An empty |str| clears the TLS 1.2 and below suites and returns one,
+// preserving the TLS 1.3 suites. OpenSSL instead returns zero with
+// |SSL_R_NO_CIPHER_MATCH| while still installing the TLS 1.3-only list.
 OPENSSL_EXPORT int SSL_set_cipher_list(SSL *ssl, const char *str);
 
 // SSL_CTX_get_ciphers returns the cipher list for |ctx|, in order of
@@ -1796,6 +1908,12 @@ OPENSSL_EXPORT int SSL_in_accept_init(const SSL *ssl);
 
 // SSL_is_init_finished returns one if |ssl| has completed its initial handshake
 // and has no pending handshake. It returns zero otherwise.
+//
+// As in OpenSSL 3.x, this also returns zero if |ssl| is in an unexpected
+// transport EOF error state, even if the handshake had completed. This does not
+// apply to EOFs ignored with |SSL_OP_IGNORE_UNEXPECTED_EOF|. Note this makes it
+// distinct from |!SSL_in_init|, which reports only whether a handshake is in
+// progress.
 OPENSSL_EXPORT int SSL_is_init_finished(const SSL *ssl);
 
 // SSL_in_init returns one if |ssl| has a pending handshake and zero
@@ -2656,15 +2774,16 @@ OPENSSL_EXPORT void SSL_CTX_set_ticket_aead_method(
 OPENSSL_EXPORT SSL_SESSION *SSL_process_tls13_new_session_ticket(
     SSL *ssl, const uint8_t *buf, size_t buf_len);
 
-// SSL_CTX_set_num_tickets configures |ctx| to send |num_tickets| immediately
-// after a successful TLS 1.3 handshake as a server. It returns one. Large
-// values of |num_tickets| will be capped within the library.
+// SSL_CTX_set_num_tickets configures |ctx| to send |num_tickets| tickets for
+// each TLS 1.3 server handshake. It returns one. Large values of |num_tickets|
+// will be capped within the library.
 //
-// By default, BoringSSL sends two tickets.
+// By default, AWS-LC sends two tickets. See |SSL_MODE_FLUSH_TLS13_TICKETS|
+// for when tickets are written.
 OPENSSL_EXPORT int SSL_CTX_set_num_tickets(SSL_CTX *ctx, size_t num_tickets);
 
-// SSL_CTX_get_num_tickets returns the number of tickets |ctx| will send
-// immediately after a successful TLS 1.3 handshake as a server.
+// SSL_CTX_get_num_tickets returns the number of tickets |ctx| is configured to
+// send for a TLS 1.3 handshake as a server.
 OPENSSL_EXPORT size_t SSL_CTX_get_num_tickets(const SSL_CTX *ctx);
 
 
@@ -3328,10 +3447,22 @@ OPENSSL_EXPORT int SSL_CTX_set_tlsext_servername_arg(SSL_CTX *ctx, void *arg);
 // SSL_set_SSL_CTX changes |ssl|'s |SSL_CTX|. |ssl| will use the
 // certificate-related settings from |ctx|, and |SSL_get_SSL_CTX| will report
 // |ctx|. This function may be used during the callbacks registered by
-// |SSL_CTX_set_select_certificate_cb|,
+// |SSL_CTX_set_client_hello_cb|, |SSL_CTX_set_select_certificate_cb|,
 // |SSL_CTX_set_tlsext_servername_callback|, and |SSL_CTX_set_cert_cb| or when
 // the handshake is paused from them. It is typically used to switch
 // certificates based on SNI.
+//
+// This function replaces |ssl|'s certificate configuration with a copy of
+// |ctx|'s, even if it was set on |ssl|. This includes the certificates, private
+// keys, signing and peer-verification signature algorithm preferences,
+// certificate verification store, OCSP response, SCT list, certificate
+// callback, and session ID context. OpenSSL behaves the same, except that it
+// keeps an OCSP response or session ID context set on |ssl|. This function also
+// takes |ctx|'s early data setting. The cipher suites, and other settings that
+// |ssl| reads from its |SSL_CTX|, come from |ctx| after this call unless they
+// were set on |ssl|. Other settings that |SSL_new| copied from the initial
+// |SSL_CTX|, such as the supported groups, protocol versions, options, and
+// verify mode, are unchanged.
 //
 // Note the session cache and related settings will continue to use the initial
 // |SSL_CTX|. Callers should use |SSL_CTX_set_session_id_context| to partition
@@ -4229,6 +4360,9 @@ OPENSSL_EXPORT void SSL_set_enable_ech_grease(SSL *ssl, int enable);
 // valid but none of the ECHConfigs implement supported parameters, it will
 // return success and proceed without ECH.
 //
+// ECH requires TLS 1.3, so this function returns an error if |ssl| is a DTLS
+// connection.
+//
 // If a supported ECHConfig is found, |ssl| will encrypt the true ClientHello
 // parameters. If the server cannot decrypt it, e.g. due to a key mismatch, ECH
 // has a recovery flow. |ssl| will handshake using the cleartext parameters,
@@ -4346,6 +4480,9 @@ OPENSSL_EXPORT int SSL_ECH_KEYS_marshal_retry_configs(const SSL_ECH_KEYS *keys,
 // ClientHellos. It returns one on success, and zero on failure. If |keys| does
 // not contain any retry configs, this function will fail. Retry configs are
 // marked as such when they are added to |keys| with |SSL_ECH_KEYS_add|.
+//
+// ECH requires TLS 1.3, so this function fails if |ctx| was created with
+// |DTLS_method|.
 //
 // Once |keys| has been passed to this function, it is immutable. Unlike most
 // |SSL_CTX| configuration functions, this function may be called even if |ctx|
@@ -5050,8 +5187,9 @@ OPENSSL_EXPORT int SSL_get_peer_signature_nid(const SSL *ssl, int *psig_nid);
 
 // SSL_get_peer_signature_type_nid sets |psigtype_nid| to the signature type
 // used by the peer to sign their TLS messages. The signature type is the NID of
-// the public key type used for signing. Returns one on success and zero on
-// failure.
+// the public key type used for signing, except for RSA-PSS signature schemes,
+// where it is |EVP_PKEY_RSA_PSS| to match OpenSSL. Returns one on success and
+// zero on failure.
 OPENSSL_EXPORT int SSL_get_peer_signature_type_nid(const SSL *ssl,
                                                    int *psigtype_nid);
 
@@ -5184,11 +5322,33 @@ OPENSSL_EXPORT int SSL_CTX_sess_cache_full(const SSL_CTX *ctx);
 
 // SSL BIO methods
 
-// BIO_f_ssl returns a |BIO_METHOD| that can wrap an |SSL*| in a |BIO*|. Note
-// that this has quite different behaviour from the version in OpenSSL (notably
-// that it doesn't try to auto renegotiate). There is also no current support
-// for the |BIO_set_ssl*| related functions in OpenSSL or |BIO_puts| with this
-// BIO type within AWS-LC.
+// BIO_f_ssl returns a |BIO_METHOD| that can wrap an |SSL*| in a |BIO*| using
+// |BIO_set_ssl|. |BIO_do_handshake| on this BIO calls |SSL_do_handshake|.
+//
+// Pushing a transport BIO onto this BIO attaches |BIO_next| as the |SSL|'s
+// read and write BIOs. Popping this BIO releases the |SSL|'s references to its
+// read and write BIOs, including those set with |SSL_set_bio|. With no next
+// BIO in the chain, |BIO_pop| returns NULL and may free the transport. To use
+// that transport after the pop, retain a separate reference (see |BIO_up_ref|).
+// A popped SSL BIO cannot send close_notify when freed, so call |SSL_shutdown|
+// before |BIO_pop| if the peer should receive one.
+//
+// As in OpenSSL, a push changes nothing if |BIO_next| is already the |SSL|'s
+// read BIO, and the notification is not passed further down the chain. When
+// nesting SSL BIOs, push the transport onto the inner SSL BIO before pushing
+// that chain onto the outer one.
+//
+// A failed read, write or handshake on this BIO sets its retry state from
+// |SSL_get_error|. Unlike OpenSSL, an operation paused on an asynchronous
+// callback (|SSL_ERROR_PENDING_SESSION|, |SSL_ERROR_PENDING_CERTIFICATE|,
+// |SSL_ERROR_WANT_PRIVATE_KEY_OPERATION|, |SSL_ERROR_PENDING_TICKET| or
+// |SSL_ERROR_WANT_CERTIFICATE_VERIFY|) is also reported as a retry:
+// |BIO_should_io_special| is true and |BIO_get_retry_reason| is zero. Use
+// |BIO_get_ssl| and |SSL_get_error| to tell these apart.
+//
+// Unlike OpenSSL, this BIO does not automatically renegotiate, and
+// |BIO_set_ssl| neither inserts the |SSL|'s existing read BIO into the chain
+// nor supports replacing an |SSL| that was already set.
 OPENSSL_EXPORT const BIO_METHOD *BIO_f_ssl(void);
 
 // BIO_set_ssl sets |ssl| as the underlying connection for |bio|, which must
@@ -5328,13 +5488,15 @@ OPENSSL_EXPORT int SSL_get_read_ahead(const SSL *ssl);
 OPENSSL_EXPORT int SSL_set_read_ahead(SSL *ssl, int yes);
 
 // SSL_CTX_set_default_read_buffer_len sets the size of the buffer reads will use on
-// |ctx| if read ahead has been enabled. 0 is the minimum and 65535 is the maximum.
+// |ctx| if read ahead has been enabled. 0 is the minimum and |INT_MAX| - 7 is the
+// maximum, larger values are clamped to the maximum.
 // A |len| of 0 is the same behavior as read ahead turned off: each call to
 // |SSL_read| reads the amount specified in the TLS Record Header.
 OPENSSL_EXPORT int SSL_CTX_set_default_read_buffer_len(SSL_CTX *ctx, size_t len);
 
 // SSL_set_default_read_buffer_len sets the size of the buffer reads will use on
-// |ssl| if read ahead has been enabled. 0 is the minimum and 65535 is the maximum.
+// |ssl| if read ahead has been enabled. 0 is the minimum and |INT_MAX| - 7 is the
+// maximum, larger values are clamped to the maximum.
 // A |len| of 0 is the same behavior as read ahead turned off: each call to
 // |SSL_read| reads the amount specified in the TLS Record Header.
 OPENSSL_EXPORT int SSL_set_default_read_buffer_len(SSL *ssl, size_t len);
@@ -6451,6 +6613,16 @@ BSSL_NAMESPACE_END
 #define SSL_R_VERSION_TOO_HIGH (SSL_R_BACKWARDS_COMPATABILITY_OFFSET + 4)
 #define SSL_R_VERSION_TOO_LOW (SSL_R_BACKWARDS_COMPATABILITY_OFFSET + 5)
 
+// The following SSL_F_* function codes are defined for compatibility with
+// callers written against OpenSSL, which pass them as the |function| argument
+// to |ERR_put_error|. AWS-LC does not support function codes and ignores that
+// argument, so these are all defined to zero, as OpenSSL 3.0 does for its
+// legacy SSL_F_* names. SSL_F_SSL3_GET_SERVER_CERTIFICATE was removed in
+// OpenSSL 1.1.0 and is retained here for callers that still reference it.
+#define SSL_F_SSL_CTX_SET_SSL_VERSION 0
+#define SSL_F_SSL3_GET_SERVER_CERTIFICATE 0
+#define SSL_F_TLS_PROCESS_SERVER_CERTIFICATE 0
+
 #define SSL_R_APP_DATA_IN_HANDSHAKE 100
 #define SSL_R_ATTEMPT_TO_REUSE_SESSION_IN_DIFFERENT_CONTEXT 101
 #define SSL_R_BAD_ALERT 102
@@ -6681,6 +6853,7 @@ BSSL_NAMESPACE_END
 #define SSL_R_SERIALIZATION_INVALID_SSL_AEAD_CONTEXT 506
 #define SSL_R_BAD_HYBRID_KEYSHARE 507
 #define SSL_R_BAD_KEM_CIPHERTEXT 508
+#define SSL_R_UNEXPECTED_EOF_WHILE_READING 509
 #define SSL_R_SSLV3_ALERT_CLOSE_NOTIFY 1000
 #define SSL_R_SSLV3_ALERT_UNEXPECTED_MESSAGE 1010
 #define SSL_R_SSLV3_ALERT_BAD_RECORD_MAC 1020

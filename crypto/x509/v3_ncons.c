@@ -30,7 +30,7 @@ static int print_nc_ipadd(BIO *bp, const ASN1_OCTET_STRING *ip);
 static int nc_match(GENERAL_NAME *gen, NAME_CONSTRAINTS *nc);
 static int nc_match_single(GENERAL_NAME *sub, GENERAL_NAME *gen,
                            int excluding);
-static int nc_dn(X509_NAME *sub, X509_NAME *nm);
+static int nc_dn(X509_NAME *sub, X509_NAME *nm, int excluding);
 static int nc_dns(const ASN1_IA5STRING *sub, const ASN1_IA5STRING *dns,
                   int excluding);
 static int nc_email(const ASN1_IA5STRING *sub, const ASN1_IA5STRING *eml,
@@ -262,7 +262,7 @@ int cn2dnsid(ASN1_STRING *cn, unsigned char **dnsid, size_t *idlen) {
   // Don't leave outputs uninitialized
   *dnsid = NULL;
   *idlen = 0;
-  
+
   // Per RFC 6125, DNS-IDs representing internationalized domain names appear
   // in certificates in A-label encoded form:
   //
@@ -283,7 +283,7 @@ int cn2dnsid(ASN1_STRING *cn, unsigned char **dnsid, size_t *idlen) {
   if (utf8_length < 0) {
     return X509_V_ERR_OUT_OF_MEM;
   }
-  
+
   // Some certificates have had names that include a *trailing* NUL byte.
   // Remove these harmless NUL characters. They would otherwise yield false
   // alarms with the following embedded NUL check.
@@ -307,27 +307,22 @@ int cn2dnsid(ASN1_STRING *cn, unsigned char **dnsid, size_t *idlen) {
   if (utf8_length > 2 && utf8_value[0] == '*' && utf8_value[1] == '.') {
     check_start = 2;
   }
-  
-  // Check DNS name syntax. Any '-' or '.' must be internal, and on either side
-  // of each '.' we can't have a '-' or '.'. Names with '_' are also accepted
-  // as a deviation from strict DNS syntax.
+
+  // Classify multi-label CNs for DNS constraints, allowing '_' and boundary
+  // hyphens. A trailing dot does not change classification. These forms can
+  // match literally in |X509_check_host|, so they must not bypass constraints.
   //
-  // If the name has just one label, we don't consider it a DNS name. This
-  // means that "CN=sometld" cannot be precluded by DNS name constraints, but
-  // that is not a problem. Single-label CNs may contain non-ASCII characters
-  // (e.g. "CN=Ünternehmen") and are silently skipped.
+  // Single-label CNs, empty labels, and punctuation such as ':' retain their
+  // legacy exemption, even when hostname matching accepts them.
   //
-  // Multi-label CNs that resemble DNS names must be ASCII-only. Per RFC 6125
-  // Section 6.4.2, internationalized domain names should appear in A-label
-  // (punycode) form. A multi-label CN containing non-ASCII bytes or control
-  // characters is rejected with |X509_V_ERR_UNSUPPORTED_NAME_SYNTAX| to
-  // prevent it from bypassing name constraints while still being accepted by
-  // hostname verification.
+  // DNS-shaped names containing non-ASCII bytes, whitespace, or control
+  // characters are rejected below. RFC 6125 Section 6.4.2 requires IDNs in
+  // A-label (punycode) form.
   for (int i = check_start; i < utf8_length; ++i) {
     const unsigned char c = utf8_value[i];
 
     if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '_') {
+        (c >= '0' && c <= '9') || c == '_' || c == '-') {
       continue;
     }
 
@@ -336,20 +331,16 @@ int cn2dnsid(ASN1_STRING *cn, unsigned char **dnsid, size_t *idlen) {
       continue;
     }
 
-    // Dot and hyphen cannot be first or last.
-    if (i > check_start && i < utf8_length - 1) {
-      if (c == '-') {
-        continue;
-      }
-      
-      // Next to a dot the preceding and following characters must not be
-      // another dot or a hyphen.  Otherwise, record that the name is
-      // plausible, since it has two or more labels.
-      if (c == '.' && utf8_value[i + 1] != '.' && utf8_value[i - 1] != '-' &&
-          utf8_value[i + 1] != '-') {
-        isdnsname = 1;
-        continue;
-      }
+    // An interior dot must not introduce an empty label.
+    if (c == '.' && i > check_start && i < utf8_length - 1 &&
+        utf8_value[i + 1] != '.') {
+      isdnsname = 1;
+      continue;
+    }
+    // |nc_dns| removes a trailing dot. Preserve |isdnsname| so it cannot
+    // bypass either constraint checking or the syntax rejection below.
+    if (c == '.' && i == utf8_length - 1 && isdnsname) {
+      continue;
     }
     isdnsname = 0;
     break;
@@ -371,8 +362,23 @@ int cn2dnsid(ASN1_STRING *cn, unsigned char **dnsid, size_t *idlen) {
   return X509_V_OK;
 }
 
+static int has_dns_constraint(const STACK_OF(GENERAL_SUBTREE) *subtrees) {
+  for (size_t i = 0; i < sk_GENERAL_SUBTREE_num(subtrees); i++) {
+    if (sk_GENERAL_SUBTREE_value(subtrees, i)->base->type == GEN_DNS) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // Check CN against DNS-ID name constraints.
 int NAME_CONSTRAINTS_check_CN(X509 *x, NAME_CONSTRAINTS *nc) {
+  // CN syntax errors must not reject certificates under unrelated constraints.
+  if (!has_dns_constraint(nc->permittedSubtrees) &&
+      !has_dns_constraint(nc->excludedSubtrees)) {
+    return X509_V_OK;
+  }
+
   int ret = 0;
   const X509_NAME *nm = X509_get_subject_name(x);
   ASN1_STRING stmp = {.length = 0, .type = V_ASN1_IA5STRING, .data = NULL, .flags = 0};
@@ -472,7 +478,7 @@ static int nc_match_single(GENERAL_NAME *gen, GENERAL_NAME *base,
                            int excluding) {
   switch (base->type) {
     case GEN_DIRNAME:
-      return nc_dn(gen->d.directoryName, base->d.directoryName);
+      return nc_dn(gen->d.directoryName, base->d.directoryName, excluding);
 
     case GEN_DNS:
       return nc_dns(gen->d.dNSName, base->d.dNSName, excluding);
@@ -492,11 +498,183 @@ static int nc_match_single(GENERAL_NAME *gen, GENERAL_NAME *base,
   }
 }
 
+// A canonical name encoding is its RDNs concatenated, each a DER SET OF
+// AttributeTypeAndValue whose values |asn1_string_canon| has folded. Folding
+// rewrites every DirectoryString type to UTF8String and leaves every other
+// type's tag alone, so two canonical values of one attribute type compare
+// exactly where their tags agree and may hide a match where they do not.
+// x500UniqueIdentifier is defined as a BIT STRING and x121Address as a
+// NumericString, so such a value is not hypothetical.
+
+// nc_dn_attr is one attribute of a canonical RDN.
+struct nc_dn_attr {
+  // attr is the whole AttributeTypeAndValue.
+  CBS attr;
+  // type is the attribute type.
+  CBS type;
+  // tag is the tag of the attribute value.
+  CBS_ASN1_TAG tag;
+};
+
+// nc_dn_next_attr takes the next attribute of the canonical RDN |rdn| into
+// |out|. It returns one on success and zero if |rdn| does not parse.
+static int nc_dn_next_attr(CBS *rdn, struct nc_dn_attr *out) {
+  if (!CBS_get_asn1_element(rdn, &out->attr, CBS_ASN1_SEQUENCE)) {
+    return 0;
+  }
+  CBS copy, body, value;
+  CBS_init(&copy, CBS_data(&out->attr), CBS_len(&out->attr));
+  return CBS_get_asn1(&copy, &body, CBS_ASN1_SEQUENCE) &&
+         CBS_get_asn1_element(&body, &out->type, CBS_ASN1_OBJECT) &&
+         CBS_get_any_asn1(&body, &value, &out->tag) && CBS_len(&body) == 0;
+}
+
+// nc_dn_cmp_attr orders two canonical attributes as DER orders the members of a
+// SET OF: by their encodings, with a prefix ahead of what extends it.
+static int nc_dn_cmp_attr(const struct nc_dn_attr *a,
+                          const struct nc_dn_attr *b) {
+  size_t a_len = CBS_len(&a->attr), b_len = CBS_len(&b->attr);
+  int cmp = OPENSSL_memcmp(CBS_data(&a->attr), CBS_data(&b->attr),
+                           a_len < b_len ? a_len : b_len);
+  if (cmp != 0) {
+    return cmp;
+  }
+  if (a_len == b_len) {
+    return 0;
+  }
+  return a_len < b_len ? -1 : 1;
+}
+
+enum nc_rdn_result {
+  // nc_rdn_equal: the two RDNs have the same canonical encoding.
+  nc_rdn_equal,
+  // nc_rdn_differs: no pair of values could render the two RDNs equal.
+  nc_rdn_differs,
+  // nc_rdn_unknown: folding may have hidden a match.
+  nc_rdn_unknown,
+};
+
+// nc_dn_compare_rdn compares one canonical RDN of a name against the RDN at
+// the same position in a name constraint.
+static enum nc_rdn_result nc_dn_compare_rdn(CBS nm_rdn, CBS base_rdn) {
+  if (CBS_mem_equal(&nm_rdn, CBS_data(&base_rdn), CBS_len(&base_rdn))) {
+    return nc_rdn_equal;
+  }
+
+  // The constraint's RDN bounds how much of the name's RDN the merge below has
+  // to read, so that a name packed with attributes costs no more against one
+  // subtree than the comparison this guards. An attribute takes at least two
+  // bytes to encode, so the constraint cannot pair off against more attributes
+  // than half its length.
+  size_t base_attrs_bound = CBS_len(&base_rdn) / 2;
+
+  // Merge the two RDNs. |x509_name_canon| encodes each one as a SET OF, which
+  // DER orders by its members, so attributes that encode alike meet and the
+  // rest fall out as attributes only one RDN holds.
+  struct nc_dn_attr nm, base, nm_only, base_only;
+  OPENSSL_memset(&nm_only, 0, sizeof(nm_only));
+  OPENSSL_memset(&base_only, 0, sizeof(base_only));
+  int have_nm = 0, have_base = 0;
+  size_t nm_only_count = 0, base_only_count = 0, unfoldable_count = 0;
+  for (;;) {
+    if (!have_nm && CBS_len(&nm_rdn) != 0) {
+      if (!nc_dn_next_attr(&nm_rdn, &nm)) {
+        return nc_rdn_unknown;
+      }
+      have_nm = 1;
+    }
+    if (!have_base && CBS_len(&base_rdn) != 0) {
+      if (!nc_dn_next_attr(&base_rdn, &base)) {
+        return nc_rdn_unknown;
+      }
+      have_base = 1;
+    }
+    if (!have_nm && !have_base) {
+      break;
+    }
+    // An attribute the other RDN has run out of sorts as the lesser of the two.
+    int cmp = !have_nm ? 1 : (!have_base ? -1 : nc_dn_cmp_attr(&nm, &base));
+    if (cmp == 0) {
+      have_nm = 0;
+      have_base = 0;
+      continue;
+    }
+    const struct nc_dn_attr *only = cmp < 0 ? &nm : &base;
+    if (cmp < 0) {
+      nm_only = nm;
+      nm_only_count++;
+      have_nm = 0;
+      if (nm_only_count > base_attrs_bound) {
+        // The name's RDN holds more attributes than the constraint's, so no
+        // pairing of their values can encode equal.
+        return nc_rdn_differs;
+      }
+    } else {
+      base_only = base;
+      base_only_count++;
+      have_base = 0;
+    }
+    if (only->tag != CBS_ASN1_UTF8STRING) {
+      unfoldable_count++;
+    }
+  }
+
+  if (nm_only_count != base_only_count) {
+    // The RDNs hold different numbers of attributes, so no pairing of their
+    // values can encode equal.
+    return nc_rdn_differs;
+  }
+  // Each attribute only one RDN holds must pair off with one only the other
+  // holds, and such a pair can encode equal only where folding left one of
+  // their two tags alone. One unfoldable value cannot cover two pairs.
+  if (unfoldable_count < nm_only_count) {
+    return nc_rdn_differs;
+  }
+  if (nm_only_count == 1 &&
+      (!CBS_mem_equal(&nm_only.type, CBS_data(&base_only.type),
+                      CBS_len(&base_only.type)) ||
+       nm_only.tag == base_only.tag)) {
+    // The one pairing left needs a shared attribute type and tags folding has
+    // left apart.
+    return nc_rdn_differs;
+  }
+  return nc_rdn_unknown;
+}
+
+// nc_dn_may_match returns one if |base| may still be a prefix of |nm| though
+// their canonical encodings say otherwise.
+static int nc_dn_may_match(const X509_NAME *nm, const X509_NAME *base) {
+  CBS nm_canon, base_canon;
+  CBS_init(&nm_canon, nm->canon_enc, nm->canon_enclen);
+  CBS_init(&base_canon, base->canon_enc, base->canon_enclen);
+  int unknown = 0;
+  while (CBS_len(&base_canon) != 0) {
+    if (CBS_len(&nm_canon) == 0) {
+      // |nm| holds fewer RDNs than the constraint, so no value in it can
+      // bring |nm| inside the subtree.
+      return 0;
+    }
+    CBS nm_rdn, base_rdn;
+    if (!CBS_get_asn1(&nm_canon, &nm_rdn, CBS_ASN1_SET) ||
+        !CBS_get_asn1(&base_canon, &base_rdn, CBS_ASN1_SET)) {
+      return 1;
+    }
+    enum nc_rdn_result result = nc_dn_compare_rdn(nm_rdn, base_rdn);
+    if (result == nc_rdn_differs) {
+      return 0;
+    }
+    if (result == nc_rdn_unknown) {
+      unknown = 1;
+    }
+  }
+  return unknown;
+}
+
 // directoryName name constraint matching. The canonical encoding of
 // X509_NAME makes this comparison easy. It is matched if the subtree is a
 // subset of the name.
 
-static int nc_dn(X509_NAME *nm, X509_NAME *base) {
+static int nc_dn(X509_NAME *nm, X509_NAME *base, int excluding) {
   // Ensure canonical encodings are up to date.
   if (nm->modified && i2d_X509_NAME(nm, NULL) < 0) {
     return X509_V_ERR_OUT_OF_MEM;
@@ -504,13 +682,18 @@ static int nc_dn(X509_NAME *nm, X509_NAME *base) {
   if (base->modified && i2d_X509_NAME(base, NULL) < 0) {
     return X509_V_ERR_OUT_OF_MEM;
   }
-  if (base->canon_enclen > nm->canon_enclen) {
-    return X509_V_ERR_PERMITTED_VIOLATION;
+  if (base->canon_enclen <= nm->canon_enclen &&
+      OPENSSL_memcmp(base->canon_enc, nm->canon_enc, base->canon_enclen) == 0) {
+    return X509_V_OK;
   }
-  if (OPENSSL_memcmp(base->canon_enc, nm->canon_enc, base->canon_enclen)) {
-    return X509_V_ERR_PERMITTED_VIOLATION;
+  // An excluded subtree must fail closed where the comparison above cannot be
+  // trusted. Attribute values are an ANY DEFINED BY type, so either name may
+  // carry a value canonicalization does not fold, and the comparison would then
+  // miss a name that renders inside the excluded subtree.
+  if (excluding && nc_dn_may_match(nm, base)) {
+    return X509_V_ERR_EXCLUDED_VIOLATION;
   }
-  return X509_V_OK;
+  return X509_V_ERR_PERMITTED_VIOLATION;
 }
 
 static int starts_with(const CBS *cbs, uint8_t c) {
@@ -636,19 +819,30 @@ static int is_valid_rfc822_local_part(const CBS *cbs) {
   return 1;
 }
 
-// Returns 1 if |cbs| contains only characters valid in a DNS domain label
-// per RFC 1034 Sec.3.5 (alphanumeric, hyphen, dot).
+// Returns 1 if |cbs| is a DNS domain name per RFC 1034 Sec.3.5, as relaxed by
+// RFC 1123 Sec.2.1: one or more labels separated by '.', each 1 to 63
+// alphanumerics and hyphens, beginning and ending with an alphanumeric.
 static int is_valid_rfc822_domain(const CBS *cbs) {
-  if (CBS_len(cbs) == 0) {
-    return 0;
-  }
-  for (size_t i = 0; i < CBS_len(cbs); i++) {
-    uint8_t c = CBS_data(cbs)[i];
-    if (!(OPENSSL_isalnum(c) || c == '-' || c == '.')) {
+  const uint8_t *data = CBS_data(cbs);
+  size_t len = CBS_len(cbs);
+  size_t label_len = 0;
+  for (size_t i = 0; i < len; i++) {
+    uint8_t c = data[i];
+    if (c == '.') {
+      // Reject empty labels and labels ending in a hyphen.
+      if (label_len == 0 || data[i - 1] == '-') {
+        return 0;
+      }
+      label_len = 0;
+    } else if (OPENSSL_isalnum(c) || (c == '-' && label_len > 0)) {
+      if (++label_len > 63) {
+        return 0;
+      }
+    } else {
       return 0;
     }
   }
-  return 1;
+  return label_len > 0 && data[len - 1] != '-';
 }
 
 static int nc_email(const ASN1_IA5STRING *eml, const ASN1_IA5STRING *base,
@@ -669,6 +863,14 @@ static int nc_email(const ASN1_IA5STRING *eml, const ASN1_IA5STRING *base,
   CBS unused;
   if (CBS_get_until_first(&eml_cbs, &unused, '@')) {
     return X509_V_ERR_UNSUPPORTED_NAME_SYNTAX;
+  }
+
+  // Normalize absolute domain names by removing the trailing dot, if any, so
+  // that "foo@example.com." cannot evade an excluded "example.com". This
+  // matches the normalization in nc_dns() and nc_uri().
+  if (ends_with_byte(&eml_domain, '.')) {
+    uint8_t dot = 0;
+    CBS_get_last_u8(&eml_domain, &dot);
   }
 
   // Reject subject emails with characters outside RFC 5321 atext in the
@@ -694,6 +896,10 @@ static int nc_email(const ASN1_IA5STRING *eml, const ASN1_IA5STRING *base,
     if (CBS_get_until_first(&base_cbs, &unused, '@')) {
       return X509_V_ERR_UNSUPPORTED_NAME_SYNTAX;
     }
+    if (ends_with_byte(&base_domain, '.')) {
+      uint8_t dot = 0;
+      CBS_get_last_u8(&base_domain, &dot);
+    }
     if (!is_valid_rfc822_local_part(&base_local) ||
         !is_valid_rfc822_domain(&base_domain)) {
       return X509_V_ERR_UNSUPPORTED_NAME_SYNTAX;
@@ -715,7 +921,16 @@ static int nc_email(const ASN1_IA5STRING *eml, const ASN1_IA5STRING *base,
     return X509_V_OK;
   }
 
-  if (!is_valid_rfc822_domain(&base_cbs)) {
+  if (ends_with_byte(&base_cbs, '.')) {
+    uint8_t dot = 0;
+    CBS_get_last_u8(&base_cbs, &dot);
+  }
+  // A leading '.' is not part of the domain. It selects subdomains below.
+  CBS base_domain = base_cbs;
+  if (starts_with(&base_domain, '.')) {
+    CBS_skip(&base_domain, 1);
+  }
+  if (!is_valid_rfc822_domain(&base_domain)) {
     return X509_V_ERR_UNSUPPORTED_NAME_SYNTAX;
   }
 

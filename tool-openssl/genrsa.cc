@@ -96,18 +96,15 @@ static bssl::UniquePtr<BIO> CreateOutputBIO(const std::string &out_path) {
       return nullptr;
     }
   } else {
-    SetUmaskForPrivateKey();
-    bio.reset(BIO_new_file(out_path.c_str(), "wb"));
+    bio = NewPrivateFileBIO(out_path);
     if (!bio) {
-      fprintf(stderr, "Error: Could not open output file '%s'\n",
-              out_path.c_str());
       return nullptr;
     }
   }
   return bio;
 }
 
-bool genrsaTool(const args_list_t &args) {
+int genrsaTool(const args_list_t &args) {
   ordered_args::ordered_args_map_t parsed_args;
   args_list_t extra_args{};
   std::string out_path;
@@ -159,7 +156,7 @@ bool genrsaTool(const args_list_t &args) {
       goto err;
     }
     DisplayHelp(bio.get());
-    return true;  // Help display is a successful exit
+    return kToolExitSuccess;  // Help display is a successful exit
   }
 
   if (!passout_arg.empty()) {
@@ -205,9 +202,12 @@ bool genrsaTool(const args_list_t &args) {
   password = (!passout_arg.empty()) ? passout_arg.get().c_str() : NULL;
   password_len = (!passout_arg.empty()) ? static_cast<int>(passout_arg.get().length()) : 0;
 
-  if (!PEM_write_bio_PrivateKey(bio.get(), pkey.get(), cipher,
-                                (unsigned char*)password, password_len,
-                                NULL, NULL)) {
+  // Like OpenSSL 1.1.1, the version this tool reports, write the traditional
+  // PKCS#1 "RSA PRIVATE KEY" form, encrypted per RFC 1423 when a cipher is
+  // given. OpenSSL 3.0 and later write PKCS#8 unless given -traditional.
+  if (!PEM_write_bio_RSAPrivateKey(bio.get(), EVP_PKEY_get0_RSA(pkey.get()),
+                                   cipher, (unsigned char *)password,
+                                   password_len, NULL, NULL)) {
     goto err;
   }
 
@@ -216,12 +216,12 @@ bool genrsaTool(const args_list_t &args) {
     goto err;
   }
 
-  return true;
+  return kToolExitSuccess;
 
 err:
   ERR_print_errors_fp(stderr);
   if (bio) {
     BIO_flush(bio.get());
   }
-  return false;
+  return kToolExitFailure;
 }

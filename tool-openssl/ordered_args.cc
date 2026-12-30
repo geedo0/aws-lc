@@ -37,20 +37,22 @@ bool ParseOrderedKeyValueArguments(ordered_args_map_t &out_args,
 
     if (templ == nullptr) {
       if (::IsFlag(arg)) {
-        fprintf(stderr, "Unknown flag: %s\n", arg.c_str());
+        // Print only the name of a -name=value argument, since the value may
+        // be a key or password.
+        const size_t equals = arg.find('=');
+        if (equals == std::string::npos) {
+          fprintf(stderr, "Unknown flag: %s\n", arg.c_str());
+        } else {
+          fprintf(stderr,
+                  "Unknown flag: %s (the -name=value form is not supported)\n",
+                  arg.substr(0, equals).c_str());
+        }
         return false;
       }
       extra_args.push_back(arg);
       continue;
     }
 
-    // Check for duplicate arguments - allowed for order preservation
-    // but warn about it when debugging
-#ifndef NDEBUG
-    if (templ->type != kDuplicateArgument && HasArgument(out_args, arg)) {
-      fprintf(stderr, "Warning: Duplicate argument: %s\n", arg.c_str());
-    }
-#endif
 
     if (templ->type == kBooleanArgument ||
         templ->type == kExclusiveBooleanArgument) {
@@ -164,4 +166,27 @@ bool GetExclusiveBoolArgument(std::string *out_arg, const argument_t *templates,
 
   return true;
 }
+
+void GetLastString(std::string *out, const std::string &arg_name,
+                   std::string default_value, const ordered_args_map_t &args) {
+  for (auto it = args.rbegin(); it != args.rend(); ++it) {
+    if (it->first == arg_name) {
+      *out = it->second;
+      return;
+    }
+  }
+  *out = std::move(default_value);
+}
+
+std::string GetLastOption(std::initializer_list<const char *> options,
+                          std::string default_option,
+                          const ordered_args_map_t &args) {
+  for (auto it = args.rbegin(); it != args.rend(); ++it) {
+    if (std::find(options.begin(), options.end(), it->first) != options.end()) {
+      return it->first;
+    }
+  }
+  return default_option;
+}
+
 }  // namespace ordered_args

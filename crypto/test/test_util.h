@@ -64,6 +64,10 @@ std::string EncodeHex(bssl::Span<const uint8_t> in);
 // |X509*|.
 bssl::UniquePtr<X509> CertFromPEM(const char *pem);
 
+// CertChainFromPEM parses every PEM-encoded certificate in the given,
+// NUL-terminated pem block, in order, and returns them as an STACK_OF(X509).
+bssl::UniquePtr<STACK_OF(X509)> CertChainFromPEM(const char *pem);
+
 // CertsToStack converts a vector of |X509*| to an OpenSSL STACK_OF(X509),
 // bumping the reference counts for each certificate in question.
 bssl::UniquePtr<STACK_OF(X509)> CertsToStack(const std::vector<X509 *> &certs);
@@ -172,6 +176,40 @@ void ExpectParse(T *(*d2i)(T **, const uint8_t **, long),
     uint32_t err = ERR_get_error();
     EXPECT_EQ(ERR_LIB_ASN1, ERR_GET_LIB(err));
     ERR_clear_error();
+  }
+}
+
+// ExpectTotalOrder checks that |cmp| gives a valid sort order. Each value
+// equals only itself. Swapping the arguments flips the sign. If x < y and
+// y < z, then x < z. |a| and |b| must hold the same distinct values in the same
+// order. Parse |a| and |b| separately. This forces |cmp| to compare contents
+// instead of pointers.
+template <typename T, typename Cmp>
+void ExpectTotalOrder(const std::vector<T> &a, const std::vector<T> &b,
+                      Cmp cmp) {
+  ASSERT_EQ(a.size(), b.size());
+  auto sign = [](int v) { return (v > 0) - (v < 0); };
+  for (size_t i = 0; i < a.size(); i++) {
+    SCOPED_TRACE(i);
+    for (size_t j = 0; j < a.size(); j++) {
+      SCOPED_TRACE(j);
+      int ij = cmp(a[i], b[j]);
+      if (i == j) {
+        EXPECT_EQ(ij, 0);
+      } else {
+        EXPECT_NE(ij, 0);
+      }
+      EXPECT_EQ(sign(ij), -sign(cmp(b[j], a[i])));
+      if (ij >= 0) {
+        continue;
+      }
+      for (size_t k = 0; k < a.size(); k++) {
+        if (cmp(b[j], a[k]) < 0) {
+          SCOPED_TRACE(k);
+          EXPECT_LT(cmp(a[i], b[k]), 0);
+        }
+      }
+    }
   }
 }
 

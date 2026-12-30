@@ -15,6 +15,14 @@ libssl is the portion of OpenSSL which supports TLS. AWS-LC does not have suppor
 
 **If you have a valid use case for any missing functionality or if anything is not clarified in our documentation, feel free to [cut an issue](https://github.com/aws/aws-lc/issues/new?assignees=&labels=&projects=&template=general-issue.md&title=) or create a PR to let us know.**
 
+Note on the opt-in `-DENABLE_CRYPTO_POLICIES` build (off by default): when AWS-LC
+seeds an `SSL_CTX` from the system `crypto-policies` OpenSSL back-end, the
+`@SECLEVEL=N` prefix of the `CipherString` directive is parsed and ignored
+because AWS-LC has no security levels. Only the remaining cipher list is applied,
+so the key-size and hash constraints implied by a security level are not
+enforced. See
+[configuration-differences.md](configuration-differences.md) for details.
+
 ### libssl No-ops
 
 <table border=0 cellspacing=0 cellpadding=0
@@ -342,6 +350,12 @@ Note: AWS-LC defines OPENSSL_NO_CRYPTO_MDEBUG by default.
 **When migrating to AWS-LC, it is important to understand the specific libcrypto components your application is reliant on from OpenSSL. For example, there may be underlying differences when consuming** **X509 certificate verification** **from AWS-LC.** <ins>**Migrators to AWS-LC are expected to understand their intended use cases and have tests surrounding functionality they are dependent on.**</ins> AWS-LC provides test coverage for functional and cryptographic correctness, along with compliance with standards like PKCS and X509. Different cryptographic libraries may implement some behavior by convention that is not standardized and thus is not guaranteed to work the same way in AWS-LC. Customers are responsible for writing their own tests to determine whether they are affected by these kinds of differences, and AWS-LC will publish a list of known differences in the future.
 
 **If you have a valid use case for any missing functionality or if anything is not clarified in our documentation, feel free to [cut an issue](https://github.com/aws/aws-lc/issues/new?assignees=&labels=&projects=&template=general-issue.md&title=) or create a PR to let us know.**
+
+### DNS name constraints and common names
+
+Under DNS name constraints, AWS-LC checks DNS-shaped leaf CNs that OpenSSL skips, including ones with boundary hyphens or a trailing dot (e.g. `a-.example.com`, `www.example.com.`), and rejects them with `X509_V_ERR_UNSUPPORTED_NAME_SYNTAX` if they contain whitespace, control characters, or non-ASCII bytes (e.g. `Example Co. Ltd.`).
+
+For compatibility, single-label CNs (`intranet`, `intranet.`), CNs containing a colon (`www.example.com:443`, `www.example.com:443.`) or other punctuation such as `!` (`www.example.com!`), and CNs with empty labels (`www..example.com`, `www.example.com..`) remain exempt from DNS name constraints. When CN fallback is used, these names can still match the requested hostname and pass certificate verification even when the CA permits only `example.net` or excludes all DNS names. The boundary-hyphen and trailing-dot fix does not remove these legacy exemptions.
 
 ### libcrypto No-ops
 
@@ -948,7 +962,7 @@ Note: AWS-LC defines OPENSSL_NO_CRYPTO_MDEBUG by default.
   </td>
  </tr>
  <tr>
-  <td rowspan=2>
+  <td rowspan=3>
   <p>
     <span>
         <a href="https://github.com/aws/aws-lc/blob/746d06505b3a3827cf61959ca0c3d87c3f21accc/include/openssl/cipher.h#L559-L573">
@@ -969,6 +983,14 @@ Note: AWS-LC defines OPENSSL_NO_CRYPTO_MDEBUG by default.
     </a>
     .
   </p>
+  </td>
+ </tr>
+ <tr>
+  <td>
+  <p><span>EVP_add_cipher</span></p>
+  </td>
+  <td>
+  <p><span>Does nothing. Returns one if the cipher is non-NULL and zero otherwise.</span></p>
   </td>
  </tr>
  <tr>

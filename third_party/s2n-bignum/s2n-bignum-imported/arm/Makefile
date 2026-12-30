@@ -107,6 +107,18 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             p256/p256_scalarmul_alt.o \
             p256/p256_scalarmulbase.o \
             p256/p256_scalarmulbase_alt.o \
+            p384/p384_jadd.o \
+            p384/p384_jadd_alt.o \
+            p384/p384_jdouble.o \
+            p384/p384_jdouble_alt.o \
+            p384/p384_jmixadd.o \
+            p384/p384_jmixadd_alt.o \
+            p384/p384_jscalarmul.o \
+            p384/p384_jscalarmul_alt.o \
+            p384/p384_jscalarmulbase.o \
+            p384/p384_jscalarmulbase_alt.o \
+            p384/p384_jscalarmuldouble_VARIABLE_TIME.o \
+            p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.o \
             p384/p384_montjadd.o \
             p384/p384_montjadd_alt.o \
             p384/p384_montjdouble.o \
@@ -115,6 +127,10 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             p384/p384_montjmixadd_alt.o \
             p384/p384_montjscalarmul.o \
             p384/p384_montjscalarmul_alt.o \
+            p384/p384_montjscalarmulbase.o \
+            p384/p384_montjscalarmulbase_alt.o \
+            p384/p384_montjscalarmuldouble_VARIABLE_TIME.o \
+            p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.o \
             p521/p521_jadd.o \
             p521/p521_jadd_alt.o \
             p521/p521_jdouble.o \
@@ -252,6 +268,22 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              generic/word_negmodinv.o \
              generic/word_popcount.o \
              generic/word_recip.o \
+             mldsa/mldsa_caddq.o \
+             mldsa/mldsa_chknorm.o \
+             mldsa/mldsa_decompose_32.o \
+             mldsa/mldsa_decompose_88.o \
+             mldsa/mldsa_intt.o \
+             mldsa/mldsa_pointwise_acc_l4.o \
+             mldsa/mldsa_pointwise_acc_l5.o \
+             mldsa/mldsa_pointwise_acc_l7.o \
+             mldsa/mldsa_ntt.o \
+             mldsa/mldsa_pointwise.o \
+             mldsa/mldsa_poly_use_hint_32.o \
+             mldsa/mldsa_poly_use_hint_88.o \
+             mldsa/mldsa_polyz_unpack_17.o \
+             mldsa/mldsa_polyz_unpack_19.o \
+             mldsa/mldsa_rej_uniform_eta2_VARIABLE_TIME.o \
+             mldsa/mldsa_rej_uniform_eta4_VARIABLE_TIME.o \
              mlkem/mlkem_basemul_k2.o \
              mlkem/mlkem_basemul_k3.o \
              mlkem/mlkem_basemul_k4.o \
@@ -262,6 +294,7 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              mlkem/mlkem_tobytes.o \
              mlkem/mlkem_tomont.o \
              mlkem/mlkem_rej_uniform_VARIABLE_TIME.o \
+             mldsa/mldsa_rej_uniform_VARIABLE_TIME.o \
              p256/bignum_add_p256.o \
              p256/bignum_bigendian_4.o \
              p256/bignum_cmul_p256.o \
@@ -305,10 +338,14 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              p384/bignum_montmul_p384_alt.o \
              p384/bignum_montsqr_p384.o \
              p384/bignum_montsqr_p384_alt.o \
+             p384/bignum_mul_p384.o \
+             p384/bignum_mul_p384_alt.o \
              p384/bignum_mux_6.o \
              p384/bignum_neg_p384.o \
              p384/bignum_nonzero_6.o \
              p384/bignum_optneg_p384.o \
+             p384/bignum_sqr_p384.o \
+             p384/bignum_sqr_p384_alt.o \
              p384/bignum_sub_p384.o \
              p384/bignum_tomont_p384.o \
              p384/bignum_triple_p384.o \
@@ -342,7 +379,9 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              secp256k1/bignum_demont_p256k1.o \
              secp256k1/bignum_double_p256k1.o \
              secp256k1/bignum_half_p256k1.o \
+             secp256k1/bignum_mod_n256k1.o \
              secp256k1/bignum_mod_n256k1_4.o \
+             secp256k1/bignum_mod_p256k1.o \
              secp256k1/bignum_mod_p256k1_4.o \
              secp256k1/bignum_montmul_p256k1.o \
              secp256k1/bignum_montmul_p256k1_alt.o \
@@ -404,13 +443,25 @@ UNOPT_OBJ = p256/unopt/bignum_montmul_p256_base.o \
             fastmul/unopt/bignum_mul_8_16_base.o \
             fastmul/unopt/bignum_sqr_8_16_base.o
 
-OBJ = $(POINT_OBJ) $(BIGNUM_OBJ)
+AES_XTS_OBJ = aes-xts/aes_xts_decrypt.o \
+              aes-xts/aes_xts_encrypt.o
+
+AES_GCM_OBJ = aes_gcm/aes128_gcm_dec.o \
+              aes_gcm/aes128_gcm_dec_alt.o \
+              aes_gcm/aes128_gcm_enc.o \
+              aes_gcm/aes128_gcm_enc_alt.o \
+              aes_gcm/aes256_gcm_dec.o \
+              aes_gcm/aes256_gcm_dec_alt.o \
+              aes_gcm/aes256_gcm_enc.o \
+              aes_gcm/aes256_gcm_enc_alt.o
+
+OBJ = $(POINT_OBJ) $(BIGNUM_OBJ) $(AES_XTS_OBJ) $(AES_GCM_OBJ)
 
 # Tutorial assembly files
 
 TUTORIAL_PROOFS = $(wildcard tutorial/*.ml)
 
-TUTORIAL_OBJ = $(filter-out tutorial/safety.o, $(TUTORIAL_PROOFS:.ml=.o)) \
+TUTORIAL_OBJ = $(filter-out tutorial/aes_encrypt_decrypt.o tutorial/safety.o, $(TUTORIAL_PROOFS:.ml=.o)) \
     curve25519/bignum_mod_n25519.o p256/bignum_mux_4.o \
     tutorial/rel_loop2.o \
     tutorial/rel_simp2.o tutorial/rel_veceq2.o tutorial/rel_equivtac2.o \
@@ -421,9 +472,9 @@ TUTORIAL_OBJ = $(filter-out tutorial/safety.o, $(TUTORIAL_PROOFS:.ml=.o)) \
 # x18 should not be used for Apple platforms. Check this using grep.
 
 %.o : %.S
-	cat $< | $(PREPROCESS) | $(SPLIT) | grep -v -E '^\s+\.(quad|hword)\s+(0x|-)?[0-9a-f]+$$' | $(ASSEMBLE) -o $@ -
+	cat $< | $(PREPROCESS) | $(SPLIT) | grep -v -E '^\s+.quad\s+0x[0-9a-f]+$$' | $(ASSEMBLE) -march=armv8-a+crypto -o $@ -
 	$(OBJDUMP) $@ | ( ( ! grep --ignore-case -E 'w18|[^0]x18' ) || ( rm $@ ; exit 1 ) )
-	cat $< | $(PREPROCESS) | $(SPLIT) | $(ASSEMBLE) -o $@ -
+	cat $< | $(PREPROCESS) | $(SPLIT) | $(ASSEMBLE) -march=armv8-a+crypto -o $@ -
 
 libs2nbignum.a: $(OBJ) ; ar -rc libs2nbignum.a $(OBJ)
 
@@ -458,7 +509,7 @@ TUTORIAL_PROOF_LOGS = $(TUTORIAL_PROOFS:.ml=.correct)
 
 # Build precompiled native binaries of HOL Light proofs
 
-proofs/simulator.native: proofs/simulator.ml $(BASE_ML) proofs/simulator_iclasses.ml ; ../tools/build-proof.sh proofs/simulator.ml "$(HOLLIGHT)" "$@"
+proofs/simulator.native: proofs/simulator.ml ../common/cosim.ml ../common/sematest.ml $(BASE_ML) proofs/simulator_iclasses.ml ; ../tools/build-proof.sh proofs/simulator.ml "$(HOLLIGHT)" "$@"
 
 # For constant-time property and memory safety, collect input/output/temporary
 # buffers from function signatures in s2n-bignum.h .
@@ -473,6 +524,12 @@ proofs/subroutine_signatures.ml: ../include/s2n-bignum.h ; cd .. && python3 tool
 %.correct: %.native ; ../tools/run-proof.sh "$<" "$@"
 
 # Cases where a proof uses other proofs for lemmas and/or subroutines
+
+# The four P-384 signed-comb fixed-base proofs share the proofs in
+# arm/proofs/utils/p384_scalarmulbase_common.ml, which loads the comb
+# mathematics in common/p384_signed_comb.ml.
+P384_SCALARMULBASE_PROOF_UTILS = proofs/utils/p384_scalarmulbase_common.ml \
+                                 ../common/p384_signed_comb.ml
 
 p256/bignum_montmul_p256.native: p256/unopt/bignum_montmul_p256_base.o
 p384/bignum_montmul_p384.native: p384/unopt/bignum_montmul_p384_base.o
@@ -506,12 +563,50 @@ p256/p256_scalarmul.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.
 p256/p256_scalarmul_alt.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native p256/p256_montjmixadd_alt.native
 p256/p256_scalarmulbase.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjmixadd.native
 p256/p256_scalarmulbase_alt.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjmixadd_alt.native
+p384/p384_jadd.native: p384/bignum_sqr_p384.native p384/bignum_mul_p384.native
+p384/p384_jadd_alt.native: p384/bignum_sqr_p384_alt.native p384/bignum_mul_p384_alt.native
+p384/p384_jdouble.native: p384/bignum_sqr_p384.native p384/bignum_mul_p384.native
+p384/p384_jdouble_alt.native: p384/bignum_sqr_p384_alt.native p384/bignum_mul_p384_alt.native
+p384/p384_jmixadd.native: p384/bignum_sqr_p384.native p384/bignum_mul_p384.native
+p384/p384_jmixadd_alt.native: p384/bignum_sqr_p384_alt.native p384/bignum_mul_p384_alt.native
+p384/p384_jscalarmul.native: \
+    p384/p384_jadd.native p384/p384_jdouble.native p384/p384_jmixadd.native \
+    p384/bignum_inv_p384.native p384/bignum_mul_p384.native
+p384/p384_jscalarmul_alt.native: \
+    p384/p384_jadd_alt.native p384/p384_jdouble_alt.native p384/p384_jmixadd_alt.native \
+    p384/bignum_inv_p384.native p384/bignum_mul_p384_alt.native
+p384/p384_jscalarmulbase.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
+    p384/p384_jdouble.native
+p384/p384_jscalarmulbase_alt.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
+    p384/p384_jdouble_alt.native
+p384/p384_jscalarmuldouble_VARIABLE_TIME.native: \
+    p384/p384_jadd.native p384/p384_jdouble.native p384/p384_jmixadd.native \
+    p384/bignum_inv_p384.native p384/bignum_mul_p384.native
+p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.native: \
+    p384/p384_jadd_alt.native p384/p384_jdouble_alt.native p384/p384_jmixadd_alt.native \
+    p384/bignum_inv_p384.native p384/bignum_mul_p384_alt.native
 p384/p384_montjadd.native: p384/unopt/p384_montjadd.o p384/bignum_montsqr_p384.native p384/bignum_montmul_p384.native p384/bignum_sub_p384.native
+p384/p384_montjadd_alt.native: p384/bignum_montsqr_p384_alt.native p384/bignum_montmul_p384_alt.native
 p384/p384_montjdouble.native: p384/unopt/p384_montjdouble.o p384/bignum_montsqr_p384.native p384/bignum_montmul_p384.native p384/bignum_sub_p384.native p384/bignum_add_p384.native
+p384/p384_montjdouble_alt.native: p384/bignum_montsqr_p384_alt.native p384/bignum_montmul_p384_alt.native
+p384/p384_montjmixadd_alt.native: p384/bignum_montsqr_p384_alt.native p384/bignum_montmul_p384_alt.native
 p384/p384_montjscalarmul.native: \
-    p384/p384_montjadd.native p384/p384_montjdouble.native \
+    p384/p384_montjadd.native p384/p384_montjdouble.native p384/p384_montjmixadd.native \
+    p384/bignum_montinv_p384.native p384/bignum_montmul_p384.native \
     p384/bignum_sub_p384.native p384/bignum_add_p384.native
-p384/p384_montjscalarmul_alt.native: p384/p384_montjadd_alt.native p384/p384_montjdouble_alt.native
+p384/p384_montjscalarmul_alt.native: \
+    p384/p384_montjadd_alt.native p384/p384_montjdouble_alt.native p384/p384_montjmixadd_alt.native \
+    p384/bignum_montinv_p384.native p384/bignum_montmul_p384_alt.native
+p384/p384_montjscalarmulbase.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
+    p384/p384_montjdouble.native
+p384/p384_montjscalarmulbase_alt.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
+    p384/p384_montjdouble_alt.native
+p384/p384_montjscalarmuldouble_VARIABLE_TIME.native: \
+    p384/p384_montjadd.native p384/p384_montjdouble.native p384/p384_montjmixadd.native \
+    p384/bignum_montinv_p384.native p384/bignum_montmul_p384.native
+p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
+    p384/p384_montjadd_alt.native p384/p384_montjdouble_alt.native p384/p384_montjmixadd_alt.native \
+    p384/bignum_montinv_p384.native p384/bignum_montmul_p384_alt.native
 p521/p521_jadd.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jdouble.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jscalarmul.native: p521/bignum_mod_n521_9.native p521/p521_jadd.native p521/p521_jdouble.native
@@ -519,12 +614,92 @@ p521/p521_jscalarmul_alt.native: p521/bignum_mod_n521_9.native
 sm2/sm2_montjscalarmul.native: sm2/sm2_montjadd.native sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmul_alt.native: sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native
 
+# The P-384 double scalar multiplications share the proofs in
+# arm/proofs/utils/p384_scalarmuldouble_common.ml and
+# common/p384_scalarmuldouble.ml, which loads common/p384_signed_comb.ml.
+P384_DMUL_UTILS = proofs/utils/p384_scalarmuldouble_common.ml \
+                  ../common/p384_scalarmuldouble.ml ../common/p384_signed_comb.ml
+p384/p384_jscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
+p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
+p384/p384_montjscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
+p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
+
 # Tutorial
 
 # safety tutorial does not have safety.o and uses existing ones
 tutorial/safety.native: tutorial/safety.ml proofs/bignum_mux_4.ml \
                         curve25519/bignum_mod_n25519.o ; \
   ../tools/build-proof.sh "$<" "$(HOLLIGHT)" "$@"
+
+# The AES-GCM proofs share the specification and lemmas in
+# arm/proofs/utils/aes_gcm_{spec,common}.ml, which load the GHASH, POLYVAL,
+# AES and GCM theories in common/.
+AES_GCM_SPEC = ../common/aes.ml ../common/fips197.ml ../common/fips197_lane_order.ml \
+               ../common/gcm.ml \
+               ../common/ghash.ml ../common/ghash_nist_defs.ml \
+               ../common/ghash_nist_bridge.ml ../common/karatsuba_pmul.ml \
+               ../common/polyval.ml ../common/polyval_ghash.ml
+AES_GCM_PROOF_UTILS = proofs/utils/aes_gcm_spec.ml proofs/utils/aes_gcm_common.ml \
+                      proofs/consttime.ml ../common/consttime.ml $(AES_GCM_SPEC)
+aes_gcm/aes128_gcm_dec.native: $(AES_GCM_PROOF_UTILS)
+aes_gcm/aes128_gcm_dec_alt.native: $(AES_GCM_PROOF_UTILS)
+aes_gcm/aes128_gcm_enc.native: $(AES_GCM_PROOF_UTILS)
+aes_gcm/aes128_gcm_enc_alt.native: $(AES_GCM_PROOF_UTILS)
+aes_gcm/aes256_gcm_dec.native: $(AES_GCM_PROOF_UTILS)
+aes_gcm/aes256_gcm_dec_alt.native: $(AES_GCM_PROOF_UTILS)
+aes_gcm/aes256_gcm_enc.native: $(AES_GCM_PROOF_UTILS)
+aes_gcm/aes256_gcm_enc_alt.native: $(AES_GCM_PROOF_UTILS)
+# The two 8-way decrypt proofs also share arm/proofs/utils/aes_gcm_dec_alt_common.ml,
+# which loads the AES-XTS byte-list utilities and the lane-order AES specification.
+AES_GCM_DEC_ALT_UTILS = proofs/utils/aes_gcm_dec_alt_common.ml \
+                        proofs/utils/aes_encrypt_spec.ml proofs/utils/aes_decrypt_spec.ml \
+                        proofs/utils/aes_xts_common.ml proofs/utils/aes_xts_common_spec.ml \
+                        proofs/utils/aes_xts_encrypt_spec.ml proofs/utils/aes_xts_decrypt_spec.ml \
+                        ../common/fips197_bridge.ml
+aes_gcm/aes128_gcm_dec_alt.native: $(AES_GCM_DEC_ALT_UTILS)
+aes_gcm/aes256_gcm_dec_alt.native: $(AES_GCM_DEC_ALT_UTILS)
+
+# The AES-XTS proofs share the specification and lemmas in arm/proofs/utils/,
+# stated over the FIPS 197 cipher and inverse cipher of common/fips197.ml.
+AES_XTS_PROOF_UTILS = proofs/utils/aes_xts_common.ml proofs/utils/aes_xts_safety.ml \
+                      proofs/utils/aes_xts_common_spec.ml \
+                      proofs/utils/aes_xts_encrypt_spec.ml proofs/utils/aes_xts_decrypt_spec.ml \
+                      proofs/utils/aes_encrypt_spec.ml proofs/utils/aes_decrypt_spec.ml \
+                      ../common/aes.ml ../common/fips197.ml ../common/fips197_lane_order.ml \
+                      ../common/fips197_bridge.ml \
+                      proofs/consttime.ml ../common/consttime.ml
+aes-xts/aes_xts_encrypt.native: $(AES_XTS_PROOF_UTILS)
+aes-xts/aes_xts_decrypt.native: $(AES_XTS_PROOF_UTILS)
+# The two 8-way encrypt proofs are one proof for both key sizes,
+# arm/proofs/utils/aes_gcm_enc_alt_proof.ml, on the layer in
+# arm/proofs/utils/aes_gcm_enc_alt_common.ml.
+AES_GCM_ENC_ALT_UTILS = proofs/utils/aes_gcm_enc_alt_common.ml \
+                        proofs/utils/aes_gcm_enc_alt_proof.ml
+aes_gcm/aes128_gcm_enc_alt.native: $(AES_GCM_ENC_ALT_UTILS)
+aes_gcm/aes256_gcm_enc_alt.native: $(AES_GCM_ENC_ALT_UTILS)
+
+# Checks of the AES-GCM specification files that no proof
+# depends on, run once here rather than at every load by the AES-GCM proofs.
+SPEC_CHECK_PROOFS = proofs/aes_gcm_spec_checks.ml proofs/aes_xts_spec_checks.ml
+proofs/aes_gcm_spec_checks.native: proofs/aes_gcm_spec_checks.ml $(BASE_ML) \
+                                   $(AES_GCM_PROOF_UTILS) ../common/gf128_irreducible.ml \
+                                   ../common/fips197_kats.ml ../common/gcm_kats.ml ; \
+  ../tools/build-proof.sh "$<" "$(HOLLIGHT)" "$@"
+proofs/aes_xts_spec_checks.native: proofs/aes_xts_spec_checks.ml $(BASE_ML) \
+                                   $(AES_XTS_PROOF_UTILS) ../common/fips197_kats.ml \
+                                   ../common/fips197_inverse_kats.ml \
+                                   ../common/fips197_inverse.ml ; \
+  ../tools/build-proof.sh "$<" "$(HOLLIGHT)" "$@"
+
+# aes_encrypt_decrypt tutorial concatenates proofs for both aes_encrypt.S and aes_decrypt.S,
+# over the AES specifications in arm/proofs/utils/aes_{en,de}crypt_spec.ml.
+tutorial/aes_encrypt_decrypt.native: tutorial/aes_encrypt_decrypt.ml \
+                                     tutorial/aes_encrypt.o tutorial/aes_decrypt.o \
+                                     proofs/utils/aes_encrypt_spec.ml proofs/utils/aes_decrypt_spec.ml \
+                                     ../common/aes.ml ../common/fips197.ml ../common/fips197_lane_order.ml \
+                                     ../common/fips197_bridge.ml ; \
+  ../tools/build-proof.sh "$<" "$(HOLLIGHT)" "$@"
+
 # other tutorials have their .o files
 .SECONDEXPANSION:
 tutorial/%.native: tutorial/%.ml tutorial/%.o ; ../tools/build-proof.sh "$<" "$(HOLLIGHT)" "$@"
@@ -539,12 +714,11 @@ tutorial/rel_reordertac.native: tutorial/rel_reordertac2.o
 
 unopt: $(UNOPT_OBJ)
 
-build_proofs: $(UNOPT_OBJ) $(PROOF_BINS)
-# Conservatively check that there is no redefinition of "check_axioms"
-# '-I' excludes binary files (*.native).
-	! grep -RI "check_axioms" . ../common/ --exclude="Makefile"
+# check-axioms is defined in ../tools/proof_batch/proofs.mk.
+build_proofs: check-axioms $(UNOPT_OBJ) $(PROOF_BINS) $(SPEC_CHECK_PROOFS:.ml=.native);
 build_tutorial: $(TUTORIAL_OBJ) $(TUTORIAL_PROOF_BINS);
-run_proofs: build_proofs $(PROOF_LOGS);
+ALL_PROOF_LOGS = $(PROOF_LOGS) $(SPEC_CHECK_PROOFS:.ml=.correct)
+run_proofs: build_proofs $(ALL_PROOF_LOGS);
 
 proofs: run_proofs ; ../tools/count-proofs.sh .
 tutorial: build_tutorial $(TUTORIAL_PROOF_LOGS);
@@ -557,3 +731,5 @@ FORCE: ;
 NUM_CORES_FOR_SEMATEST = $(shell getconf _NPROCESSORS_ONLN)
 sematest: FORCE $(OBJ) proofs/simulator_iclasses.ml proofs/simulator.native
 	../tools/run-sematest.sh arm $(NUM_CORES_FOR_SEMATEST)
+
+include ../tools/proof_batch/proofs.mk
