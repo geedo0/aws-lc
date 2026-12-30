@@ -39,6 +39,7 @@ $ openssl list -digest-algorithms -provider awslc
 |---|---|
 | HKDF | `HKDF`, `TLS13-KDF` |
 | TLS PRF | `TLS1-PRF` |
+| PBKDF2 | `PBKDF2` |
 
 ## Key Exchanges (`OSSL_OP_KEYEXCH`)
 

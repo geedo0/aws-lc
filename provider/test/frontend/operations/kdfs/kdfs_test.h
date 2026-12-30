@@ -63,6 +63,12 @@ class KdfParams {
     params_.push_back(OSSL_PARAM_construct_int(key, static_cast<int *>(data)));
     return *this;
   }
+  KdfParams &Uint64(const char *key, uint64_t value) {
+    void *data = Own(&value, sizeof(value));
+    params_.push_back(
+        OSSL_PARAM_construct_uint64(key, static_cast<uint64_t *>(data)));
+    return *this;
+  }
 
   // Valid until the next change.
   const OSSL_PARAM *get() {

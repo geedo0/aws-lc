@@ -131,7 +131,9 @@ static const OSSL_ALGORITHM awslc_prov_macs[] = {
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_TLS13_KDF, fips_property_definition,         \
                  tls13_kdf, "AWS-LC TLS13-KDF implementation")                 \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_TLS1_PRF, fips_property_definition,          \
-                 tls1_prf, "AWS-LC TLS1-PRF implementation")
+                 tls1_prf, "AWS-LC TLS1-PRF implementation")                   \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_PBKDF2, fips_property_definition,            \
+                 pbkdf2, "AWS-LC PBKDF2 implementation")
 
 static const OSSL_ALGORITHM awslc_prov_kdfs_fips[] = {
     AWSLC_PROV_KDFS(AWSLC_PROV_FIPS_PROPERTIES)

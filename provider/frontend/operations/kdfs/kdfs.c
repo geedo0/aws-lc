@@ -84,21 +84,31 @@ int awslc_prov_kdf_input_dup(const AWSLC_PROV_CTX *provctx,
          awslc_prov_kdf_input_extend(provctx, dst, src->data, src->len, NULL);
 }
 
-int awslc_prov_kdf_input_set(const AWSLC_PROV_CTX *provctx,
-                             const OSSL_PARAM params[], const char *key,
-                             AWSLC_PROV_KDF_INPUT *input) {
+int awslc_prov_kdf_input_set_or_empty(const AWSLC_PROV_CTX *provctx,
+                                      const OSSL_PARAM params[],
+                                      const char *key,
+                                      AWSLC_PROV_KDF_INPUT *input) {
   const OSSL_PARAM *p = OSSL_PARAM_locate_const(params, key);
 
   if (p == NULL) {
     return 1;
   }
   awslc_prov_kdf_input_clear(input);
+  return awslc_prov_kdf_input_extend_param(provctx, input, p);
+}
+
+int awslc_prov_kdf_input_set(const AWSLC_PROV_CTX *provctx,
+                             const OSSL_PARAM params[], const char *key,
+                             AWSLC_PROV_KDF_INPUT *input) {
+  const OSSL_PARAM *p = OSSL_PARAM_locate_const(params, key);
+
   // OpenSSL reads NULL data as a missing value, even at zero length.
-  if (p->data == NULL) {
+  if (p != NULL && p->data == NULL) {
+    awslc_prov_kdf_input_clear(input);
     AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, key);
     return 0;
   }
-  return awslc_prov_kdf_input_extend_param(provctx, input, p);
+  return awslc_prov_kdf_input_set_or_empty(provctx, params, key, input);
 }
 
 int awslc_prov_kdf_input_append(const AWSLC_PROV_CTX *provctx,
