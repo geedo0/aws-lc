@@ -83,6 +83,15 @@ testable through EVP belongs in the frontend binary instead.
 ./build/provider/awslc_provider_backend_test
 ```
 
+`provider/test/consumer_test.sh` drives the `openssl` CLI with the provider preferred, including a TLS
+handshake for each key exchange, signature family, and TLS 1.2 record cipher. It fails if one of them
+fell back to the default provider, with two exceptions that it only checks for working: TLS 1.2 CBC
+records and the hybrid groups, which need key types that only the default provider has.
+
+```bash
+provider/test/consumer_test.sh /path/to/openssl-prefix build/provider
+```
+
 ## Using the provider
 
 ### Installing the module

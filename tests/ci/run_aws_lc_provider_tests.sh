@@ -2,12 +2,12 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0 OR ISC
 
-# Build the AWS-LC OpenSSL provider in its shipping configuration and run its
-# two unit suites. Linux only, deliberately: ENABLE_DIST_PKG and
-# ENABLE_SYMBOL_VERSIONING are a FATAL_ERROR on macOS and Windows, the linkage
-# checks below use Linux tooling, and without both a green run elsewhere would
-# claim more than it proved. Other platforms are for development; see
-# provider/README.md.
+# Build the AWS-LC OpenSSL provider in its shipping configuration, run its two
+# unit suites, and drive the openssl CLI with it. Linux only, deliberately:
+# ENABLE_DIST_PKG and ENABLE_SYMBOL_VERSIONING are a FATAL_ERROR on macOS and
+# Windows, the linkage checks below use Linux tooling, and without both a green
+# run elsewhere would claim more than it proved. Other platforms are for
+# development; see provider/README.md.
 #
 # The provider is off by default and needs OpenSSL's provider headers, which
 # AWS-LC's own tree does not carry, so this script builds the pinned OpenSSL from
@@ -193,9 +193,20 @@ for binary in "${TEST_BINARIES[@]}"; do
   "${binary}" || fail "$(basename "${binary}") reported failures"
 done
 
-banner "Provider build and unit tests passed"
+# --------------------------------------------------------------------------
+# 6. A consumer
+# --------------------------------------------------------------------------
+#
+# The suites call EVP. This runs the openssl CLI of the same install, libssl
+# included, under a configuration that prefers the provider.
+
+banner "consumer_test.sh"
+provider/test/consumer_test.sh "${OPENSSL_ROOT}" "${PROVIDER_DIR}"
+
+banner "Provider build and tests passed"
 
 # Say plainly what a green run here covers, so it is not mistaken for more.
-echo "Covered: the provider builds, loads, and its two unit suites pass, and its"
-echo "         AWS-LC references match their registered version nodes."
+echo "Covered: the provider builds, loads, and its two unit suites pass, its"
+echo "         AWS-LC references match their registered version nodes, and the"
+echo "         openssl CLI completes TLS handshakes with it."
 echo ""
