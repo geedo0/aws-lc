@@ -9,6 +9,7 @@
 
 #include "internal.h"
 #include "../../internal.h"
+#include "../service_indicator/internal.h"
 
 
 // kPrimes contains the first 1024 primes.
@@ -279,14 +280,17 @@ int BN_GENCB_call(BN_GENCB *callback, int event, int n) {
     return 1;
   }
 
+  int ret = 0;
+  uint64_t lock_state = 0, counter = 0;
+  FIPS_service_indicator_begin_callback(&lock_state, &counter);
   if (callback->type == BN_GENCB_NEW_STYLE) {
-    return callback->callback.new_style(event, n, callback);
+    ret = callback->callback.new_style(event, n, callback);
   } else if (callback->type == BN_GENCB_OLD_STYLE) {
     callback->callback.old_style(event, n, callback);
-    return 1;
-  } else {
-    return 0;
+    ret = 1;
   }
+  FIPS_service_indicator_end_callback(lock_state, counter);
+  return ret;
 }
 
 void *BN_GENCB_get_arg(const BN_GENCB *callback) { return callback->arg; }

@@ -2247,6 +2247,57 @@ TEST(ServiceIndicatorTest, RSAKeyGen) {
   }
 }
 
+static int approved_in_callback, unapproved_in_callback;
+
+static int UseServicesInCallback() {
+  uint8_t digest[SHA256_DIGEST_LENGTH];
+  FIPSStatus approved = AWSLC_NOT_APPROVED;
+  CALL_SERVICE_AND_CHECK_APPROVED(
+      approved, SHA256(kPlaintext, sizeof(kPlaintext), digest));
+  approved_in_callback += approved == AWSLC_APPROVED;
+  CALL_SERVICE_AND_CHECK_APPROVED(approved,
+                                  MD5(kPlaintext, sizeof(kPlaintext), digest));
+  unapproved_in_callback += approved == AWSLC_NOT_APPROVED;
+  return 1;
+}
+
+// A key generation callback may use other services. Each reports its own
+// status, and none changes the status of the key generation.
+TEST(ServiceIndicatorTest, RSAKeyGenCallback) {
+  FIPSStatus approved = AWSLC_NOT_APPROVED;
+
+  // |EVP_PKEY_keygen| and |RSA_generate_key_fips| both lock the indicator.
+  bssl::UniquePtr<EVP_PKEY_CTX> ctx(EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr));
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(EVP_PKEY_keygen_init(ctx.get()));
+  ASSERT_TRUE(EVP_PKEY_CTX_set_rsa_keygen_bits(ctx.get(), 2048));
+  EVP_PKEY_CTX_set_cb(ctx.get(),
+                      [](EVP_PKEY_CTX *) { return UseServicesInCallback(); });
+  approved_in_callback = unapproved_in_callback = 0;
+  EVP_PKEY *raw = nullptr;
+  CALL_SERVICE_AND_CHECK_APPROVED(
+      approved, ASSERT_TRUE(EVP_PKEY_keygen(ctx.get(), &raw)));
+  bssl::UniquePtr<EVP_PKEY> pkey(raw);
+  EXPECT_EQ(approved, AWSLC_APPROVED);
+  EXPECT_GT(approved_in_callback, 0);
+  EXPECT_EQ(approved_in_callback, unapproved_in_callback);
+
+  // |RSA_generate_key_ex| is not approved, and does not lock the indicator.
+  bssl::UniquePtr<RSA> rsa(RSA_new());
+  bssl::UniquePtr<BIGNUM> e(BN_new());
+  ASSERT_TRUE(rsa);
+  ASSERT_TRUE(e);
+  ASSERT_TRUE(BN_set_word(e.get(), RSA_F4));
+  BN_GENCB cb;
+  BN_GENCB_set(
+      &cb, [](int, int, BN_GENCB *) { return UseServicesInCallback(); },
+      nullptr);
+  CALL_SERVICE_AND_CHECK_APPROVED(
+      approved,
+      ASSERT_TRUE(RSA_generate_key_ex(rsa.get(), 2048, e.get(), &cb)));
+  EXPECT_EQ(approved, AWSLC_NOT_APPROVED);
+}
+
 struct RSATestVector {
   // key_size is the input rsa key size.
   const int key_size;

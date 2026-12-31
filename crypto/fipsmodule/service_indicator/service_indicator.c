@@ -134,6 +134,29 @@ void FIPS_service_indicator_unlock_state(void) {
   indicator->lock_state--;
 }
 
+void FIPS_service_indicator_begin_callback(uint64_t *out_lock_state,
+                                           uint64_t *out_counter) {
+  struct fips_service_indicator_state *indicator = service_indicator_get();
+  if (indicator == NULL) {
+    return;
+  }
+
+  *out_lock_state = indicator->lock_state;
+  *out_counter = indicator->counter;
+  indicator->lock_state = STATE_UNLOCKED;
+}
+
+void FIPS_service_indicator_end_callback(uint64_t lock_state,
+                                         uint64_t counter) {
+  struct fips_service_indicator_state *indicator = service_indicator_get();
+  if (indicator == NULL) {
+    return;
+  }
+
+  indicator->lock_state = lock_state;
+  indicator->counter = counter;
+}
+
 void AEAD_GCM_verify_service_indicator(const EVP_AEAD_CTX *ctx) {
   // We only have support for 128 bit and 256 bit keys for AES-GCM. AES-GCM is
   // approved only with an internal IV, see SP 800-38D Sec 8.2.2.
