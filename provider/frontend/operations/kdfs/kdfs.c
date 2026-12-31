@@ -30,7 +30,7 @@ static int awslc_prov_kdf_input_extend(const AWSLC_PROV_CTX *provctx,
   unsigned char *joined = NULL;
   AWSLC_PROV_CALL call;
 
-  if ((data == NULL && len != 0) || total < len) {
+  if (total < len) {
     AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, key);
     return 0;
   }
@@ -57,14 +57,11 @@ static int awslc_prov_kdf_input_extend(const AWSLC_PROV_CTX *provctx,
 static int awslc_prov_kdf_input_extend_param(const AWSLC_PROV_CTX *provctx,
                                              AWSLC_PROV_KDF_INPUT *input,
                                              const OSSL_PARAM *p) {
-  // OSSL_PARAM_get_octet_string_ptr also takes an OSSL_PARAM_OCTET_PTR, and
-  // crashes on one with NULL data.
-  if (p->data_type != OSSL_PARAM_OCTET_STRING) {
-    AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, p->key);
-    return 0;
-  }
-  return awslc_prov_kdf_input_extend(provctx, input, p->data, p->data_size,
-                                     p->key);
+  const unsigned char *data = NULL;
+  size_t len = 0;
+
+  return awslc_prov_param_get_octets(provctx, p, &data, &len) &&
+         awslc_prov_kdf_input_extend(provctx, input, data, len, p->key);
 }
 
 // Copies |src| into the unset |dst|.

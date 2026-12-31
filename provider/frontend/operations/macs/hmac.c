@@ -98,15 +98,14 @@ static void *awslc_prov_hmac_dupctx(void *vctx) {
   return copy;
 }
 
-// Reads the digest into |ctx| and the key into |*key| and |*keylen|, each left
-// alone when absent. OSSL_MAC_PARAM_PROPERTIES is ignored: the digests are
-// AWS-LC's, not fetched.
+// Reads the digest into |ctx|, which keeps its own when there is none, and the
+// key into |*key| and |*keylen|. |*key| is NULL when there is none.
+// OSSL_MAC_PARAM_PROPERTIES is ignored: the digests are AWS-LC's, not fetched.
 static int awslc_prov_hmac_read_params(AWSLC_PROV_HMAC_CTX *ctx,
                                        const OSSL_PARAM params[],
                                        const unsigned char **key,
                                        size_t *keylen) {
   const char *digest = ctx->digest;
-  const OSSL_PARAM *p = NULL;
 
   // libssl sets this to verify a received CBC record without
   // encrypt-then-MAC. Dropping it would yield the right MAC but leak the
@@ -127,20 +126,9 @@ static int awslc_prov_hmac_read_params(AWSLC_PROV_HMAC_CTX *ctx,
     ctx->key_set = 0;
   }
 
-  p = OSSL_PARAM_locate_const(params, OSSL_MAC_PARAM_KEY);
-  if (p == NULL) {
-    return 1;
-  }
-  if (p->data_type != OSSL_PARAM_OCTET_STRING ||
-      (p->data == NULL && p->data_size != 0)) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           OSSL_MAC_PARAM_KEY);
-    return 0;
-  }
-  // An empty key may arrive without data, but a NULL |*key| means no key.
-  *key = p->data == NULL ? (const unsigned char *)"" : p->data;
-  *keylen = p->data_size;
-  return 1;
+  return awslc_prov_param_get_octets(
+      ctx->provctx, OSSL_PARAM_locate_const(params, OSSL_MAC_PARAM_KEY), key,
+      keylen);
 }
 
 // AWS-LC would carry on under the previous digest after a change without a key.
