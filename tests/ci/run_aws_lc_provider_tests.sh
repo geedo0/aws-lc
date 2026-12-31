@@ -170,14 +170,12 @@ echo "${ldd_out}"
 
 grep -q 'libcrypto-awslc' <<< "${ldd_out}" \
   || fail "${MODULE} does not depend on libcrypto-awslc; ENABLE_DIST_PKG did not take effect"
-if grep -qE 'libcrypto\.so\.(3|1\.1)' <<< "${ldd_out}"; then
-  fail "${MODULE} links OpenSSL's libcrypto directly, which reintroduces the collision the provider is split to avoid"
-fi
-echo "OK: depends on AWS-LC's suffixed libcrypto and not on OpenSSL's"
+echo "OK: depends on AWS-LC's suffixed libcrypto"
 
-# Rejects frontend overlap with AWS-LC, then requires the final module's AWS-LC
-# imports to match the backend object inventory and crypto/libcrypto.txt,
-# version node included, so an unversioned build fails here.
+# The module depends on both libcryptos, so what matters is which one each import
+# is bound to. Rejects frontend overlap with AWS-LC, then requires the final
+# module's AWS-LC imports to match the backend object inventory and
+# crypto/libcrypto.txt, version node included, so an unversioned build fails here.
 run_cmake_custom_target awslc_provider_linkage_test
 
 # --------------------------------------------------------------------------

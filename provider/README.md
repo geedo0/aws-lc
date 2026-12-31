@@ -118,9 +118,11 @@ Check what the module resolves to:
 ```console
 $ ldd "${MODULES_DIR}/awslc.so" | grep crypto
 	libcrypto-awslc.so.1 => /path/to/aws-lc/build/install/lib64/libcrypto-awslc.so.1 (0x...)
+	libcrypto.so.3 => /path/to/openssl/install/lib64/libcrypto.so.3 (0x...)
 ```
 
-`libcrypto.so.3` there means the module is bound to OpenSSL rather than AWS-LC.
+It uses AWS-LC for cryptography and OpenSSL for its provider interface. Without `libcrypto-awslc.so.1`
+there, the cryptography is OpenSSL's.
 
 ### Activating it by config file
 

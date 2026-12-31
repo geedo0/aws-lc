@@ -132,21 +132,24 @@ set_target_properties(awslc_provider PROPERTIES
 
 # This explicitly links the AWS-LC crypto target from within this CMake project
 # rather than a system OpenSSL resolution.
-# The OSSL_PARAM_* and other core OpenSSL symbols the front side calls are left
-# undefined here and resolve at load time against whichever libcrypto dlopen'ed
-# the provider
 target_link_libraries(awslc_provider PRIVATE crypto)
 
 if(APPLE)
   # OpenSSL's module loader appends .dylib on macOS, while CMake normally gives
   # a MODULE library the .so suffix.
   set_target_properties(awslc_provider PROPERTIES SUFFIX ".dylib")
-  # ELF permits those undefined symbols by default; Mach-O rejects them unless
-  # told otherwise.
+  # Two libraries named libcrypto.dylib cannot be told apart here, so the OpenSSL
+  # symbols the front side calls stay undefined until the module is loaded.
   target_link_options(awslc_provider PRIVATE "-Wl,-undefined,dynamic_lookup")
 endif()
 
 if(UNIX AND NOT APPLE)
+  # OpenSSL's libcrypto, for the OSSL_PARAM_* functions the front side calls. The
+  # module must name it: Python, Ruby, and Perl load OpenSSL into a scope that
+  # only its own dependents can search. It follows AWS-LC on the link line so that
+  # AWS-LC supplies every name both export.
+  target_link_libraries(awslc_provider PRIVATE "${OPENSSL_CRYPTO_LIBRARY}")
+
   # AWS-LC registers thread-exit destructors, so it must stay mapped after
   # OpenSSL unloads the module.
   target_link_options(awslc_provider PRIVATE "-Wl,-z,nodelete")

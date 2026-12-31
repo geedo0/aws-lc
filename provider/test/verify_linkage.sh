@@ -4,8 +4,8 @@
 
 # Assert that frontend objects reference no name in AWS-LC's symbol registry,
 # backend registry matches are public and define the expected name/version
-# imports, and the final module contains exactly those imports and is marked
-# NODELETE.
+# imports, and the final module contains exactly those imports, takes its OpenSSL
+# imports from a library it depends on, and is marked NODELETE.
 
 set -euo pipefail
 
@@ -145,6 +145,17 @@ fi
 
 backend_count="$(awk 'END { print NR }' <<<"${expected_imports}")"
 echo "OK: ${backend_count} public backend imports match their AWS-LC registry versions"
+
+# An import with no version was not found in any library on the link line. Such a
+# module loads only where the application has put OpenSSL in the global scope, and
+# OpenSSL reports nothing when it does not.
+unbound_imports="$(awk '$1 ~ /^OSSL_/ && $2 !~ /^OPENSSL_/' <<<"${module_undefined}")"
+if [[ -n "${unbound_imports}" ]]; then
+  echo "FAILED: OpenSSL imports not bound to a library the module depends on:" >&2
+  awk '{ print "  " $1 }' <<<"${unbound_imports}" >&2
+  exit 1
+fi
+echo "OK: OpenSSL imports are bound to OpenSSL's libcrypto"
 
 # Unloading the module would otherwise unmap AWS-LC, whose destructors still run
 # when a thread that used it exits.
