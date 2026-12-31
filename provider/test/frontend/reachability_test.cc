@@ -47,6 +47,7 @@ constexpr ReachabilityCell kReachabilityCells[] = {
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_RSA},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_RSA_PSS},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_EC},
+    {OSSL_OP_KEYEXCH, AWSLC_PROV_NAMES_ECDH},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_RSA},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_ECDSA},
 };
@@ -182,6 +183,16 @@ TEST_P(ReachabilityTest, ResolvesUnderEveryAdvertisedName) {
             kProviderName,
             OSSL_PROVIDER_get0_name(EVP_SIGNATURE_get0_provider(signature)));
         EVP_SIGNATURE_free(signature);
+        break;
+      }
+      case OSSL_OP_KEYEXCH: {
+        EVP_KEYEXCH *keyexch =
+            EVP_KEYEXCH_fetch(libctx(), name.c_str(), kRequireAwslc);
+        ASSERT_NE(nullptr, keyexch)
+            << "advertised name '" << name << "' did not resolve";
+        EXPECT_STREQ(kProviderName, OSSL_PROVIDER_get0_name(
+                                        EVP_KEYEXCH_get0_provider(keyexch)));
+        EVP_KEYEXCH_free(keyexch);
         break;
       }
       default:

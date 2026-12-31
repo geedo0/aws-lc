@@ -32,7 +32,9 @@ None yet.
 
 ## Key Exchanges (`OSSL_OP_KEYEXCH`)
 
-None yet.
+| Family | Variants |
+|---|---|
+| EC | `ECDH` |
 
 ## Key Managements (`OSSL_OP_KEYMGMT`)
 

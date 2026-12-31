@@ -103,6 +103,18 @@ static const OSSL_ALGORITHM awslc_prov_signatures[] = {
     AWSLC_PROV_SIGNATURES(AWSLC_PROV_PROPERTIES)
     {NULL, NULL, NULL, NULL}};
 
+// The key exchange rows, expanded the same way.
+#define AWSLC_PROV_KEYEXCHS(fips_property_definition)                          \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_ECDH, fips_property_definition,              \
+                 ecdh_keyexch, "AWS-LC ECDH implementation")
+
+static const OSSL_ALGORITHM awslc_prov_keyexchs_fips[] = {
+    AWSLC_PROV_KEYEXCHS(AWSLC_PROV_FIPS_PROPERTIES)
+    {NULL, NULL, NULL, NULL}};
+static const OSSL_ALGORITHM awslc_prov_keyexchs[] = {
+    AWSLC_PROV_KEYEXCHS(AWSLC_PROV_PROPERTIES)
+    {NULL, NULL, NULL, NULL}};
+
 const OSSL_ALGORITHM *awslc_prov_query_operation(void *provctx,
                                                  int operation_id,
                                                  int *no_store) {
@@ -124,6 +136,9 @@ const OSSL_ALGORITHM *awslc_prov_query_operation(void *provctx,
     case OSSL_OP_SIGNATURE:
       return awslc_prov_ctx_is_fips(provctx) ? awslc_prov_signatures_fips
                                              : awslc_prov_signatures;
+    case OSSL_OP_KEYEXCH:
+      return awslc_prov_ctx_is_fips(provctx) ? awslc_prov_keyexchs_fips
+                                             : awslc_prov_keyexchs;
     default:
       // Returning NULL is what lets the fetch fall through to another provider
       // rather than fail, so every class we do not serve must land here.
