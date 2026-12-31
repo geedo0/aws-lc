@@ -21,9 +21,6 @@ typedef struct {
   int is_signed;
 } AWSLC_PROV_BN_BYTES;
 
-// Allocates a new BIGNUM holding |in|, or NULL. Negative values are refused.
-void *awslc_prov_bn_from_bytes(const AWSLC_PROV_BN_BYTES *in);
-
 // Write |bn| under OSSL_PARAM_set_BN's contract. A NULL |out| sets |*out_len|
 // to the bytes required. Otherwise all |out_size| bytes of |out| are written,
 // padded, and |*out_len| is |out_size|. An |out_size| short of the bytes

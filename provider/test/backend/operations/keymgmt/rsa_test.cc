@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "backend/utils.h"
 #include "boundary.h"
 #include "boundary/operations/rsa.h"
 #include "boundary/utils.h"

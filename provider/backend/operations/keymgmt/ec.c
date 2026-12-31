@@ -6,6 +6,7 @@
 #include <openssl/ec_key.h>
 #include <openssl/nid.h>
 
+#include "backend/utils.h"
 #include "boundary/operations/ec.h"
 #include "boundary/utils.h"
 

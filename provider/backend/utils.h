@@ -9,9 +9,14 @@
 
 #include <openssl/base.h>
 
+#include "boundary/utils.h"
+
 #if defined(__cplusplus)
 extern "C" {
 #endif
+
+// A new BIGNUM holding |in|, or NULL. Negative values are refused.
+BIGNUM *awslc_prov_bn_from_bytes(const AWSLC_PROV_BN_BYTES *in);
 
 // The AWS-LC digest any of OpenSSL's spellings of |name| denotes, matched
 // without case, or NULL.

@@ -13,7 +13,7 @@
 #include "boundary/names.h"
 #include "boundary/utils.h"
 
-void *awslc_prov_bn_from_bytes(const AWSLC_PROV_BN_BYTES *in) {
+BIGNUM *awslc_prov_bn_from_bytes(const AWSLC_PROV_BN_BYTES *in) {
   if (in == NULL || in->data == NULL) {
     return NULL;
   }
