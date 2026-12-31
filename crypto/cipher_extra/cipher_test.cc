@@ -1044,6 +1044,27 @@ TEST(CipherTest, WycheproofChaCha20Poly1305) {
   });
 }
 
+TEST(CipherTest, ChaCha20Poly1305RejectsAADAfterText) {
+  static const uint8_t kKey[32] = {0};
+  static const uint8_t kIV[12] = {0};
+  static const uint8_t kAAD[4] = {0};
+  uint8_t text[8] = {0};
+  int len;
+
+  for (bool encrypt : {true, false}) {
+    SCOPED_TRACE(encrypt);
+    bssl::ScopedEVP_CIPHER_CTX ctx;
+    ASSERT_TRUE(EVP_CipherInit_ex(ctx.get(), EVP_chacha20_poly1305(),
+                                  /*engine=*/nullptr, kKey, kIV, encrypt));
+    ASSERT_TRUE(EVP_CipherUpdate(ctx.get(), nullptr, &len, kAAD, sizeof(kAAD)));
+    ASSERT_TRUE(EVP_CipherUpdate(ctx.get(), text, &len, text, sizeof(text)));
+
+    EXPECT_FALSE(
+        EVP_CipherUpdate(ctx.get(), nullptr, &len, kAAD, sizeof(kAAD)));
+    EXPECT_EQ(CIPHER_R_INVALID_OPERATION, ERR_GET_REASON(ERR_get_error()));
+  }
+}
+
 #if defined(OPENSSL_64_BIT)
 TEST(CipherTest, ChaCha20Poly1305RejectsCounterWrap) {
   static const uint8_t kKey[32] = {0};
