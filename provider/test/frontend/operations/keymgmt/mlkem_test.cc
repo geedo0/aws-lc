@@ -387,6 +387,30 @@ TEST_F(MlKemKeymgmtTest, SeededKeygenMatchesDefaultAndIsUnapproved) {
   EXPECT_EQ(kFipsBuild, unapproved.count());
 }
 
+// A context that generates again after a seeded key makes a random one.
+TEST_F(MlKemKeymgmtTest, SeedMakesOneKeyLikeDefault) {
+  Bytes seed = Seed(0x5a);
+  const OSSL_PARAM params[] = {
+      OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED,
+                                        seed.data(), seed.size()),
+      OSSL_PARAM_construct_end()};
+  for (const char *propq : {kRequireAwslc, kRequireDefault}) {
+    SCOPED_TRACE(propq);
+    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), kMlKem, propq));
+    EVP_PKEY *first = nullptr;
+    EVP_PKEY *second = nullptr;
+    ASSERT_TRUE(ctx);
+    ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
+    ASSERT_GT(EVP_PKEY_CTX_set_params(ctx.get(), params), 0);
+    ASSERT_GT(EVP_PKEY_generate(ctx.get(), &first), 0);
+    PkeyPtr first_owner(first);
+    ASSERT_GT(EVP_PKEY_generate(ctx.get(), &second), 0);
+    PkeyPtr second_owner(second);
+    EXPECT_EQ(seed, Octets(first, OSSL_PKEY_PARAM_ML_KEM_SEED));
+    EXPECT_EQ(0, EVP_PKEY_eq(first, second));
+  }
+}
+
 // FIPS 203 fixes the seed at 64 bytes, so a missing seed or another length is
 // refused when it is set, not when the key is generated.
 TEST_F(MlKemKeymgmtTest, RefusesMissingSeedAndWrongLength) {

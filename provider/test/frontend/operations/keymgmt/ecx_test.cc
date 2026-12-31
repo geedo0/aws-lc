@@ -145,6 +145,25 @@ TEST_F(EcxKeymgmtTest, EncodedPublicKeyReplacesKeyPair) {
   }
 }
 
+// Two empty keys do not match, and the public key accompanies a private key
+// exported alone.
+TEST_F(EcxKeymgmtTest, MatchesAndExportsLikeDefault) {
+  for (const char *propq : {kRequireAwslc, kRequireDefault}) {
+    SCOPED_TRACE(propq);
+    PkeyPtr key = Generate(propq);
+    ASSERT_TRUE(key);
+    PkeyPtr empty[] = {PkeyPtr(EVP_PKEY_new()), PkeyPtr(EVP_PKEY_new())};
+    for (const auto &pkey : empty) {
+      ASSERT_TRUE(pkey);
+      ASSERT_GT(EVP_PKEY_copy_parameters(pkey.get(), key.get()), 0);
+    }
+    EXPECT_NE(1, EVP_PKEY_eq(empty[0].get(), empty[1].get()));
+    EXPECT_EQ((std::set<std::string>{OSSL_PKEY_PARAM_PRIV_KEY,
+                                     OSSL_PKEY_PARAM_PUB_KEY}),
+              ExportedNames(key.get(), OSSL_KEYMGMT_SELECT_PRIVATE_KEY));
+  }
+}
+
 // A present param that carries no key is refused, not read as absent. AWS-LC
 // checks only the length it is given, so a NULL pointer must not reach it.
 TEST_F(EcxKeymgmtTest, RefusesKeyParamsWithoutData) {

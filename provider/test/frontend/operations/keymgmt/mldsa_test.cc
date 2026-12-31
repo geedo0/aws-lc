@@ -261,6 +261,9 @@ TEST_F(MlDsaKeymgmtTest, DuplicatesMatchesAndValidates) {
   EXPECT_EQ(1, EVP_PKEY_eq(key.get(), pub_dup.get()));
   EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_PUB_KEY},
             ExportedNames(pub_dup.get(), EVP_PKEY_KEYPAIR));
+  // Exporting only the private key it lacks fails, as in default.
+  EXPECT_EQ(std::set<std::string>{"<export failed>"},
+            ExportedNames(pub_dup.get(), OSSL_KEYMGMT_SELECT_PRIVATE_KEY));
 
   PkeyCtxPtr pub_check(
       EVP_PKEY_CTX_new_from_pkey(libctx(), pub_dup.get(), kRequireAwslc));
