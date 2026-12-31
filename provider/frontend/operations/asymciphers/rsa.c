@@ -133,7 +133,7 @@ static void awslc_prov_rsa_asym_cipher_freectx(void *vctx) {
     return;
   }
   awslc_prov_rsa_asym_cipher_free_label(&ctx->settings);
-  awslc_prov_rsa_free(ctx->rsa);
+  awslc_prov_be_rsa_free(ctx->rsa);
   awslc_prov_clear_free(ctx, sizeof(*ctx));
 }
 
@@ -149,7 +149,7 @@ static void *awslc_prov_rsa_asym_cipher_dupctx(void *vctx) {
   awslc_prov_call_begin(&call, ctx->provctx);
   copy = awslc_prov_zalloc(sizeof(*copy));
   const int ok =
-      copy != NULL && (ctx->rsa == NULL || awslc_prov_rsa_up_ref(ctx->rsa));
+      copy != NULL && (ctx->rsa == NULL || awslc_prov_be_rsa_up_ref(ctx->rsa));
   if (!AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_RSA_ASYM_CIPHER_NAME)) {
     awslc_prov_clear_free(copy, sizeof(*copy));
     return NULL;
@@ -349,12 +349,12 @@ static int awslc_prov_rsa_asym_cipher_init(AWSLC_PROV_RSA_ASYM_CIPHER_CTX *ctx,
   awslc_prov_call_begin(&call, ctx->provctx);
   const int ok =
       awslc_prov_be_rsa_crypt_supported(key->rsa, key->pss, encrypting) &&
-      awslc_prov_rsa_up_ref(key->rsa);
+      awslc_prov_be_rsa_up_ref(key->rsa);
   if (!AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_RSA_ASYM_CIPHER_NAME)) {
     awslc_prov_rsa_asym_cipher_free_label(&settings);
     return 0;
   }
-  awslc_prov_rsa_free(ctx->rsa);
+  awslc_prov_be_rsa_free(ctx->rsa);
   ctx->rsa = key->rsa;
   awslc_prov_rsa_asym_cipher_free_label(&ctx->settings);
   ctx->settings = settings;

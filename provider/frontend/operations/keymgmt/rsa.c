@@ -257,7 +257,7 @@ static int awslc_prov_rsa_read_pss_params(const AWSLC_PROV_CTX *provctx,
   AWSLC_PROV_CALL call;
 
   awslc_prov_call_begin(&call, provctx);
-  int ok = awslc_prov_rsa_pss_params_supported(&pss);
+  int ok = awslc_prov_be_rsa_pss_params_supported(&pss);
   if (!AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_RSA_PSS_NAME)) {
     return 0;
   }
@@ -276,13 +276,13 @@ static void awslc_prov_rsa_freedata(void *keydata) {
   if (key == NULL) {
     return;
   }
-  awslc_prov_rsa_free(key->rsa);
+  awslc_prov_be_rsa_free(key->rsa);
   awslc_prov_clear_free(key, sizeof(*key));
 }
 
 static const void *awslc_prov_rsa_component(const AWSLC_PROV_RSA_KEY *key,
                                             AWSLC_PROV_RSA_COMPONENT c) {
-  return awslc_prov_rsa_get0(key->rsa, c);
+  return awslc_prov_be_rsa_get0(key->rsa, c);
 }
 
 static int awslc_prov_rsa_has(const void *keydata, int selection) {
@@ -360,11 +360,11 @@ static int awslc_prov_rsa_validate(const void *keydata, int selection,
 
   awslc_prov_call_begin(&call, key->provctx);
   if (keypair) {
-    ok = awslc_prov_rsa_check_keypair(key->rsa);
+    ok = awslc_prov_be_rsa_check_keypair(key->rsa);
   } else if ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0) {
-    ok = awslc_prov_rsa_check_private(key->rsa);
+    ok = awslc_prov_be_rsa_check_private(key->rsa);
   } else {
-    ok = awslc_prov_rsa_check_public(key->rsa);
+    ok = awslc_prov_be_rsa_check_public(key->rsa);
   }
   return AWSLC_PROV_CALL_END(&call, ok, awslc_prov_rsa_key_name(key));
 }
@@ -487,11 +487,11 @@ static int awslc_prov_rsa_import(void *keydata, int selection,
   }
 
   awslc_prov_call_begin(&call, key->provctx);
-  rsa = awslc_prov_rsa_new(components, restricted ? &restrictions : NULL);
+  rsa = awslc_prov_be_rsa_new(components, restricted ? &restrictions : NULL);
   if (!AWSLC_PROV_CALL_END(&call, rsa != NULL, awslc_prov_rsa_key_name(key))) {
     return 0;
   }
-  awslc_prov_rsa_free(key->rsa);
+  awslc_prov_be_rsa_free(key->rsa);
   key->rsa = rsa;
   key->restricted = restricted;
   key->restrictions = restrictions;
@@ -598,14 +598,14 @@ static int awslc_prov_rsa_get_params(void *keydata, OSSL_PARAM params[]) {
     return 0;
   }
   if (!awslc_prov_param_set_int(key->provctx, params, OSSL_PKEY_PARAM_BITS,
-                                (int)awslc_prov_rsa_bits(key->rsa)) ||
-      !awslc_prov_param_set_int(key->provctx, params,
-                                OSSL_PKEY_PARAM_SECURITY_BITS,
-                                (int)awslc_prov_rsa_security_bits(key->rsa)) ||
+                                (int)awslc_prov_be_rsa_bits(key->rsa)) ||
+      !awslc_prov_param_set_int(
+          key->provctx, params, OSSL_PKEY_PARAM_SECURITY_BITS,
+          (int)awslc_prov_be_rsa_security_bits(key->rsa)) ||
       !awslc_prov_param_set_int(key->provctx, params,
                                 OSSL_PKEY_PARAM_SECURITY_CATEGORY, 0) ||
       !awslc_prov_param_set_int(key->provctx, params, OSSL_PKEY_PARAM_MAX_SIZE,
-                                (int)awslc_prov_rsa_size(key->rsa))) {
+                                (int)awslc_prov_be_rsa_size(key->rsa))) {
     return 0;
   }
   // A restricted key names the one digest it signs with, in place of a default,
@@ -683,9 +683,9 @@ static void *awslc_prov_rsa_dup(const void *keydata, int selection) {
   awslc_prov_call_begin(&call, key->provctx);
   // Keys are never mutated once built, so a private duplicate shares one.
   if ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0) {
-    duplicate->rsa = awslc_prov_rsa_up_ref(key->rsa) ? key->rsa : NULL;
+    duplicate->rsa = awslc_prov_be_rsa_up_ref(key->rsa) ? key->rsa : NULL;
   } else {
-    duplicate->rsa = awslc_prov_rsa_new_public(
+    duplicate->rsa = awslc_prov_be_rsa_new_public(
         key->rsa, awslc_prov_rsa_key_restrictions(key));
   }
   if (!AWSLC_PROV_CALL_END(&call, duplicate->rsa != NULL,
@@ -859,7 +859,7 @@ static void *awslc_prov_rsa_gen(void *genctx, OSSL_CALLBACK *callback,
   key->restrictions = gctx->restrictions;
 
   awslc_prov_call_begin(&call, gctx->provctx);
-  key->rsa = awslc_prov_rsa_generate(
+  key->rsa = awslc_prov_be_rsa_generate(
       gctx->bits, awslc_prov_rsa_key_restrictions(key),
       callback == NULL ? NULL : awslc_prov_rsa_gen_progress, &cb);
   gctx->fips_approved =

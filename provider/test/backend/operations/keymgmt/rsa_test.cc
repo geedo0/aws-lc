@@ -32,7 +32,7 @@ struct ProviderBnDeleter {
 using ProviderBnPtr = std::unique_ptr<void, ProviderBnDeleter>;
 
 struct ProviderRsaDeleter {
-  void operator()(void *rsa) const { awslc_prov_rsa_free(rsa); }
+  void operator()(void *rsa) const { awslc_prov_be_rsa_free(rsa); }
 };
 using ProviderRsaPtr = std::unique_ptr<void, ProviderRsaDeleter>;
 
@@ -130,18 +130,18 @@ TEST(BackendBnTest, ProbesSizeAndRefusesUndersizedOutput) {
 class BackendRsaTest : public ::testing::Test {
  protected:
   static void SetUpTestSuite() {
-    key_ = awslc_prov_rsa_generate(2048, nullptr, nullptr, nullptr);
+    key_ = awslc_prov_be_rsa_generate(2048, nullptr, nullptr, nullptr);
     if (key_ == nullptr) {
       return;
     }
     for (int c = 0; c < AWSLC_PROV_RSA_COMPONENT_COUNT; c++) {
-      encoded_[c] = Encode(
-          awslc_prov_rsa_get0(key_, static_cast<AWSLC_PROV_RSA_COMPONENT>(c)));
+      encoded_[c] = Encode(awslc_prov_be_rsa_get0(
+          key_, static_cast<AWSLC_PROV_RSA_COMPONENT>(c)));
     }
   }
 
   static void TearDownTestSuite() {
-    awslc_prov_rsa_free(key_);
+    awslc_prov_be_rsa_free(key_);
     key_ = nullptr;
   }
 
@@ -163,7 +163,7 @@ class BackendRsaTest : public ::testing::Test {
   }
 
   static int Has(const void *rsa, AWSLC_PROV_RSA_COMPONENT c) {
-    return awslc_prov_rsa_get0(rsa, c) != nullptr;
+    return awslc_prov_be_rsa_get0(rsa, c) != nullptr;
   }
 
   static void *key_;
@@ -180,13 +180,13 @@ constexpr AWSLC_PROV_RSA_COMPONENT kAll[] = {
     AWSLC_PROV_RSA_DMQ1, AWSLC_PROV_RSA_IQMP};
 
 TEST_F(BackendRsaTest, BuildsEachSupportedShape) {
-  ProviderRsaPtr pub(awslc_prov_rsa_new(
+  ProviderRsaPtr pub(awslc_prov_be_rsa_new(
       Shape({AWSLC_PROV_RSA_N, AWSLC_PROV_RSA_E}).data(), nullptr));
   ASSERT_TRUE(pub);
   EXPECT_TRUE(Has(pub.get(), AWSLC_PROV_RSA_N));
   EXPECT_FALSE(Has(pub.get(), AWSLC_PROV_RSA_D));
 
-  ProviderRsaPtr no_crt(awslc_prov_rsa_new(
+  ProviderRsaPtr no_crt(awslc_prov_be_rsa_new(
       Shape({AWSLC_PROV_RSA_N, AWSLC_PROV_RSA_E, AWSLC_PROV_RSA_D}).data(),
       nullptr));
   ASSERT_TRUE(no_crt);
@@ -197,33 +197,33 @@ TEST_F(BackendRsaTest, BuildsEachSupportedShape) {
   for (AWSLC_PROV_RSA_COMPONENT c : kAll) {
     all[c] = View(encoded_[c]);
   }
-  ProviderRsaPtr full(awslc_prov_rsa_new(all.data(), nullptr));
+  ProviderRsaPtr full(awslc_prov_be_rsa_new(all.data(), nullptr));
   ASSERT_TRUE(full);
   for (AWSLC_PROV_RSA_COMPONENT c : kAll) {
-    EXPECT_EQ(encoded_[c], Encode(awslc_prov_rsa_get0(full.get(), c)))
+    EXPECT_EQ(encoded_[c], Encode(awslc_prov_be_rsa_get0(full.get(), c)))
         << "component " << c;
   }
-  ProviderRsaPtr public_copy(awslc_prov_rsa_new_public(full.get(), nullptr));
+  ProviderRsaPtr public_copy(awslc_prov_be_rsa_new_public(full.get(), nullptr));
   ASSERT_TRUE(public_copy);
   EXPECT_FALSE(Has(public_copy.get(), AWSLC_PROV_RSA_D));
   EXPECT_TRUE(awslc_prov_bn_equal(
-      awslc_prov_rsa_get0(public_copy.get(), AWSLC_PROV_RSA_N),
-      awslc_prov_rsa_get0(full.get(), AWSLC_PROV_RSA_N)));
+      awslc_prov_be_rsa_get0(public_copy.get(), AWSLC_PROV_RSA_N),
+      awslc_prov_be_rsa_get0(full.get(), AWSLC_PROV_RSA_N)));
 }
 
 TEST_F(BackendRsaTest, RefusesShapesWithoutAConstructor) {
   EXPECT_EQ(nullptr,
-            awslc_prov_rsa_new(Shape({AWSLC_PROV_RSA_N}).data(), nullptr));
+            awslc_prov_be_rsa_new(Shape({AWSLC_PROV_RSA_N}).data(), nullptr));
   EXPECT_EQ(nullptr,
-            awslc_prov_rsa_new(
+            awslc_prov_be_rsa_new(
                 Shape({AWSLC_PROV_RSA_N, AWSLC_PROV_RSA_D}).data(), nullptr));
   EXPECT_EQ(nullptr,
-            awslc_prov_rsa_new(Shape({AWSLC_PROV_RSA_N, AWSLC_PROV_RSA_E,
-                                      AWSLC_PROV_RSA_P, AWSLC_PROV_RSA_Q})
-                                   .data(),
-                               nullptr));
+            awslc_prov_be_rsa_new(Shape({AWSLC_PROV_RSA_N, AWSLC_PROV_RSA_E,
+                                         AWSLC_PROV_RSA_P, AWSLC_PROV_RSA_Q})
+                                      .data(),
+                                  nullptr));
   EXPECT_EQ(nullptr,
-            awslc_prov_rsa_new(
+            awslc_prov_be_rsa_new(
                 Shape({AWSLC_PROV_RSA_N, AWSLC_PROV_RSA_E, AWSLC_PROV_RSA_D,
                        AWSLC_PROV_RSA_P, AWSLC_PROV_RSA_Q})
                     .data(),
@@ -241,12 +241,12 @@ TEST_F(BackendRsaTest, AcceptsLargePublicExponentWhereAwslcCan) {
   std::vector<AWSLC_PROV_BN_BYTES> pub =
       Shape({AWSLC_PROV_RSA_N, AWSLC_PROV_RSA_E});
   pub[AWSLC_PROV_RSA_E] = View(large_e);
-  ProviderRsaPtr rsa(awslc_prov_rsa_new(pub.data(), nullptr));
+  ProviderRsaPtr rsa(awslc_prov_be_rsa_new(pub.data(), nullptr));
   ASSERT_TRUE(rsa);
   EXPECT_TRUE(awslc_prov_bn_equal(
-      large.get(), awslc_prov_rsa_get0(rsa.get(), AWSLC_PROV_RSA_E)));
+      large.get(), awslc_prov_be_rsa_get0(rsa.get(), AWSLC_PROV_RSA_E)));
 
-  ProviderRsaPtr public_copy(awslc_prov_rsa_new_public(rsa.get(), nullptr));
+  ProviderRsaPtr public_copy(awslc_prov_be_rsa_new_public(rsa.get(), nullptr));
   EXPECT_TRUE(public_copy);
 }
 
@@ -266,7 +266,7 @@ ProviderRsaPtr ImportPublic(int n_bits, int e_bits) {
                                        AWSLC_PROV_BN_BYTES{nullptr, 0, 0});
   pub[AWSLC_PROV_RSA_N] = View(n_bytes);
   pub[AWSLC_PROV_RSA_E] = View(e_bytes);
-  return ProviderRsaPtr(awslc_prov_rsa_new(pub.data(), nullptr));
+  return ProviderRsaPtr(awslc_prov_be_rsa_new(pub.data(), nullptr));
 }
 
 TEST_F(BackendRsaTest, RefusesWideExponentAboveSmallModulus) {
@@ -289,7 +289,7 @@ TEST_F(BackendRsaTest, TranslatesAwslcImportFailure) {
   EXPECT_EQ(104, RSA_R_BAD_RSA_PARAMETERS);
 
   BnPtr q(BN_dup(static_cast<const BIGNUM *>(
-      awslc_prov_rsa_get0(key_, AWSLC_PROV_RSA_Q))));
+      awslc_prov_be_rsa_get0(key_, AWSLC_PROV_RSA_Q))));
   ASSERT_TRUE(q);
   ASSERT_TRUE(BN_add_word(q.get(), 2));
   const std::vector<unsigned char> wrong_q = Encode(q.get());
@@ -300,7 +300,7 @@ TEST_F(BackendRsaTest, TranslatesAwslcImportFailure) {
   }
   components[AWSLC_PROV_RSA_Q] = View(wrong_q);
   ERR_clear_error();
-  EXPECT_EQ(nullptr, awslc_prov_rsa_new(components.data(), nullptr));
+  EXPECT_EQ(nullptr, awslc_prov_be_rsa_new(components.data(), nullptr));
 
   AWSLC_PROV_ERROR record;
   ASSERT_TRUE(awslc_prov_error_shift(&record));

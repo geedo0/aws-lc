@@ -203,25 +203,25 @@ static int awslc_prov_rsa_sig_apply_params(
     void *sig, const AWSLC_PROV_RSA_SIG_PARAMS *params, const char **step) {
   if (params->pad_param != NULL) {
     *step = OSSL_SIGNATURE_PARAM_PAD_MODE;
-    if (!awslc_prov_rsa_sig_set_padding(sig, params->padding)) {
+    if (!awslc_prov_be_rsa_sig_set_padding(sig, params->padding)) {
       return 0;
     }
   }
   if (params->digest != NULL) {
     *step = OSSL_SIGNATURE_PARAM_DIGEST;
-    if (!awslc_prov_rsa_sig_set_digest(sig, params->digest)) {
+    if (!awslc_prov_be_rsa_sig_set_digest(sig, params->digest)) {
       return 0;
     }
   }
   if (params->mgf1_digest != NULL) {
     *step = OSSL_SIGNATURE_PARAM_MGF1_DIGEST;
-    if (!awslc_prov_rsa_sig_set_mgf1_digest(sig, params->mgf1_digest)) {
+    if (!awslc_prov_be_rsa_sig_set_mgf1_digest(sig, params->mgf1_digest)) {
       return 0;
     }
   }
   if (params->saltlen_param != NULL) {
     *step = OSSL_SIGNATURE_PARAM_PSS_SALTLEN;
-    if (!awslc_prov_rsa_sig_set_pss_saltlen(sig, params->saltlen)) {
+    if (!awslc_prov_be_rsa_sig_set_pss_saltlen(sig, params->saltlen)) {
       return 0;
     }
   }
@@ -316,7 +316,7 @@ static int awslc_prov_rsa_sig_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
     return 1;
   }
   const AWSLC_PROV_PARAM_OCTETS algorithm_id = {
-      OSSL_SIGNATURE_PARAM_ALGORITHM_ID, awslc_prov_rsa_sig_get_algorithm_id,
+      OSSL_SIGNATURE_PARAM_ALGORITHM_ID, awslc_prov_be_rsa_sig_get_algorithm_id,
       ctx->sig};
   if (!awslc_prov_param_set_octets(ctx->provctx, params, &algorithm_id)) {
     return 0;
@@ -328,7 +328,7 @@ static int awslc_prov_rsa_sig_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
     ok = awslc_prov_rsa_param_set_padding(
         ctx->provctx, p, awslc_prov_rsa_sig_paddings,
         AWSLC_PROV_COUNT(awslc_prov_rsa_sig_paddings),
-        awslc_prov_rsa_sig_padding(ctx->sig));
+        awslc_prov_be_rsa_sig_padding(ctx->sig));
   }
   if (ok) {
     const char *digest = awslc_prov_be_signature_digest(ctx->sig);
@@ -338,7 +338,7 @@ static int awslc_prov_rsa_sig_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
                                           digest == NULL ? "" : digest);
   }
   if (ok) {
-    const char *mgf1_digest = awslc_prov_rsa_sig_mgf1_digest(ctx->sig);
+    const char *mgf1_digest = awslc_prov_be_rsa_sig_mgf1_digest(ctx->sig);
 
     ok = awslc_prov_param_set_utf8_string(
         ctx->provctx, params, OSSL_SIGNATURE_PARAM_MGF1_DIGEST,
@@ -347,7 +347,7 @@ static int awslc_prov_rsa_sig_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
   if (ok && (p = OSSL_PARAM_locate(params, OSSL_SIGNATURE_PARAM_PSS_SALTLEN)) !=
                 NULL) {
     ok = awslc_prov_rsa_sig_set_saltlen_param(
-        ctx->provctx, p, awslc_prov_rsa_sig_pss_saltlen(ctx->sig));
+        ctx->provctx, p, awslc_prov_be_rsa_sig_pss_saltlen(ctx->sig));
   }
   // A failed set raised its own error; AWS-LC's queue is only cleared.
   (void)AWSLC_PROV_CALL_END(&call, 1, NULL);
@@ -390,9 +390,10 @@ static int awslc_prov_rsa_sig_init(void *vctx, void *provkey,
   }
 
   awslc_prov_call_begin(&call, ctx->provctx);
-  staged = key != NULL
-               ? awslc_prov_rsa_sig_new(key->rsa, key->pss, operation, digest)
-               : awslc_prov_rsa_sig_renew(ctx->sig, operation, digest);
+  staged =
+      key != NULL
+          ? awslc_prov_be_rsa_sig_new(key->rsa, key->pss, operation, digest)
+          : awslc_prov_be_rsa_sig_renew(ctx->sig, operation, digest);
   const int ok =
       staged != NULL && awslc_prov_rsa_sig_apply_params(staged, &parsed, &step);
   return awslc_prov_signature_replace(ctx, &call, staged, ok, step,

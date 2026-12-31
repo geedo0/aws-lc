@@ -117,9 +117,9 @@ static AWSLC_PROV_SIGNATURE *awslc_prov_rsa_sig_start(
   return sig;
 }
 
-void *awslc_prov_rsa_sig_new(void *rsa, int pss_key,
-                             AWSLC_PROV_SIGNATURE_OPERATION operation,
-                             const char *digest) {
+void *awslc_prov_be_rsa_sig_new(void *rsa, int pss_key,
+                                AWSLC_PROV_SIGNATURE_OPERATION operation,
+                                const char *digest) {
   EVP_PKEY *pkey = awslc_prov_rsa_pkey_new((RSA *)rsa, pss_key);
   AWSLC_PROV_SIGNATURE *sig = awslc_prov_rsa_sig_start(pkey, operation, digest);
 
@@ -127,15 +127,15 @@ void *awslc_prov_rsa_sig_new(void *rsa, int pss_key,
   return sig;
 }
 
-void *awslc_prov_rsa_sig_renew(const void *sig,
-                               AWSLC_PROV_SIGNATURE_OPERATION operation,
-                               const char *digest) {
+void *awslc_prov_be_rsa_sig_renew(const void *sig,
+                                  AWSLC_PROV_SIGNATURE_OPERATION operation,
+                                  const char *digest) {
   return awslc_prov_rsa_sig_start(((const AWSLC_PROV_SIGNATURE *)sig)->pkey,
                                   operation, digest);
 }
 
-int awslc_prov_rsa_sig_set_padding(void *sig_ptr,
-                                   AWSLC_PROV_RSA_PADDING padding) {
+int awslc_prov_be_rsa_sig_set_padding(void *sig_ptr,
+                                      AWSLC_PROV_RSA_PADDING padding) {
   AWSLC_PROV_SIGNATURE *sig = (AWSLC_PROV_SIGNATURE *)sig_ptr;
   int mode = 0;
 
@@ -158,14 +158,14 @@ int awslc_prov_rsa_sig_set_padding(void *sig_ptr,
          awslc_prov_rsa_sig_apply_saltlen(sig);
 }
 
-int awslc_prov_rsa_sig_set_digest(void *sig_ptr, const char *digest) {
+int awslc_prov_be_rsa_sig_set_digest(void *sig_ptr, const char *digest) {
   AWSLC_PROV_SIGNATURE *sig = (AWSLC_PROV_SIGNATURE *)sig_ptr;
 
   return awslc_prov_signature_set_digest(sig, digest) &&
          awslc_prov_rsa_sig_apply_saltlen(sig);
 }
 
-int awslc_prov_rsa_sig_set_mgf1_digest(void *sig_ptr, const char *digest) {
+int awslc_prov_be_rsa_sig_set_mgf1_digest(void *sig_ptr, const char *digest) {
   AWSLC_PROV_SIGNATURE *sig = (AWSLC_PROV_SIGNATURE *)sig_ptr;
   const EVP_MD *md = awslc_prov_digest_md(digest);
 
@@ -173,7 +173,7 @@ int awslc_prov_rsa_sig_set_mgf1_digest(void *sig_ptr, const char *digest) {
          EVP_PKEY_CTX_set_rsa_mgf1_md(awslc_prov_signature_pkey_ctx(sig), md);
 }
 
-int awslc_prov_rsa_sig_set_pss_saltlen(void *sig_ptr, int saltlen) {
+int awslc_prov_be_rsa_sig_set_pss_saltlen(void *sig_ptr, int saltlen) {
   AWSLC_PROV_SIGNATURE *sig = (AWSLC_PROV_SIGNATURE *)sig_ptr;
 
   if (sig == NULL || saltlen < AWSLC_PROV_RSA_PSS_SALTLEN_AUTO_DIGEST_MAX) {
@@ -188,7 +188,7 @@ int awslc_prov_rsa_sig_set_pss_saltlen(void *sig_ptr, int saltlen) {
   return awslc_prov_rsa_sig_apply_saltlen(sig);
 }
 
-int awslc_prov_rsa_sig_padding(const void *sig_ptr) {
+int awslc_prov_be_rsa_sig_padding(const void *sig_ptr) {
   const AWSLC_PROV_SIGNATURE *sig = (const AWSLC_PROV_SIGNATURE *)sig_ptr;
   int mode = 0;
 
@@ -221,12 +221,12 @@ static const EVP_MD *awslc_prov_rsa_sig_mgf1_md(
              : NULL;
 }
 
-const char *awslc_prov_rsa_sig_mgf1_digest(const void *sig) {
+const char *awslc_prov_be_rsa_sig_mgf1_digest(const void *sig) {
   return awslc_prov_digest_md_name(
       awslc_prov_rsa_sig_mgf1_md((const AWSLC_PROV_SIGNATURE *)sig));
 }
 
-int awslc_prov_rsa_sig_pss_saltlen(const void *sig) {
+int awslc_prov_be_rsa_sig_pss_saltlen(const void *sig) {
   return sig == NULL ? 0 : ((const AWSLC_PROV_SIGNATURE *)sig)->saltlen;
 }
 
@@ -264,11 +264,12 @@ static int awslc_prov_rsa_sig_aid_saltlen(const AWSLC_PROV_SIGNATURE *sig,
 // salt length resolved to an exact one.
 //
 // No padding, or no digest, names no signature, so it fails.
-int awslc_prov_rsa_sig_get_algorithm_id(const void *sig_ptr, unsigned char *out,
-                                        size_t out_size, size_t *out_len) {
+int awslc_prov_be_rsa_sig_get_algorithm_id(const void *sig_ptr,
+                                           unsigned char *out, size_t out_size,
+                                           size_t *out_len) {
   const AWSLC_PROV_SIGNATURE *sig = (const AWSLC_PROV_SIGNATURE *)sig_ptr;
   const EVP_MD *md = awslc_prov_signature_md(sig);
-  const int padding = awslc_prov_rsa_sig_padding(sig);
+  const int padding = awslc_prov_be_rsa_sig_padding(sig);
   CBB cbb, algorithm, null;
   int ok = 0;
 

@@ -158,7 +158,8 @@ static RSA *awslc_prov_rsa_restrict(RSA *rsa,
   return restricted;
 }
 
-int awslc_prov_rsa_pss_params_supported(const AWSLC_PROV_RSA_PSS_PARAMS *pss) {
+int awslc_prov_be_rsa_pss_params_supported(
+    const AWSLC_PROV_RSA_PSS_PARAMS *pss) {
   // AWS-LC's RSASSA-PSS-params parser is internal and reachable only by parsing
   // a key, hence the placeholder. The parser runs before, and independently of,
   // the key, and never compares the salt length to the modulus, so the
@@ -186,7 +187,7 @@ int awslc_prov_rsa_pss_params_supported(const AWSLC_PROV_RSA_PSS_PARAMS *pss) {
   return ok;
 }
 
-void *awslc_prov_rsa_new(
+void *awslc_prov_be_rsa_new(
     const AWSLC_PROV_BN_BYTES components[AWSLC_PROV_RSA_COMPONENT_COUNT],
     const AWSLC_PROV_RSA_PSS_PARAMS *pss) {
   BIGNUM *owned[AWSLC_PROV_RSA_COMPONENT_COUNT] = {NULL};
@@ -213,8 +214,8 @@ void *awslc_prov_rsa_new(
   return rsa;
 }
 
-void *awslc_prov_rsa_new_public(const void *rsa,
-                                const AWSLC_PROV_RSA_PSS_PARAMS *pss) {
+void *awslc_prov_be_rsa_new_public(const void *rsa,
+                                   const AWSLC_PROV_RSA_PSS_PARAMS *pss) {
   const BIGNUM *view[AWSLC_PROV_RSA_COMPONENT_COUNT] = {NULL};
   RSA *copy = NULL;
 
@@ -230,14 +231,14 @@ void *awslc_prov_rsa_new_public(const void *rsa,
   return copy;
 }
 
-void awslc_prov_rsa_free(void *rsa) { RSA_free((RSA *)rsa); }
+void awslc_prov_be_rsa_free(void *rsa) { RSA_free((RSA *)rsa); }
 
-int awslc_prov_rsa_up_ref(void *rsa) {
+int awslc_prov_be_rsa_up_ref(void *rsa) {
   return rsa != NULL && RSA_up_ref((RSA *)rsa);
 }
 
-const void *awslc_prov_rsa_get0(const void *rsa,
-                                AWSLC_PROV_RSA_COMPONENT component) {
+const void *awslc_prov_be_rsa_get0(const void *rsa,
+                                   AWSLC_PROV_RSA_COMPONENT component) {
   const RSA *key = (const RSA *)rsa;
 
   if (key == NULL) {
@@ -266,16 +267,16 @@ const void *awslc_prov_rsa_get0(const void *rsa,
   return NULL;
 }
 
-unsigned awslc_prov_rsa_bits(const void *rsa) {
+unsigned awslc_prov_be_rsa_bits(const void *rsa) {
   return rsa == NULL ? 0 : RSA_bits((const RSA *)rsa);
 }
 
-unsigned awslc_prov_rsa_size(const void *rsa) {
+unsigned awslc_prov_be_rsa_size(const void *rsa) {
   return rsa == NULL ? 0 : RSA_size((const RSA *)rsa);
 }
 
-unsigned awslc_prov_rsa_security_bits(const void *rsa) {
-  const unsigned bits = awslc_prov_rsa_bits(rsa);
+unsigned awslc_prov_be_rsa_security_bits(const void *rsa) {
+  const unsigned bits = awslc_prov_be_rsa_bits(rsa);
 
   // SP 800-57 Part 1 rev 5, Table 2.
   if (bits >= 15360) {
@@ -296,19 +297,19 @@ unsigned awslc_prov_rsa_security_bits(const void *rsa) {
   return 0;
 }
 
-int awslc_prov_rsa_check_keypair(void *rsa) {
+int awslc_prov_be_rsa_check_keypair(void *rsa) {
   return rsa != NULL && RSA_check_fips((RSA *)rsa);
 }
 
-int awslc_prov_rsa_check_public(const void *rsa) {
-  RSA *pub = awslc_prov_rsa_new_public(rsa, NULL);
+int awslc_prov_be_rsa_check_public(const void *rsa) {
+  RSA *pub = awslc_prov_be_rsa_new_public(rsa, NULL);
   const int ok = pub != NULL && RSA_check_fips(pub);
 
   RSA_free(pub);
   return ok;
 }
 
-int awslc_prov_rsa_check_private(const void *rsa) {
+int awslc_prov_be_rsa_check_private(const void *rsa) {
   const RSA *key = (const RSA *)rsa;
   const BIGNUM *d = NULL;
 
@@ -334,9 +335,9 @@ static int awslc_prov_gen_progress(int event, int n, BN_GENCB *cb) {
   return progress->progress(event, n, progress->arg);
 }
 
-void *awslc_prov_rsa_generate(unsigned bits,
-                              const AWSLC_PROV_RSA_PSS_PARAMS *pss,
-                              AWSLC_PROV_GEN_PROGRESS progress, void *arg) {
+void *awslc_prov_be_rsa_generate(unsigned bits,
+                                 const AWSLC_PROV_RSA_PSS_PARAMS *pss,
+                                 AWSLC_PROV_GEN_PROGRESS progress, void *arg) {
   AWSLC_PROV_GEN_PROGRESS_ARG progress_arg = {progress, arg};
   BN_GENCB gencb;
   RSA *rsa = NULL;
