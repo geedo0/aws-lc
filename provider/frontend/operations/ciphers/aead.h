@@ -30,6 +30,8 @@ OSSL_FUNC_cipher_set_ctx_params_fn awslc_prov_aead_set_ctx_params;
 // The context parameters each mode honors.
 OSSL_FUNC_cipher_gettable_ctx_params_fn awslc_prov_gcm_gettable_ctx_params;
 OSSL_FUNC_cipher_settable_ctx_params_fn awslc_prov_gcm_settable_ctx_params;
+OSSL_FUNC_cipher_gettable_ctx_params_fn awslc_prov_ccm_gettable_ctx_params;
+OSSL_FUNC_cipher_settable_ctx_params_fn awslc_prov_ccm_settable_ctx_params;
 
 // Emit the table only after the slot bodies AWSLC_PROV_DECLARE_CIPHER_SLOTS
 // declares are defined. |mode| names the context parameter lists.

@@ -61,9 +61,10 @@ unsigned long CipherReason(int reason) {
   return AWSLC_PROV_ERROR_REASON(kAwslcLibCipher, reason);
 }
 
-// Starts a message, sending the IV length and tag length first as libssl does.
+// Starts a message, sending the IV length first as libssl does. |taglen| of 0
+// leaves the cipher's own.
 CipherCtxPtr Start(EVP_CIPHER *cipher, int encrypt, const Bytes &key,
-                   const Bytes &iv) {
+                   const Bytes &iv, size_t taglen = 0) {
   CipherCtxPtr ctx(EVP_CIPHER_CTX_new());
   if (!ctx ||
       !EVP_CipherInit_ex2(ctx.get(), cipher, nullptr, nullptr, encrypt,
@@ -71,11 +72,22 @@ CipherCtxPtr Start(EVP_CIPHER *cipher, int encrypt, const Bytes &key,
       (!iv.empty() &&
        EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_AEAD_SET_IVLEN,
                            static_cast<int>(iv.size()), nullptr) <= 0) ||
+      (taglen != 0 &&
+       EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_AEAD_SET_TAG,
+                           static_cast<int>(taglen), nullptr) <= 0) ||
       !EVP_CipherInit_ex2(ctx.get(), nullptr, DataOrNull(key), DataOrNull(iv),
                           encrypt, nullptr)) {
     return nullptr;
   }
   return ctx;
+}
+
+// Declares the length of the text to come, which CCM wants before any
+// additional data.
+bool DeclareLength(EVP_CIPHER_CTX *ctx, size_t len) {
+  int written = 0;
+  return EVP_CipherUpdate(ctx, nullptr, &written, nullptr,
+                          static_cast<int>(len));
 }
 
 bool AddAad(EVP_CIPHER_CTX *ctx, const Bytes &aad) {
@@ -182,6 +194,345 @@ INSTANTIATE_TEST_SUITE_P(Aead, AeadRowTest, testing::ValuesIn(kAeadCases),
                            }
                            return name;
                          });
+
+// CCM asks for the whole message up front and settles it on the text, which is
+// why the AEAD slots carry a second shape at all.
+class CcmTest : public AeadTest {
+ protected:
+  void SetUp() override {
+    AeadTest::SetUp();
+    ours_ = Fetch("AES-128-CCM", kRequireAwslc);
+    theirs_ = Fetch("AES-128-CCM", kRequireDefault);
+    ASSERT_TRUE(ours_);
+    ASSERT_TRUE(theirs_);
+  }
+
+  // One CCM message: the text's length, the additional data, the text, final.
+  bool Seal(EVP_CIPHER *cipher, const Bytes &aad, const Bytes &text, Bytes *out,
+            Bytes *tag, size_t taglen = 12) {
+    CipherCtxPtr ctx = Start(cipher, 1, ccm_key_, ccm_iv_, taglen);
+    return ctx && DeclareLength(ctx.get(), text.size()) &&
+           (aad.empty() || AddAad(ctx.get(), aad)) &&
+           Stream(ctx.get(), text, {}, out) && GetTag(ctx.get(), tag, taglen);
+  }
+
+  bool Open(EVP_CIPHER *cipher, const Bytes &aad, const Bytes &in,
+            const Bytes &tag, Bytes *out) {
+    CipherCtxPtr ctx = Start(cipher, 0, ccm_key_, ccm_iv_, tag.size());
+    return ctx && SetTag(ctx.get(), tag) &&
+           DeclareLength(ctx.get(), in.size()) &&
+           (aad.empty() || AddAad(ctx.get(), aad)) &&
+           Stream(ctx.get(), in, {}, out);
+  }
+
+  const Bytes ccm_key_ = Bytes(16, 0x2a);
+  const Bytes ccm_iv_ = Bytes(12, 0x17);
+};
+
+TEST_F(CcmTest, InteroperatesWithDefault) {
+  Bytes ciphertext, tag, out;
+  ASSERT_TRUE(Seal(ours_.get(), aad_, plaintext_, &ciphertext, &tag));
+  ASSERT_TRUE(Open(theirs_.get(), aad_, ciphertext, tag, &out));
+  EXPECT_EQ(plaintext_, out);
+
+  ASSERT_TRUE(Seal(theirs_.get(), aad_, plaintext_, &ciphertext, &tag));
+  ASSERT_TRUE(Open(ours_.get(), aad_, ciphertext, tag, &out));
+  EXPECT_EQ(plaintext_, out);
+  EXPECT_EQ(0ul, ERR_peek_error());
+}
+
+// A caller with no additional data may skip the length declaration, which CCM
+// still folds into the first block it authenticates.
+TEST_F(CcmTest, UndeclaredLengthReachesAwslc) {
+  Bytes ciphertext, tag, out;
+  CipherCtxPtr ctx = Start(ours_.get(), 1, ccm_key_, ccm_iv_, 12);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(Stream(ctx.get(), plaintext_, {}, &ciphertext));
+  ASSERT_TRUE(GetTag(ctx.get(), &tag, 12));
+
+  EXPECT_TRUE(Open(theirs_.get(), Bytes(), ciphertext, tag, &out));
+  EXPECT_EQ(plaintext_, out);
+  EXPECT_EQ(0ul, ERR_peek_error());
+}
+
+// The tag length is part of a CCM message, so the peer rejects any other.
+TEST_F(CcmTest, ShortenedTagReachesAwslc) {
+  Bytes ciphertext, tag, out;
+  ASSERT_TRUE(Seal(ours_.get(), aad_, plaintext_, &ciphertext, &tag, 4));
+  ASSERT_EQ(4u, tag.size());
+  EXPECT_TRUE(Open(theirs_.get(), aad_, ciphertext, tag, &out));
+  EXPECT_EQ(plaintext_, out);
+
+  CipherCtxPtr ctx = Start(ours_.get(), 0, ccm_key_, ccm_iv_, 8);
+  ASSERT_TRUE(ctx);
+  tag.resize(8, 0);
+  ASSERT_TRUE(SetTag(ctx.get(), tag));
+  ASSERT_TRUE(DeclareLength(ctx.get(), ciphertext.size()));
+  EXPECT_FALSE(Stream(ctx.get(), ciphertext, {}, &out));
+  EXPECT_EQ(1u, ProviderErrors(DrainErrors()).size());
+}
+
+// A message is made of its own nonce, length, and additional data, whatever the
+// context was given before. The reference uses a new context for each.
+TEST_F(CcmTest, StartsEveryMessageFresh) {
+  using Step = std::function<bool(EVP_CIPHER_CTX *)>;
+  const Step length = [&](EVP_CIPHER_CTX *ctx) {
+    return DeclareLength(ctx, plaintext_.size());
+  };
+  const Step other_length = [&](EVP_CIPHER_CTX *ctx) {
+    return DeclareLength(ctx, plaintext_.size() + 1);
+  };
+  const Step aad = [&](EVP_CIPHER_CTX *ctx) { return AddAad(ctx, aad_); };
+  const Step empty_aad = [&](EVP_CIPHER_CTX *ctx) {
+    int len = 0;
+    return EVP_CipherUpdate(ctx, nullptr, &len, aad_.data(), 0);
+  };
+  const Step restart = [&](EVP_CIPHER_CTX *ctx) {
+    return EVP_EncryptInit_ex2(ctx, nullptr, nullptr, ccm_iv_.data(), nullptr);
+  };
+  struct {
+    const char *name;
+    std::vector<Step> steps;
+    Bytes authenticated;
+  } const kCases[] = {
+      {"abandoned after its additional data", {length, aad, restart}, {}},
+      {"empty additional data after some",
+       {restart, length, aad, empty_aad},
+       aad_},
+      {"empty additional data before the length", {restart, empty_aad}, {}},
+      {"length declared again", {restart, other_length, aad, length}, {}},
+  };
+  for (const auto &c : kCases) {
+    SCOPED_TRACE(c.name);
+    Bytes want, want_tag, out, tag;
+    ASSERT_TRUE(
+        Seal(theirs_.get(), c.authenticated, plaintext_, &want, &want_tag));
+    CipherCtxPtr ctx =
+        Start(ours_.get(), 1, ccm_key_, Bytes(ccm_iv_.size(), 0x55), 12);
+    ASSERT_TRUE(ctx);
+    for (const Step &step : c.steps) {
+      ASSERT_TRUE(step(ctx.get()));
+    }
+    ASSERT_TRUE(Stream(ctx.get(), plaintext_, {}, &out));
+    ASSERT_TRUE(GetTag(ctx.get(), &tag, 12));
+    EXPECT_EQ(want, out);
+    EXPECT_EQ(want_tag, tag);
+  }
+
+  // Additional data needs the length of its own message first.
+  CipherCtxPtr ctx = Start(ours_.get(), 1, ccm_key_, ccm_iv_, 12);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(length(ctx.get()));
+  ASSERT_TRUE(restart(ctx.get()));
+  EXPECT_FALSE(aad(ctx.get()));
+  ERR_clear_error();
+}
+
+// The tag covers the declared length, so a text of any other is refused.
+TEST_F(CcmTest, TextMatchesItsDeclaredLength) {
+  Bytes out(plaintext_.size());
+  int len = 0;
+  for (bool text : {true, false}) {
+    SCOPED_TRACE(text ? "a shorter text" : "no text");
+    CipherCtxPtr ctx = Start(ours_.get(), 1, ccm_key_, ccm_iv_, 12);
+    ASSERT_TRUE(ctx);
+    ASSERT_TRUE(DeclareLength(ctx.get(), plaintext_.size()));
+    ERR_clear_error();
+    EXPECT_FALSE(
+        text ? EVP_EncryptUpdate(ctx.get(), out.data(), &len, plaintext_.data(),
+                                 static_cast<int>(plaintext_.size() - 1))
+             : EVP_EncryptFinal_ex(ctx.get(), out.data(), &len));
+    EXPECT_EQ(1u, ProviderErrors(DrainErrors()).size());
+  }
+}
+
+// A caller that checks only final must not take a forgery for authentic.
+TEST_F(CcmTest, FinalFailsAfterForgery) {
+  Bytes ciphertext, tag, out(plaintext_.size());
+  ASSERT_TRUE(Seal(theirs_.get(), aad_, plaintext_, &ciphertext, &tag));
+  tag[0] ^= 1;
+  CipherCtxPtr ctx = Start(ours_.get(), 0, ccm_key_, ccm_iv_, 12);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(SetTag(ctx.get(), tag));
+  ASSERT_TRUE(DeclareLength(ctx.get(), ciphertext.size()));
+  ASSERT_TRUE(AddAad(ctx.get(), aad_));
+  int len = 0;
+  EXPECT_FALSE(EVP_DecryptUpdate(ctx.get(), out.data(), &len, ciphertext.data(),
+                                 static_cast<int>(ciphertext.size())));
+  EXPECT_EQ(Bytes(out.size(), 0), out);
+  EXPECT_FALSE(EVP_DecryptFinal_ex(ctx.get(), out.data(), &len));
+  ERR_clear_error();
+}
+
+// The text is where the application is asked, so its veto has to outlast it.
+TEST_F(CcmTest, VetoFailsFinal) {
+  if (!kFipsBuild) {
+    GTEST_SKIP() << "only a FIPS build consults the indicator callback";
+  }
+  Bytes out(plaintext_.size());
+  CipherCtxPtr ctx = Start(ours_.get(), 1, ccm_key_, ccm_iv_, 12);
+  ASSERT_TRUE(ctx);
+  OSSL_INDICATOR_set_callback(libctx(), [](const char *, const char *,
+                                           const OSSL_PARAM[]) { return 0; });
+  int len = 0;
+  const int updated =
+      EVP_EncryptUpdate(ctx.get(), out.data(), &len, plaintext_.data(),
+                        static_cast<int>(plaintext_.size()));
+  OSSL_INDICATOR_set_callback(libctx(), nullptr);
+  EXPECT_FALSE(updated);
+  EXPECT_FALSE(EVP_EncryptFinal_ex(ctx.get(), out.data(), &len));
+  ERR_clear_error();
+}
+
+// EVP_Cipher reaches its own slot, where two NULLs are a length for CCM and the
+// end of the message for every other cipher.
+TEST_F(CcmTest, RunsThroughEvpCipherLikeDefault) {
+  const unsigned int aad_len = static_cast<unsigned int>(aad_.size());
+  const unsigned int text_len = static_cast<unsigned int>(plaintext_.size());
+  std::vector<int> returned[2];
+  Bytes out[2], tag[2];
+  EVP_CIPHER *const ciphers[] = {ours_.get(), theirs_.get()};
+  for (size_t i = 0; i < 2; i++) {
+    CipherCtxPtr ctx = Start(ciphers[i], 1, ccm_key_, ccm_iv_, 12);
+    ASSERT_TRUE(ctx);
+    out[i].resize(plaintext_.size());
+    returned[i] = {
+        EVP_Cipher(ctx.get(), nullptr, nullptr, text_len),
+        EVP_Cipher(ctx.get(), nullptr, aad_.data(), aad_len),
+        EVP_Cipher(ctx.get(), out[i].data(), plaintext_.data(), text_len)};
+    ASSERT_TRUE(GetTag(ctx.get(), &tag[i], 12));
+  }
+  EXPECT_EQ(returned[1], returned[0]);
+  EXPECT_EQ(out[1], out[0]);
+  EXPECT_EQ(tag[1], tag[0]);
+}
+
+// The default tag length, and the one a message settled on, as default reports
+// them. AWS-LC's own defaults are 14 bytes and a 13-byte nonce.
+TEST_F(CcmTest, ReportsLengthsLikeDefault) {
+  for (const char *name : {"AES-128-CCM", "AES-192-CCM", "AES-256-CCM"}) {
+    SCOPED_TRACE(name);
+    CipherPtr ours = Fetch(name, kRequireAwslc);
+    CipherPtr theirs = Fetch(name, kRequireDefault);
+    ASSERT_TRUE(ours);
+    ASSERT_TRUE(theirs);
+    ExpectReportsLike(theirs.get(), ours.get());
+
+    CipherCtxPtr mine(EVP_CIPHER_CTX_new());
+    CipherCtxPtr other(EVP_CIPHER_CTX_new());
+    ASSERT_TRUE(mine);
+    ASSERT_TRUE(other);
+    ASSERT_TRUE(
+        EVP_EncryptInit_ex2(mine.get(), ours.get(), nullptr, nullptr, nullptr));
+    ASSERT_TRUE(EVP_EncryptInit_ex2(other.get(), theirs.get(), nullptr, nullptr,
+                                    nullptr));
+    EXPECT_EQ(EVP_CIPHER_CTX_get_tag_length(other.get()),
+              EVP_CIPHER_CTX_get_tag_length(mine.get()));
+    EXPECT_EQ(EVP_CIPHER_CTX_get_iv_length(other.get()),
+              EVP_CIPHER_CTX_get_iv_length(mine.get()));
+  }
+}
+
+TEST_F(CcmTest, DeclaresParams) {
+  EXPECT_EQ((std::set<std::string>{
+                OSSL_CIPHER_PARAM_KEYLEN, OSSL_CIPHER_PARAM_IVLEN,
+                OSSL_CIPHER_PARAM_AEAD_TAGLEN, OSSL_CIPHER_PARAM_IV,
+                OSSL_CIPHER_PARAM_UPDATED_IV, OSSL_CIPHER_PARAM_AEAD_TAG,
+                OSSL_CIPHER_PARAM_AEAD_TLS1_AAD_PAD,
+                OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR}),
+            Names(EVP_CIPHER_gettable_ctx_params(ours_.get())));
+  EXPECT_EQ((std::set<std::string>{OSSL_CIPHER_PARAM_AEAD_IVLEN,
+                                   OSSL_CIPHER_PARAM_AEAD_TAG,
+                                   OSSL_CIPHER_PARAM_AEAD_TLS1_AAD,
+                                   OSSL_CIPHER_PARAM_AEAD_TLS1_IV_FIXED}),
+            Names(EVP_CIPHER_settable_ctx_params(ours_.get())));
+}
+
+// A text settles its message, so nothing may follow it under the same IV, and
+// final must not run it a second time.
+TEST_F(CcmTest, TextEndsTheMessage) {
+  Bytes ciphertext, tag, out;
+  CipherCtxPtr ctx = Start(ours_.get(), 1, ccm_key_, ccm_iv_, 12);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(DeclareLength(ctx.get(), plaintext_.size()));
+  ASSERT_TRUE(Stream(ctx.get(), plaintext_, {}, &ciphertext));
+  ASSERT_TRUE(GetTag(ctx.get(), &tag, 12));
+
+  int len = 0;
+  ERR_clear_error();
+  out.assign(plaintext_.size(), 0);
+  EXPECT_FALSE(EVP_EncryptUpdate(ctx.get(), out.data(), &len, plaintext_.data(),
+                                 static_cast<int>(plaintext_.size())));
+  EXPECT_EQ(1u, ProviderErrors(DrainErrors()).size());
+
+  // A new IV starts the next message, and its ciphertext matches the first.
+  ASSERT_TRUE(EVP_EncryptInit_ex2(ctx.get(), nullptr, nullptr, ccm_iv_.data(),
+                                  nullptr));
+  ASSERT_TRUE(DeclareLength(ctx.get(), plaintext_.size()));
+  ASSERT_TRUE(Stream(ctx.get(), plaintext_, {}, &out));
+  EXPECT_EQ(ciphertext, out);
+}
+
+// A message with no text has a tag too, and final is what checks or makes it.
+TEST_F(CcmTest, FinalCompletesAMessageWithNoText) {
+  Bytes empty, tag, out;
+  ASSERT_TRUE(Seal(ours_.get(), aad_, empty, &out, &tag));
+  EXPECT_TRUE(Open(theirs_.get(), aad_, empty, tag, &out));
+
+  CipherCtxPtr ctx = Start(ours_.get(), 0, ccm_key_, ccm_iv_, 12);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(SetTag(ctx.get(), tag));
+  ASSERT_TRUE(DeclareLength(ctx.get(), 0));
+  ASSERT_TRUE(AddAad(ctx.get(), aad_));
+  int len = 0;
+  EXPECT_TRUE(EVP_DecryptFinal_ex(ctx.get(), nullptr, &len));
+
+  Bytes wrong = tag;
+  wrong[0] ^= 1;
+  ctx = Start(ours_.get(), 0, ccm_key_, ccm_iv_, 12);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(SetTag(ctx.get(), wrong));
+  ASSERT_TRUE(DeclareLength(ctx.get(), 0));
+  ASSERT_TRUE(AddAad(ctx.get(), aad_));
+  ERR_clear_error();
+  EXPECT_FALSE(EVP_DecryptFinal_ex(ctx.get(), nullptr, &len));
+  EXPECT_EQ(1u, ProviderErrors(DrainErrors()).size());
+}
+
+TEST_F(CcmTest, ReportsFipsIndicatorByEntryPoint) {
+  struct {
+    const char *name;
+    const char *cipher;
+    size_t taglen;
+    size_t ivlen;
+    int approved;
+  } const kCases[] = {
+      {"the Bluetooth parameters", "AES-128-CCM", 4, 13, 1},
+      {"a longer tag", "AES-128-CCM", 12, 13, 0},
+      {"a shorter nonce", "AES-128-CCM", 4, 12, 0},
+      {"a 256-bit key", "AES-256-CCM", 4, 13, 0},
+  };
+  for (const auto &c : kCases) {
+    SCOPED_TRACE(c.name);
+    CipherPtr cipher = Fetch(c.cipher, kRequireAwslc);
+    ASSERT_TRUE(cipher);
+    const Bytes key(EVP_CIPHER_get_key_length(cipher.get()), 0x2a);
+    const Bytes iv(c.ivlen, 0x17);
+    Bytes out, tag;
+    CipherCtxPtr ctx = Start(cipher.get(), 1, key, iv, c.taglen);
+    ASSERT_TRUE(ctx);
+    ASSERT_TRUE(DeclareLength(ctx.get(), plaintext_.size()));
+    UnapprovedCallCounter counter(libctx());
+    ASSERT_TRUE(Stream(ctx.get(), plaintext_, {}, &out));
+    EXPECT_EQ(kFipsBuild && c.approved, FipsIndicator(ctx.get()));
+    // The text finished the message, so final must not ask a second time.
+    EXPECT_EQ(kFipsBuild && !c.approved, counter.count());
+    // An init that starts no message leaves the last one's verdict alone.
+    ASSERT_TRUE(
+        EVP_EncryptInit_ex2(ctx.get(), nullptr, nullptr, nullptr, nullptr));
+    EXPECT_EQ(kFipsBuild && c.approved, FipsIndicator(ctx.get()));
+  }
+}
 
 TEST_F(AeadTest, DeclaresParams) {
   EXPECT_EQ((std::set<std::string>{
@@ -413,8 +764,12 @@ TEST_F(AeadTest, DecryptsUnderInvocationFieldFromPeer) {
 // The TLS 1.2 record interface as libssl drives it.
 class TlsRecords {
  public:
-  TlsRecords(EVP_CIPHER *cipher, int encrypt, const Bytes &key)
-      : encrypt_(encrypt), ctx_(EVP_CIPHER_CTX_new()) {
+  // |taglen| and |ivlen| of 0 leave the cipher's own, as TLS 1.2 GCM does.
+  TlsRecords(EVP_CIPHER *cipher, int encrypt, const Bytes &key,
+             size_t taglen = 0, size_t ivlen = 0)
+      : encrypt_(encrypt),
+        tag_len_(taglen == 0 ? 16 : taglen),
+        ctx_(EVP_CIPHER_CTX_new()) {
     unsigned int version = 0x0303;
     size_t mac_size = 0;
     unsigned char fixed[4] = {1, 2, 3, 4};
@@ -424,7 +779,15 @@ class TlsRecords {
         OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_TLS_MAC_SIZE, &mac_size),
         OSSL_PARAM_construct_end()};
     ready_ = ctx_ &&
-             EVP_CipherInit_ex2(ctx_.get(), cipher, key.data(), nullptr,
+             EVP_CipherInit_ex2(ctx_.get(), cipher, nullptr, nullptr, encrypt,
+                                nullptr) &&
+             (ivlen == 0 ||
+              EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_AEAD_SET_IVLEN,
+                                  static_cast<int>(ivlen), nullptr) > 0) &&
+             (taglen == 0 ||
+              EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_AEAD_SET_TAG,
+                                  static_cast<int>(taglen), nullptr) > 0) &&
+             EVP_CipherInit_ex2(ctx_.get(), nullptr, key.data(), nullptr,
                                 encrypt, nullptr) &&
              EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_AEAD_SET_IV_FIXED,
                                  sizeof(fixed), fixed) > 0 &&
@@ -444,7 +807,7 @@ class TlsRecords {
     aad[12] = static_cast<unsigned char>(record.size());
     const int pad = EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_AEAD_TLS1_AAD,
                                         sizeof(aad), aad);
-    if (!ready_ || pad != 16) {
+    if (!ready_ || pad != static_cast<int>(tag_len_)) {
       return false;
     }
     if (encrypt_) {
@@ -465,6 +828,7 @@ class TlsRecords {
 
  private:
   int encrypt_;
+  size_t tag_len_;
   CipherCtxPtr ctx_;
   bool ready_ = false;
   unsigned char sequence_ = 0;
@@ -509,6 +873,97 @@ TEST_F(AeadTest, Tls12RecordsContinuePastForgery) {
   EXPECT_EQ(CipherReason(kAwslcCipherBadDecrypt), ours[0].reason());
 
   ASSERT_TRUE(seal.Run(plaintext_, &record));
+  ASSERT_TRUE(open.Run(record, &out));
+  EXPECT_EQ(plaintext_, out);
+}
+
+// A CCM record carries its sequence number where a GCM record carries a
+// counter, and AWS-LC has no control for either.
+TEST_F(CcmTest, Tls12RecordsInteroperateWithDefault) {
+  struct {
+    EVP_CIPHER *seal;
+    EVP_CIPHER *open;
+  } const kLegs[] = {{ours_.get(), theirs_.get()},
+                     {theirs_.get(), ours_.get()}};
+  for (const auto &leg : kLegs) {
+    SCOPED_TRACE(leg.seal == ours_.get() ? "awslc seals" : "default seals");
+    TlsRecords seal(leg.seal, 1, ccm_key_, 8, 12);
+    TlsRecords open(leg.open, 0, ccm_key_, 8, 12);
+    Bytes record, out;
+    for (unsigned char sequence = 0; sequence < 2; sequence++) {
+      ASSERT_TRUE(seal.Run(plaintext_, &record));
+      ASSERT_EQ(8 + plaintext_.size() + 8, record.size());
+      // RFC 6655: the record's own IV field is the sequence number.
+      EXPECT_EQ(Bytes({0, 0, 0, 0, 0, 0, 0, sequence}),
+                Bytes(record.begin(), record.begin() + 8));
+      ASSERT_TRUE(open.Run(record, &out));
+      EXPECT_EQ(plaintext_, out);
+    }
+  }
+  EXPECT_EQ(0ul, ERR_peek_error());
+}
+
+// Without the fixed field there is no nonce to put the sequence number in, only
+// zeros or what an earlier IV left.
+TEST_F(CcmTest, Tls12RecordNeedsFixedIv) {
+  CipherCtxPtr ctx = Start(ours_.get(), 1, ccm_key_, {}, 8);
+  ASSERT_TRUE(ctx);
+  ASSERT_GT(
+      EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_AEAD_SET_IVLEN, 12, nullptr), 0);
+  Bytes record(8 + plaintext_.size());
+  unsigned char aad[EVP_AEAD_TLS1_AAD_LEN] = {
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      23,
+      3,
+      3,
+      0,
+      static_cast<unsigned char>(record.size())};
+  ASSERT_GT(
+      EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_AEAD_TLS1_AAD, sizeof(aad), aad),
+      0);
+  record.resize(record.size() + 8);
+  int len = 0;
+  EXPECT_FALSE(EVP_EncryptUpdate(ctx.get(), record.data(), &len, record.data(),
+                                 static_cast<int>(record.size())));
+  ERR_clear_error();
+}
+
+// RFC 6655 lets a peer fill the record's IV field with something other than the
+// sequence number, so it is read from the record.
+TEST_F(CcmTest, Tls12RecordReadsPeerIv) {
+  const Bytes iv = {1, 2, 3, 4, 9, 9, 9, 9, 9, 9, 9, 9};
+  const Bytes header = {0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        23,
+                        3,
+                        3,
+                        0,
+                        static_cast<unsigned char>(plaintext_.size())};
+  Bytes ciphertext, tag, out;
+  CipherCtxPtr ctx = Start(theirs_.get(), 1, ccm_key_, iv, 8);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(DeclareLength(ctx.get(), plaintext_.size()));
+  ASSERT_TRUE(AddAad(ctx.get(), header));
+  ASSERT_TRUE(Stream(ctx.get(), plaintext_, {}, &ciphertext));
+  ASSERT_TRUE(GetTag(ctx.get(), &tag, 8));
+
+  Bytes record(iv.begin() + 4, iv.end());
+  record.insert(record.end(), ciphertext.begin(), ciphertext.end());
+  record.insert(record.end(), tag.begin(), tag.end());
+  TlsRecords open(ours_.get(), 0, ccm_key_, 8, 12);
   ASSERT_TRUE(open.Run(record, &out));
   EXPECT_EQ(plaintext_, out);
 }

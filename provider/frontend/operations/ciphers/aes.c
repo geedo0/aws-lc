@@ -333,3 +333,75 @@ static int awslc_prov_aes_256_gcm_get_params(OSSL_PARAM params[]) {
 }
 
 AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_256_gcm, gcm);
+
+// AES-128-CCM
+
+static const AWSLC_PROV_CIPHER awslc_prov_aes_128_ccm = {
+    .name = "AES-128-CCM",
+    .evp_cipher = awslc_prov_be_aes_128_ccm_evp_cipher,
+    .mode = EVP_CIPH_CCM_MODE,
+    .aead = 1,
+    // AWS-LC's EVP_CIPHER reports the longest nonce its length parameter
+    // allows, 13, where OpenSSL names the cipher by its default of 12.
+    .iv_len = 12,
+};
+
+AWSLC_PROV_DECLARE_CIPHER_SLOTS(aes_128_ccm);
+
+static void *awslc_prov_aes_128_ccm_newctx(void *provctx) {
+  return awslc_prov_aead_newctx(provctx, &awslc_prov_aes_128_ccm);
+}
+
+static int awslc_prov_aes_128_ccm_get_params(OSSL_PARAM params[]) {
+  return awslc_prov_cipher_get_params(params, &awslc_prov_aes_128_ccm);
+}
+
+AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_128_ccm, ccm);
+
+// AES-192-CCM
+
+static const AWSLC_PROV_CIPHER awslc_prov_aes_192_ccm = {
+    .name = "AES-192-CCM",
+    .evp_cipher = awslc_prov_be_aes_192_ccm_evp_cipher,
+    .mode = EVP_CIPH_CCM_MODE,
+    .aead = 1,
+    // AWS-LC's EVP_CIPHER reports the longest nonce its length parameter
+    // allows, 13, where OpenSSL names the cipher by its default of 12.
+    .iv_len = 12,
+};
+
+AWSLC_PROV_DECLARE_CIPHER_SLOTS(aes_192_ccm);
+
+static void *awslc_prov_aes_192_ccm_newctx(void *provctx) {
+  return awslc_prov_aead_newctx(provctx, &awslc_prov_aes_192_ccm);
+}
+
+static int awslc_prov_aes_192_ccm_get_params(OSSL_PARAM params[]) {
+  return awslc_prov_cipher_get_params(params, &awslc_prov_aes_192_ccm);
+}
+
+AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_192_ccm, ccm);
+
+// AES-256-CCM
+
+static const AWSLC_PROV_CIPHER awslc_prov_aes_256_ccm = {
+    .name = "AES-256-CCM",
+    .evp_cipher = awslc_prov_be_aes_256_ccm_evp_cipher,
+    .mode = EVP_CIPH_CCM_MODE,
+    .aead = 1,
+    // AWS-LC's EVP_CIPHER reports the longest nonce its length parameter
+    // allows, 13, where OpenSSL names the cipher by its default of 12.
+    .iv_len = 12,
+};
+
+AWSLC_PROV_DECLARE_CIPHER_SLOTS(aes_256_ccm);
+
+static void *awslc_prov_aes_256_ccm_newctx(void *provctx) {
+  return awslc_prov_aead_newctx(provctx, &awslc_prov_aes_256_ccm);
+}
+
+static int awslc_prov_aes_256_ccm_get_params(OSSL_PARAM params[]) {
+  return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_ccm);
+}
+
+AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_256_ccm, ccm);

@@ -108,7 +108,13 @@ static const OSSL_ALGORITHM awslc_prov_digests[] = {
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_192_GCM, AWSLC_PROV_PROPERTIES,          \
                  aes_192_gcm, "AWS-LC AES-192-GCM implementation")             \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_128_GCM, fips_property_definition,       \
-                 aes_128_gcm, "AWS-LC AES-128-GCM implementation")
+                 aes_128_gcm, "AWS-LC AES-128-GCM implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_256_CCM, AWSLC_PROV_PROPERTIES,          \
+                 aes_256_ccm, "AWS-LC AES-256-CCM implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_192_CCM, AWSLC_PROV_PROPERTIES,          \
+                 aes_192_ccm, "AWS-LC AES-192-CCM implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_128_CCM, fips_property_definition,       \
+                 aes_128_ccm, "AWS-LC AES-128-CCM implementation")
 
 static const OSSL_ALGORITHM awslc_prov_ciphers_fips[] = {
     AWSLC_PROV_CIPHERS(AWSLC_PROV_FIPS_PROPERTIES)
