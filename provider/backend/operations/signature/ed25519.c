@@ -13,6 +13,7 @@
 #include <openssl/nid.h>
 #include <openssl/obj.h>
 
+#include "backend/utils.h"
 #include "boundary/evp_pkey.h"
 #include "boundary/operations/ecx.h"
 
@@ -98,17 +99,16 @@ int awslc_prov_be_ed25519ph_verify(const void *key, int prehashed,
   return ok;
 }
 
-int awslc_prov_be_ed25519_algorithm_id(unsigned char *out, size_t out_size,
-                                       size_t *out_len) {
+int awslc_prov_be_ed25519_get_algorithm_id(const void *key, unsigned char *out,
+                                           size_t out_size, size_t *out_len) {
   CBB cbb, algorithm;
 
-  // RFC 8410 section 3: the parameters are absent.
-  if (!CBB_init_fixed(&cbb, out, out_size) ||
-      !CBB_add_asn1(&cbb, &algorithm, CBS_ASN1_SEQUENCE) ||
-      !OBJ_nid2cbb(&algorithm, NID_ED25519) ||
-      !CBB_finish(&cbb, NULL, out_len)) {
-    CBB_cleanup(&cbb);
+  (void)key;
+  if (!CBB_init(&cbb, 0)) {
     return 0;
   }
-  return 1;
+  // RFC 8410 section 3: the parameters are absent.
+  const int ok = CBB_add_asn1(&cbb, &algorithm, CBS_ASN1_SEQUENCE) &&
+                 OBJ_nid2cbb(&algorithm, NID_ED25519);
+  return awslc_prov_cbb_finish(&cbb, ok, out, out_size, out_len);
 }

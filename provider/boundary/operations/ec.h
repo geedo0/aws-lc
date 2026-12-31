@@ -103,7 +103,6 @@ int awslc_prov_be_ec_encode_point(
 // AWS-LC refuses to sign into less than its own bound for the curve, which on
 // P-521 is two bytes above awslc_prov_be_ec_max_signature_len.
 #define AWSLC_PROV_ECDSA_MAX_SIGNATURE_LEN 141
-#define AWSLC_PROV_ECDSA_MAX_ALGORITHM_ID_LEN 16
 
 // An ECDSA signature, for boundary/operations/signature.h: a new |operation|
 // over |ec|, holding its own reference to it. |digest| is required for the
@@ -124,11 +123,11 @@ int awslc_prov_be_ecdsa_set_digest_size(void *sig, size_t size);
 // The digest's size, else the size set, else zero.
 size_t awslc_prov_be_ecdsa_digest_size(const void *sig);
 
-// The DER AlgorithmIdentifier of the signature |sig|'s digest makes. Fails when
-// there is no digest, or none is registered for it.
-int awslc_prov_be_ecdsa_algorithm_id(
-    const void *sig, unsigned char out[AWSLC_PROV_ECDSA_MAX_ALGORITHM_ID_LEN],
-    size_t *out_len);
+// Write the DER AlgorithmIdentifier of the signature |sig|'s digest makes into
+// |out_size| bytes at |out|. A NULL |out| sets |*out_len| to the length; an
+// |out_size| short of it fails, as does having no digest or none registered.
+int awslc_prov_be_ecdsa_get_algorithm_id(const void *sig, unsigned char *out,
+                                         size_t out_size, size_t *out_len);
 
 // ECDH with |ec| as the own key, holding its own reference to it.
 void *awslc_prov_be_ecdh_new(void *ec);

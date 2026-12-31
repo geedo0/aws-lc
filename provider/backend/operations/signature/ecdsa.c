@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "backend/operations/signature/signature.h"
+#include "backend/utils.h"
 #include "boundary.h"
 #include "boundary/operations/ec.h"
 
@@ -80,9 +81,8 @@ size_t awslc_prov_be_ecdsa_digest_size(const void *sig_ptr) {
 // RFC 5758 section 3.2 leaves the parameters out:
 //
 //   AlgorithmIdentifier ::= SEQUENCE { algorithm OBJECT IDENTIFIER }
-int awslc_prov_be_ecdsa_algorithm_id(
-    const void *sig, unsigned char out[AWSLC_PROV_ECDSA_MAX_ALGORITHM_ID_LEN],
-    size_t *out_len) {
+int awslc_prov_be_ecdsa_get_algorithm_id(const void *sig, unsigned char *out,
+                                         size_t out_size, size_t *out_len) {
   const EVP_MD *md = awslc_prov_signature_md((const AWSLC_PROV_SIGNATURE *)sig);
   const char *oid = NULL;
   CBB cbb, algorithm, object;
@@ -93,16 +93,11 @@ int awslc_prov_be_ecdsa_algorithm_id(
       oid = awslc_prov_ecdsa_algorithms[i].oid;
     }
   }
-  if (oid == NULL ||
-      !CBB_init_fixed(&cbb, out, AWSLC_PROV_ECDSA_MAX_ALGORITHM_ID_LEN)) {
+  if (oid == NULL || !CBB_init(&cbb, 0)) {
     return 0;
   }
-  if (!CBB_add_asn1(&cbb, &algorithm, CBS_ASN1_SEQUENCE) ||
-      !CBB_add_asn1(&algorithm, &object, CBS_ASN1_OBJECT) ||
-      !CBB_add_asn1_oid_from_text(&object, oid, strlen(oid)) ||
-      !CBB_finish(&cbb, NULL, out_len)) {
-    CBB_cleanup(&cbb);
-    return 0;
-  }
-  return 1;
+  const int ok = CBB_add_asn1(&cbb, &algorithm, CBS_ASN1_SEQUENCE) &&
+                 CBB_add_asn1(&algorithm, &object, CBS_ASN1_OBJECT) &&
+                 CBB_add_asn1_oid_from_text(&object, oid, strlen(oid));
+  return awslc_prov_cbb_finish(&cbb, ok, out, out_size, out_len);
 }

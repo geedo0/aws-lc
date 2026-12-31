@@ -31,7 +31,6 @@
 
 // The longest context string RFC 8032 allows.
 #define AWSLC_PROV_ED25519_CONTEXT_SIZE 255
-#define AWSLC_PROV_ED25519_ALGORITHM_ID_SIZE 16
 
 typedef struct {
   AWSLC_PROV_PKEY_CTX base;
@@ -313,7 +312,6 @@ static int awslc_prov_ed25519_sig_get_ctx_params(void *vctx,
                                                  OSSL_PARAM params[]) {
   const AWSLC_PROV_ED25519_SIG_CTX *ctx =
       (const AWSLC_PROV_ED25519_SIG_CTX *)vctx;
-  AWSLC_PROV_CALL call;
 
   if (ctx == NULL ||
       !awslc_prov_param_set_int(ctx->base.provctx, params,
@@ -326,27 +324,16 @@ static int awslc_prov_ed25519_sig_get_ctx_params(void *vctx,
   // Ed25519's, which would yield a signature no verifier can check. Refused
   // and not left unanswered because ASN1_item_sign_ctx reads return_size
   // without checking that the param was answered.
-  if (OSSL_PARAM_locate(params, OSSL_SIGNATURE_PARAM_ALGORITHM_ID) != NULL) {
-    unsigned char aid[AWSLC_PROV_ED25519_ALGORITHM_ID_SIZE];
-    size_t aid_len = 0;
-
-    if (ctx->ph) {
-      AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                             OSSL_SIGNATURE_PARAM_ALGORITHM_ID);
-      return 0;
-    }
-
-    awslc_prov_call_begin(&call, ctx->base.provctx);
-    const int ok =
-        awslc_prov_be_ed25519_algorithm_id(aid, sizeof(aid), &aid_len);
-    if (!AWSLC_PROV_CALL_END(&call, ok, OSSL_SIGNATURE_PARAM_ALGORITHM_ID) ||
-        !awslc_prov_param_set_octet_string(ctx->base.provctx, params,
-                                           OSSL_SIGNATURE_PARAM_ALGORITHM_ID,
-                                           aid, aid_len)) {
-      return 0;
-    }
+  if (ctx->ph &&
+      OSSL_PARAM_locate(params, OSSL_SIGNATURE_PARAM_ALGORITHM_ID) != NULL) {
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                           OSSL_SIGNATURE_PARAM_ALGORITHM_ID);
+    return 0;
   }
-  return 1;
+  const AWSLC_PROV_PARAM_OCTETS algorithm_id = {
+      OSSL_SIGNATURE_PARAM_ALGORITHM_ID, awslc_prov_be_ed25519_get_algorithm_id,
+      ctx->base.pkey};
+  return awslc_prov_param_set_octets(ctx->base.provctx, params, &algorithm_id);
 }
 
 static const OSSL_PARAM *awslc_prov_ed25519_sig_gettable_ctx_params(

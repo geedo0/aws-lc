@@ -264,16 +264,15 @@ static int awslc_prov_rsa_sig_aid_saltlen(const AWSLC_PROV_SIGNATURE *sig,
 // salt length resolved to an exact one.
 //
 // No padding, or no digest, names no signature, so it fails.
-int awslc_prov_rsa_sig_algorithm_id(const void *sig_ptr, unsigned char *out,
-                                    size_t out_size, size_t *out_len) {
+int awslc_prov_rsa_sig_get_algorithm_id(const void *sig_ptr, unsigned char *out,
+                                        size_t out_size, size_t *out_len) {
   const AWSLC_PROV_SIGNATURE *sig = (const AWSLC_PROV_SIGNATURE *)sig_ptr;
   const EVP_MD *md = awslc_prov_signature_md(sig);
   const int padding = awslc_prov_rsa_sig_padding(sig);
   CBB cbb, algorithm, null;
   int ok = 0;
 
-  if (md == NULL || out == NULL || out_len == NULL ||
-      !CBB_init_fixed(&cbb, out, out_size)) {
+  if (md == NULL || !CBB_init(&cbb, 0)) {
     return 0;
   }
   if (padding == AWSLC_PROV_RSA_PADDING_PKCS1) {
@@ -292,9 +291,5 @@ int awslc_prov_rsa_sig_algorithm_id(const void *sig_ptr, unsigned char *out,
          OBJ_nid2cbb(&algorithm, NID_rsassaPss) &&
          awslc_prov_rsa_marshal_pss_params(&algorithm, md, mgf1_md, saltlen);
   }
-  ok = ok && CBB_finish(&cbb, NULL, out_len);
-  if (!ok) {
-    CBB_cleanup(&cbb);
-  }
-  return ok;
+  return awslc_prov_cbb_finish(&cbb, ok, out, out_size, out_len);
 }

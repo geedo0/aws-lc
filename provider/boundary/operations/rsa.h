@@ -136,10 +136,11 @@ const char *awslc_prov_rsa_sig_mgf1_digest(const void *sig);
 // The salt length as last set, special values unresolved.
 int awslc_prov_rsa_sig_pss_saltlen(const void *sig);
 
-// The DER AlgorithmIdentifier of the signature the current parameters make,
-// into |out_size| bytes at |out|.
-int awslc_prov_rsa_sig_algorithm_id(const void *sig, unsigned char *out,
-                                    size_t out_size, size_t *out_len);
+// Write the DER AlgorithmIdentifier of the signature the current parameters
+// make into |out_size| bytes at |out|. A NULL |out| sets |*out_len| to the
+// length; an |out_size| short of it fails.
+int awslc_prov_rsa_sig_get_algorithm_id(const void *sig, unsigned char *out,
+                                        size_t out_size, size_t *out_len);
 
 // RFC 8017 appendix A.2.1's default OAEP digest.
 #define AWSLC_PROV_RSA_OAEP_DEFAULT_DIGEST "SHA1"

@@ -170,7 +170,7 @@ static int awslc_prov_ecdsa_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
   AWSLC_PROV_SIGNATURE_CTX *ctx = (AWSLC_PROV_SIGNATURE_CTX *)vctx;
   const char *digest = NULL;
   AWSLC_PROV_CALL call;
-  int ok = 1;
+  int ok = 0;
 
   if (ctx == NULL) {
     return 0;
@@ -183,23 +183,16 @@ static int awslc_prov_ecdsa_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
   if (ctx->sig == NULL) {
     return 1;
   }
+  const AWSLC_PROV_PARAM_OCTETS algorithm_id = {
+      OSSL_SIGNATURE_PARAM_ALGORITHM_ID, awslc_prov_be_ecdsa_get_algorithm_id,
+      ctx->sig};
+  if (!awslc_prov_param_set_octets(ctx->provctx, params, &algorithm_id)) {
+    return 0;
+  }
 
   awslc_prov_call_begin(&call, ctx->provctx);
-  // OSSL_SIGNATURE_PARAM_ALGORITHM_ID is the DER-encoded AlgorithmIdentifier
-  // X.509 and CMS sign under.
-  if (OSSL_PARAM_locate(params, OSSL_SIGNATURE_PARAM_ALGORITHM_ID) != NULL) {
-    unsigned char aid[AWSLC_PROV_ECDSA_MAX_ALGORITHM_ID_LEN];
-    size_t aid_len = 0;
-
-    if (!awslc_prov_be_ecdsa_algorithm_id(ctx->sig, aid, &aid_len)) {
-      return AWSLC_PROV_CALL_END(&call, 0, OSSL_SIGNATURE_PARAM_ALGORITHM_ID);
-    }
-    ok = awslc_prov_param_set_octet_string(
-        ctx->provctx, params, OSSL_SIGNATURE_PARAM_ALGORITHM_ID, aid, aid_len);
-  }
   digest = awslc_prov_be_signature_digest(ctx->sig);
-  ok = ok &&
-       awslc_prov_param_set_utf8_string(ctx->provctx, params,
+  ok = awslc_prov_param_set_utf8_string(ctx->provctx, params,
                                         OSSL_SIGNATURE_PARAM_DIGEST,
                                         digest == NULL ? "" : digest) &&
        awslc_prov_param_set_size_t(ctx->provctx, params,

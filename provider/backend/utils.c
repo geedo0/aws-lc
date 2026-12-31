@@ -3,6 +3,7 @@
 
 #include <openssl/base.h>
 #include <openssl/bn.h>
+#include <openssl/bytestring.h>
 #include <openssl/digest.h>
 #include <openssl/mem.h>
 
@@ -71,6 +72,20 @@ int awslc_prov_bn_to_bytes(const void *bn, int is_signed, unsigned char *out,
 int awslc_prov_bn_equal(const void *a, const void *b) {
   return a != NULL && b != NULL &&
          BN_cmp((const BIGNUM *)a, (const BIGNUM *)b) == 0;
+}
+
+int awslc_prov_cbb_finish(CBB *cbb, int ok, unsigned char *out, size_t out_size,
+                          size_t *out_len) {
+  ok = ok && CBB_flush(cbb);
+  if (ok) {
+    *out_len = CBB_len(cbb);
+    ok = out == NULL || out_size >= *out_len;
+  }
+  if (ok && out != NULL) {
+    memcpy(out, CBB_data(cbb), *out_len);
+  }
+  CBB_cleanup(cbb);
+  return ok;
 }
 
 // Name resolution for every AWS-LC digest.

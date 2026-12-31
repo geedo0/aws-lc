@@ -25,8 +25,6 @@
 #include "frontend/utils.h"
 
 #define AWSLC_PROV_RSA_SIG_NAME "RSA"
-// Room for the longest AlgorithmIdentifier, RSASSA-PSS with every field set.
-#define AWSLC_PROV_RSA_SIG_ALGORITHM_ID_SIZE 128
 
 static const AWSLC_PROV_RSA_PAD_MODE awslc_prov_rsa_sig_paddings[] = {
     {RSA_PKCS1_PADDING, OSSL_PKEY_RSA_PAD_MODE_PKCSV15,
@@ -317,24 +315,16 @@ static int awslc_prov_rsa_sig_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
   if (ctx->sig == NULL) {
     return 1;
   }
+  const AWSLC_PROV_PARAM_OCTETS algorithm_id = {
+      OSSL_SIGNATURE_PARAM_ALGORITHM_ID, awslc_prov_rsa_sig_get_algorithm_id,
+      ctx->sig};
+  if (!awslc_prov_param_set_octets(ctx->provctx, params, &algorithm_id)) {
+    return 0;
+  }
 
   awslc_prov_call_begin(&call, ctx->provctx);
-  // OSSL_SIGNATURE_PARAM_ALGORITHM_ID is the DER-encoded AlgorithmIdentifier of
-  // the signature the current parameters produce.
-  p = OSSL_PARAM_locate(params, OSSL_SIGNATURE_PARAM_ALGORITHM_ID);
+  p = OSSL_PARAM_locate(params, OSSL_SIGNATURE_PARAM_PAD_MODE);
   if (p != NULL) {
-    unsigned char aid[AWSLC_PROV_RSA_SIG_ALGORITHM_ID_SIZE];
-    size_t aid_len = 0;
-
-    if (!awslc_prov_rsa_sig_algorithm_id(ctx->sig, aid, sizeof(aid),
-                                         &aid_len)) {
-      return AWSLC_PROV_CALL_END(&call, 0, p->key);
-    }
-    ok = awslc_prov_param_set_octet_string(
-        ctx->provctx, params, OSSL_SIGNATURE_PARAM_ALGORITHM_ID, aid, aid_len);
-  }
-  if (ok &&
-      (p = OSSL_PARAM_locate(params, OSSL_SIGNATURE_PARAM_PAD_MODE)) != NULL) {
     ok = awslc_prov_rsa_param_set_padding(
         ctx->provctx, p, awslc_prov_rsa_sig_paddings,
         AWSLC_PROV_COUNT(awslc_prov_rsa_sig_paddings),

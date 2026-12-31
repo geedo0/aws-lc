@@ -8,11 +8,9 @@
 
 #include <openssl/bytestring.h>
 #include <openssl/evp.h>
-#include <openssl/mem.h>
 #include <openssl/obj.h>
 
-#include <string.h>
-
+#include "backend/utils.h"
 #include "boundary/operations/mldsa.h"
 
 static int awslc_prov_mldsa_set_context(
@@ -108,25 +106,13 @@ int awslc_prov_be_mldsa_verify(const void *key,
 int awslc_prov_be_mldsa_get_algorithm_id(const void *key, unsigned char *out,
                                          size_t out_size, size_t *out_len) {
   CBB cbb, algorithm;
-  uint8_t *der = NULL;
-  size_t der_len = 0;
 
-  if (key == NULL || out_len == NULL || !CBB_init(&cbb, 0)) {
+  if (key == NULL || !CBB_init(&cbb, 0)) {
     return 0;
   }
   // The parameters are absent, not NULL, per RFC 9881 section 2.
-  if (!CBB_add_asn1(&cbb, &algorithm, CBS_ASN1_SEQUENCE) ||
-      !OBJ_nid2cbb(&algorithm,
-                   EVP_PKEY_pqdsa_get_type((const EVP_PKEY *)key)) ||
-      !CBB_finish(&cbb, &der, &der_len)) {
-    CBB_cleanup(&cbb);
-    return 0;
-  }
-  *out_len = der_len;
-  const int ok = out == NULL || out_size >= der_len;
-  if (out != NULL && ok) {
-    memcpy(out, der, der_len);
-  }
-  OPENSSL_free(der);
-  return ok;
+  const int ok =
+      CBB_add_asn1(&cbb, &algorithm, CBS_ASN1_SEQUENCE) &&
+      OBJ_nid2cbb(&algorithm, EVP_PKEY_pqdsa_get_type((const EVP_PKEY *)key));
+  return awslc_prov_cbb_finish(&cbb, ok, out, out_size, out_len);
 }

@@ -41,10 +41,11 @@ int awslc_prov_be_ed25519ph_verify(const void *key, int prehashed,
                                    const unsigned char *input, size_t input_len,
                                    const unsigned char *sig, size_t sig_len);
 
-// Write the DER AlgorithmIdentifier of an Ed25519 signature into |out_size|
-// bytes at |out|.
-int awslc_prov_be_ed25519_algorithm_id(unsigned char *out, size_t out_size,
-                                       size_t *out_len);
+// Write the DER AlgorithmIdentifier of an Ed25519 signature, the same for every
+// |key|, into |out_size| bytes at |out|. A NULL |out| sets |*out_len| to the
+// length; an |out_size| short of it fails.
+int awslc_prov_be_ed25519_get_algorithm_id(const void *key, unsigned char *out,
+                                           size_t out_size, size_t *out_len);
 
 #if defined(__cplusplus)
 }  // extern "C"
