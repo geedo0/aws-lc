@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0 OR ISC
 
+#include <openssl/cipher.h>
 #include <openssl/digest.h>
 #include <openssl/hmac.h>
 
@@ -60,6 +61,20 @@ int awslc_prov_be_hmac_final(void *ctx, unsigned char *out, size_t *out_len,
     return 0;
   }
   return HMAC_Final((HMAC_CTX *)ctx, out, NULL);
+}
+
+int awslc_prov_be_hmac_tls_record(const char *digest, const unsigned char *key,
+                                  size_t key_len, const unsigned char *header,
+                                  const unsigned char *data, size_t data_len,
+                                  size_t record_len, unsigned char *out,
+                                  size_t *out_len) {
+  const EVP_MD *md = awslc_prov_digest_md(digest);
+
+  if (md == NULL || data == NULL) {
+    return 0;
+  }
+  return EVP_tls_cbc_digest_record(md, out, out_len, header, data, data_len,
+                                   record_len, key, (unsigned)key_len);
 }
 
 size_t awslc_prov_be_hmac_size(const void *ctx) {

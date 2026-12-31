@@ -5,7 +5,10 @@
 
 #include <openssl/core_dispatch.h>
 #include <openssl/core_names.h>
+#include <openssl/evp.h>
 #include <openssl/params.h>
+
+#include <string.h>
 
 #include "boundary.h"
 #include "boundary/operations/hmac.h"
@@ -15,6 +18,21 @@
 
 #define AWSLC_PROV_HMAC_NAME "HMAC"
 
+// The MAC of a received TLS CBC record that was not encrypted then MACed. The
+// record is not authenticated yet, so the length of its data is secret, and
+// AWS-LC computes the MAC in one call that hides it.
+typedef struct {
+  // The length of the record with its MAC and padding, or 0 to stream.
+  size_t record_len;
+  // A copy of the key, unless it is longer than |key|. TLS's are digest-sized.
+  unsigned char key[EVP_MAX_MD_SIZE];
+  size_t key_len;
+  unsigned char header[13];
+  int header_set;
+  unsigned char mac[EVP_MAX_MD_SIZE];
+  size_t mac_len;
+} AWSLC_PROV_HMAC_TLS_RECORD;
+
 typedef struct {
   AWSLC_PROV_CTX *provctx;
   // AWS-LC's HMAC_CTX, which keeps the digest it was keyed with.
@@ -23,6 +41,7 @@ typedef struct {
   const char *digest;
   // Whether |state| holds a key set with |digest|.
   int key_set;
+  AWSLC_PROV_HMAC_TLS_RECORD tls;
   int fips_approved;
 } AWSLC_PROV_HMAC_CTX;
 
@@ -34,7 +53,8 @@ static const OSSL_PARAM awslc_prov_hmac_gettable_ctx[] = {
 
 static const OSSL_PARAM awslc_prov_hmac_settable_ctx[] = {
     OSSL_PARAM_utf8_string(OSSL_MAC_PARAM_DIGEST, NULL, 0),
-    OSSL_PARAM_octet_string(OSSL_MAC_PARAM_KEY, NULL, 0), OSSL_PARAM_END};
+    OSSL_PARAM_octet_string(OSSL_MAC_PARAM_KEY, NULL, 0),
+    OSSL_PARAM_size_t(OSSL_MAC_PARAM_TLS_DATA_SIZE, NULL), OSSL_PARAM_END};
 
 static OSSL_FUNC_mac_newctx_fn awslc_prov_hmac_newctx;
 static OSSL_FUNC_mac_freectx_fn awslc_prov_hmac_freectx;
@@ -98,19 +118,20 @@ static void *awslc_prov_hmac_dupctx(void *vctx) {
   return copy;
 }
 
-// Reads the digest into |ctx|, which keeps its own when there is none, and the
-// key into |*key| and |*keylen|. |*key| is NULL when there is none.
-// OSSL_MAC_PARAM_PROPERTIES is ignored: the digests are AWS-LC's, not fetched.
+// Reads the digest and the TLS record length into |ctx|, which keeps its own
+// when there is none, and the key into |*key| and |*keylen|. |*key| is NULL
+// when there is none. OSSL_MAC_PARAM_PROPERTIES is ignored: the digests are
+// AWS-LC's, not fetched.
 static int awslc_prov_hmac_read_params(AWSLC_PROV_HMAC_CTX *ctx,
                                        const OSSL_PARAM params[],
                                        const unsigned char **key,
                                        size_t *keylen) {
   const char *digest = ctx->digest;
+  const OSSL_PARAM *record_len =
+      OSSL_PARAM_locate_const(params, OSSL_MAC_PARAM_TLS_DATA_SIZE);
 
-  // libssl sets this to verify a received CBC record without
-  // encrypt-then-MAC. Dropping it would yield the right MAC but leak the
-  // record's padding length through timing.
-  if (OSSL_PARAM_locate_const(params, OSSL_MAC_PARAM_TLS_DATA_SIZE) != NULL) {
+  if (record_len != NULL &&
+      !OSSL_PARAM_get_size_t(record_len, &ctx->tls.record_len)) {
     AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            OSSL_MAC_PARAM_TLS_DATA_SIZE);
     return 0;
@@ -162,6 +183,14 @@ static int awslc_prov_hmac_start(AWSLC_PROV_HMAC_CTX *ctx,
     return 0;
   }
   ctx->key_set = 1;
+  if (key != NULL) {
+    ctx->tls.key_len = keylen;
+    if (keylen <= sizeof(ctx->tls.key)) {
+      memcpy(ctx->tls.key, key, keylen);
+    }
+  }
+  ctx->tls.header_set = 0;
+  ctx->tls.mac_len = 0;
   ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
   return 1;
 }
@@ -183,6 +212,38 @@ static int awslc_prov_hmac_init_op(void *vctx, const unsigned char *key,
   return awslc_prov_hmac_start(ctx, key, keylen);
 }
 
+// libssl updates with the record's header and then with its data, whose MAC and
+// padding still follow it in the buffer. |inl| of the data is secret.
+static int awslc_prov_hmac_tls_update(AWSLC_PROV_HMAC_CTX *ctx,
+                                      const unsigned char *in, size_t inl) {
+  AWSLC_PROV_HMAC_TLS_RECORD *tls = &ctx->tls;
+  AWSLC_PROV_CALL call;
+
+  if (!tls->header_set) {
+    if (in == NULL || inl != sizeof(tls->header) ||
+        tls->key_len > sizeof(tls->key)) {
+      AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                             OSSL_MAC_PARAM_TLS_DATA_SIZE);
+      return 0;
+    }
+    memcpy(tls->header, in, inl);
+    tls->header_set = 1;
+    return 1;
+  }
+  awslc_prov_call_begin(&call, ctx->provctx);
+  int ok = awslc_prov_be_hmac_tls_record(ctx->digest, tls->key, tls->key_len,
+                                         tls->header, in, inl, tls->record_len,
+                                         tls->mac, &tls->mac_len);
+  // This completes the MAC. Final only copies it out.
+  if (!AWSLC_PROV_CALL_END_CHECK_APPROVED(&call, ok, AWSLC_PROV_HMAC_NAME,
+                                          AWSLC_PROV_MAC_OPERATION_DESCRIPTION,
+                                          &ctx->fips_approved)) {
+    tls->mac_len = 0;
+    return 0;
+  }
+  return 1;
+}
+
 static int awslc_prov_hmac_update_op(void *vctx, const unsigned char *in,
                                      size_t inl) {
   AWSLC_PROV_HMAC_CTX *ctx = (AWSLC_PROV_HMAC_CTX *)vctx;
@@ -190,6 +251,9 @@ static int awslc_prov_hmac_update_op(void *vctx, const unsigned char *in,
 
   if (ctx == NULL || !awslc_prov_hmac_ready(ctx)) {
     return 0;
+  }
+  if (ctx->tls.record_len != 0) {
+    return awslc_prov_hmac_tls_update(ctx, in, inl);
   }
   awslc_prov_call_begin(&call, ctx->provctx);
   int ok = awslc_prov_be_hmac_update(ctx->state, in, inl);
@@ -209,6 +273,16 @@ static int awslc_prov_hmac_final_op(void *vctx, unsigned char *out,
     AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            AWSLC_PROV_HMAC_NAME);
     return 0;
+  }
+  if (ctx->tls.record_len != 0) {
+    if (ctx->tls.mac_len == 0 || outsize < ctx->tls.mac_len) {
+      AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                             OSSL_MAC_PARAM_TLS_DATA_SIZE);
+      return 0;
+    }
+    memcpy(out, ctx->tls.mac, ctx->tls.mac_len);
+    *outl = ctx->tls.mac_len;
+    return 1;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
   int ok = awslc_prov_be_hmac_final(ctx->state, out, &produced, outsize);

@@ -25,6 +25,11 @@ typedef struct {
   int key_set;
   // The version of the TLS records updates handle, or 0 to stream.
   unsigned int tls_version;
+  // The length of the MAC to take off each decrypted record, or 0 when libssl
+  // has checked it already, and the last one taken, which libssl reads in
+  // place.
+  size_t tls_mac_size;
+  unsigned char tls_mac[EVP_MAX_MD_SIZE];
   int fips_approved;
 } AWSLC_PROV_CIPHER_CTX;
 
@@ -47,6 +52,7 @@ static const OSSL_PARAM awslc_prov_cipher_gettable_ctx[] = {
     OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_IV, NULL, 0),
     OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_UPDATED_IV, NULL, 0),
     OSSL_PARAM_uint(OSSL_CIPHER_PARAM_NUM, NULL),
+    OSSL_PARAM_octet_ptr(OSSL_CIPHER_PARAM_TLS_MAC, NULL, 0),
     OSSL_PARAM_int(OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR, NULL),
     OSSL_PARAM_END};
 
@@ -56,15 +62,6 @@ static const OSSL_PARAM awslc_prov_cipher_settable_ctx[] = {
     // Refused by every mode but CBC.
     OSSL_PARAM_uint(OSSL_CIPHER_PARAM_TLS_VERSION, NULL),
     OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_TLS_MAC_SIZE, NULL), OSSL_PARAM_END};
-
-// Refused rather than dropped, because each asks for behavior this
-// implementation lacks: tls-mac would read back a MAC taken off a TLS record,
-// and num sets the position within a CTR keystream block, which AWS-LC does not
-// let a caller set.
-static const char *const awslc_prov_cipher_refused_params[] = {
-    OSSL_CIPHER_PARAM_TLS_MAC,
-    OSSL_CIPHER_PARAM_NUM,
-};
 
 void *awslc_prov_cipher_newctx(void *provctx, const AWSLC_PROV_CIPHER *cipher) {
   AWSLC_PROV_CIPHER_CTX *ctx = NULL;
@@ -181,8 +178,14 @@ int awslc_prov_cipher_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
   AWSLC_PROV_CIPHER_CTX *ctx = (AWSLC_PROV_CIPHER_CTX *)vctx;
   const void *evp_cipher = NULL;
   size_t iv_len = 0;
+  OSSL_PARAM *tls_mac = NULL;
 
   if (ctx == NULL) {
+    return 0;
+  }
+  tls_mac = OSSL_PARAM_locate(params, OSSL_CIPHER_PARAM_TLS_MAC);
+  if (tls_mac != NULL &&
+      !OSSL_PARAM_set_octet_ptr(tls_mac, ctx->tls_mac, ctx->tls_mac_size)) {
     return 0;
   }
   evp_cipher = ctx->cipher->evp_cipher();
@@ -215,16 +218,14 @@ const OSSL_PARAM *awslc_prov_cipher_gettable_ctx_params(void *vctx,
   return awslc_prov_cipher_gettable_ctx;
 }
 
-static int awslc_prov_cipher_refuse_params(const AWSLC_PROV_CIPHER_CTX *ctx,
-                                           const OSSL_PARAM params[]) {
-  for (size_t i = 0; i < AWSLC_PROV_COUNT(awslc_prov_cipher_refused_params);
-       i++) {
-    if (OSSL_PARAM_locate_const(params, awslc_prov_cipher_refused_params[i]) !=
-        NULL) {
-      AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                             awslc_prov_cipher_refused_params[i]);
-      return 0;
-    }
+// num sets the position within a CTR keystream block, which AWS-LC does not let
+// a caller do. Dropping it would change the result silently.
+static int awslc_prov_cipher_refuse_num(const AWSLC_PROV_CIPHER_CTX *ctx,
+                                        const OSSL_PARAM params[]) {
+  if (OSSL_PARAM_locate_const(params, OSSL_CIPHER_PARAM_NUM) != NULL) {
+    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                           OSSL_CIPHER_PARAM_NUM);
+    return 0;
   }
   return 1;
 }
@@ -244,10 +245,9 @@ static int awslc_prov_cipher_is_tls_version(unsigned int version) {
   }
 }
 
-// libssl sets both params on every CBC record cipher. A MAC size asks for a MAC
-// to be taken off each decrypted record, which only records without
-// encrypt-then-MAC need, and which this implementation cannot do in constant
-// time.
+// libssl sets both params on every CBC record cipher. The MAC size is zero with
+// encrypt-then-MAC, and otherwise asks for a MAC to be taken off each decrypted
+// record.
 static int awslc_prov_cipher_set_tls_params(AWSLC_PROV_CIPHER_CTX *ctx,
                                             const OSSL_PARAM params[]) {
   const int is_cbc = ctx->cipher->mode == EVP_CIPH_CBC_MODE;
@@ -256,11 +256,14 @@ static int awslc_prov_cipher_set_tls_params(AWSLC_PROV_CIPHER_CTX *ctx,
   size_t mac_size = 0;
 
   p = OSSL_PARAM_locate_const(params, OSSL_CIPHER_PARAM_TLS_MAC_SIZE);
-  if (p != NULL &&
-      (!is_cbc || !OSSL_PARAM_get_size_t(p, &mac_size) || mac_size != 0)) {
+  if (p != NULL && (!is_cbc || !OSSL_PARAM_get_size_t(p, &mac_size) ||
+                    mac_size > sizeof(ctx->tls_mac))) {
     AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            p->key);
     return 0;
+  }
+  if (p != NULL) {
+    ctx->tls_mac_size = mac_size;
   }
   p = OSSL_PARAM_locate_const(params, OSSL_CIPHER_PARAM_TLS_VERSION);
   if (p == NULL) {
@@ -316,7 +319,7 @@ int awslc_prov_cipher_set_ctx_params(void *vctx, const OSSL_PARAM params[]) {
   if (ctx == NULL) {
     return 0;
   }
-  if (!awslc_prov_cipher_refuse_params(ctx, params) ||
+  if (!awslc_prov_cipher_refuse_num(ctx, params) ||
       !awslc_prov_cipher_check_keylen(
           ctx->provctx, params,
           awslc_prov_be_cipher_key_length(ctx->cipher->evp_cipher())) ||
@@ -369,7 +372,7 @@ static int awslc_prov_cipher_init_op(AWSLC_PROV_CIPHER_CTX *ctx,
     return 0;
   }
 
-  if (!awslc_prov_cipher_refuse_params(ctx, params) ||
+  if (!awslc_prov_cipher_refuse_num(ctx, params) ||
       !awslc_prov_cipher_check_keylen(
           ctx->provctx, params, awslc_prov_be_cipher_key_length(evp_cipher)) ||
       !awslc_prov_cipher_get_padding(ctx, params, &pad_param, &padding) ||
@@ -464,18 +467,20 @@ static int awslc_prov_cipher_tls_record(AWSLC_PROV_CIPHER_CTX *ctx,
       ctx->tls_version == TLS1_VERSION
           ? 0
           : awslc_prov_be_cipher_iv_length(ctx->cipher->evp_cipher());
+  const int encrypting = awslc_prov_be_cipher_encrypting(ctx->state);
   size_t produced = 0;
   AWSLC_PROV_CALL call;
 
   awslc_prov_call_begin(&call, ctx->provctx);
-  int ok = awslc_prov_be_cipher_encrypting(ctx->state)
-               ? awslc_prov_be_cipher_tls_encrypt(ctx->state, out, &produced,
-                                                  outsize, in, inl)
-               : awslc_prov_be_cipher_tls_decrypt(ctx->state, out, &produced,
-                                                  outsize, in, inl, iv_len);
-  // Withholding a decrypted record wipes past its reported length.
-  if (!awslc_prov_cipher_call_end(
-          ctx, &call, ok, out, produced > inl ? produced : inl, outsize, 1)) {
+  int ok = encrypting ? awslc_prov_be_cipher_tls_encrypt(
+                            ctx->state, out, &produced, outsize, in, inl)
+                      : awslc_prov_be_cipher_tls_decrypt(
+                            ctx->state, out, &produced, outsize, in, inl,
+                            iv_len, ctx->tls_mac, ctx->tls_mac_size);
+  // A decrypted record wrote |inl| bytes. The length it reports is secret until
+  // libssl has checked the MAC, so nothing here may depend on it.
+  if (!awslc_prov_cipher_call_end(ctx, &call, ok, out,
+                                  encrypting ? produced : inl, outsize, 1)) {
     return 0;
   }
   *outl = produced;

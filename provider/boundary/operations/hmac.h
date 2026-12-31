@@ -33,6 +33,16 @@ int awslc_prov_be_hmac_update(void *ctx, const unsigned char *data, size_t len);
 int awslc_prov_be_hmac_final(void *ctx, unsigned char *out, size_t *out_len,
                              size_t out_size);
 
+// Computes the MAC of a TLS CBC record that was not encrypted then MACed: of
+// the 13-byte |header| and the first |data_len| of the |record_len| bytes at
+// |data|, which end in the record's own MAC and padding. |data_len| is secret,
+// and the timing depends only on |record_len|. |out| holds the longest MAC.
+int awslc_prov_be_hmac_tls_record(const char *digest, const unsigned char *key,
+                                  size_t key_len, const unsigned char *header,
+                                  const unsigned char *data, size_t data_len,
+                                  size_t record_len, unsigned char *out,
+                                  size_t *out_len);
+
 // The length of the MAC |ctx| computes, or zero before its first init.
 size_t awslc_prov_be_hmac_size(const void *ctx);
 

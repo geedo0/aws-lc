@@ -333,7 +333,9 @@ int awslc_prov_be_cipher_tls_encrypt(void *ctx, unsigned char *out,
 int awslc_prov_be_cipher_tls_decrypt(void *ctx, unsigned char *out,
                                      size_t *out_len, size_t out_size,
                                      const unsigned char *in, size_t in_len,
-                                     size_t iv_len) {
+                                     size_t iv_len, unsigned char *mac,
+                                     size_t mac_size) {
+  AWSLC_PROV_CIPHER_STATE *state = (AWSLC_PROV_CIPHER_STATE *)ctx;
   size_t padding = 0;
 
   if (!awslc_prov_be_cipher_cipher(ctx, out, out_len, out_size, in, in_len)) {
@@ -341,6 +343,11 @@ int awslc_prov_be_cipher_tls_decrypt(void *ctx, unsigned char *out,
   }
   if (in_len <= iv_len) {
     return 0;
+  }
+  if (mac_size != 0) {
+    return EVP_tls_cbc_extract_mac(mac, out_len, out + iv_len, in_len - iv_len,
+                                   EVP_CIPHER_CTX_block_size(&state->evp),
+                                   mac_size);
   }
   // The last byte is part of the padding and gives the length of the rest.
   padding = (size_t)out[in_len - 1] + 1;

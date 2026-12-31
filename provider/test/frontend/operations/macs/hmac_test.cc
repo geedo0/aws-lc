@@ -27,6 +27,8 @@ constexpr char kMac[] =
 
 // The reason AWS-LC raises.
 constexpr int kAwslcHmacUnsupportedDigest = 106;
+constexpr int kAwslcLibCipher = 30;
+constexpr int kAwslcInvalidOperation = 112;
 
 struct MacCtxDeleter {
   void operator()(EVP_MAC_CTX *ctx) const { EVP_MAC_CTX_free(ctx); }
@@ -130,7 +132,8 @@ TEST_F(HmacTest, DeclaresParams) {
       (std::set<std::string>{OSSL_MAC_PARAM_SIZE, OSSL_MAC_PARAM_BLOCK_SIZE,
                              OSSL_MAC_PARAM_FIPS_APPROVED_INDICATOR}),
       Names(EVP_MAC_CTX_gettable_params(ctx.get())));
-  EXPECT_EQ((std::set<std::string>{OSSL_MAC_PARAM_DIGEST, OSSL_MAC_PARAM_KEY}),
+  EXPECT_EQ((std::set<std::string>{OSSL_MAC_PARAM_DIGEST, OSSL_MAC_PARAM_KEY,
+                                   OSSL_MAC_PARAM_TLS_DATA_SIZE}),
             Names(EVP_MAC_CTX_settable_params(ctx.get())));
 }
 
@@ -295,32 +298,68 @@ TEST_F(HmacTest, ServesDefaultKbkdf) {
 }
 
 // libssl's record MAC: default's EVP_PKEY wrapper around the preferred HMAC.
-// The refusal shows the wrapper ran on ours.
-TEST_F(HmacTest, ServesDefaultPkeyWrapperAndRefusesTlsDataSize) {
-  PkeyPtr pkey(EVP_PKEY_new_raw_private_key_ex(libctx(), "HMAC", kPreferAwslc,
-                                               key_.data(), key_.size()));
-  MdCtxPtr ctx(EVP_MD_CTX_new());
-  ASSERT_TRUE(pkey);
-  ASSERT_TRUE(ctx);
-  ASSERT_TRUE(EVP_DigestSignInit_ex(ctx.get(), nullptr, "SHA2-256", libctx(),
-                                    kPreferAwslc, pkey.get(), nullptr));
-  Bytes out(mac_.size());
-  size_t len = out.size();
-  ASSERT_TRUE(EVP_DigestSign(ctx.get(), out.data(), &len, message_.data(),
-                             message_.size()));
-  EXPECT_EQ(mac_, out);
-
-  size_t tls_data_size = message_.size();
-  const OSSL_PARAM params[] = {
-      OSSL_PARAM_construct_size_t(OSSL_MAC_PARAM_TLS_DATA_SIZE, &tls_data_size),
-      OSSL_PARAM_construct_end()};
-  ERR_clear_error();
-  EXPECT_FALSE(
-      EVP_PKEY_CTX_set_params(EVP_MD_CTX_get_pkey_ctx(ctx.get()), params));
+// For a received CBC record without encrypt-then-MAC it copies a keyed context,
+// sets the record's length, and passes the data with its MAC and padding behind
+// it.
+TEST_F(HmacTest, MacsTlsRecordsThroughDefaultPkeyWrapper) {
+  Bytes header(13, 0x17), record(320, 0x2b);
+  const size_t kDataLen = 100;
+  auto mac_record = [&](const char *propq, const char *digest,
+                        size_t record_len) -> Bytes {
+    PkeyPtr pkey(EVP_PKEY_new_raw_private_key_ex(libctx(), "HMAC", propq,
+                                                 key_.data(), key_.size()));
+    MdCtxPtr keyed(EVP_MD_CTX_new()), ctx(EVP_MD_CTX_new());
+    const OSSL_PARAM params[] = {
+        OSSL_PARAM_construct_size_t(OSSL_MAC_PARAM_TLS_DATA_SIZE, &record_len),
+        OSSL_PARAM_construct_end()};
+    Bytes out(EVP_MAX_MD_SIZE);
+    size_t len = out.size();
+    ERR_clear_error();
+    if (!pkey || !keyed || !ctx ||
+        !EVP_DigestSignInit_ex(keyed.get(), nullptr, digest, libctx(), propq,
+                               pkey.get(), nullptr) ||
+        !EVP_MD_CTX_copy(ctx.get(), keyed.get()) ||
+        !EVP_PKEY_CTX_set_params(EVP_MD_CTX_get_pkey_ctx(ctx.get()), params) ||
+        !EVP_DigestSignUpdate(ctx.get(), header.data(), header.size()) ||
+        !EVP_DigestSignUpdate(ctx.get(), record.data(), kDataLen) ||
+        !EVP_DigestSignFinal(ctx.get(), out.data(), &len)) {
+      return {};
+    }
+    out.resize(len);
+    return out;
+  };
+  for (const char *digest : {"SHA1", "SHA2-256", "SHA2-384"}) {
+    SCOPED_TRACE(digest);
+    const Bytes expected = mac_record(kRequireDefault, digest, 0);
+    ASSERT_FALSE(expected.empty());
+    EXPECT_EQ(expected, mac_record(kPreferAwslc, digest, record.size()));
+  }
+  // No TLS suite has this MAC, and only AWS-LC refuses it here.
+  EXPECT_TRUE(mac_record(kPreferAwslc, "SHA2-512", record.size()).empty());
   const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
   ASSERT_EQ(1u, ours.size());
-  EXPECT_EQ((unsigned long)AWSLC_PROV_R_INVALID_PARAMETER, ours[0].reason());
-  EXPECT_EQ(OSSL_MAC_PARAM_TLS_DATA_SIZE, ours[0].data);
+  EXPECT_EQ(AWSLC_PROV_ERROR_REASON(kAwslcLibCipher, kAwslcInvalidOperation),
+            ours[0].reason());
+}
+
+// AWS-LC computes this HMAC outside its FIPS module.
+TEST_F(HmacTest, TlsRecordMacIsUnapproved) {
+  size_t record_len = 64;
+  const OSSL_PARAM params[] = {
+      OSSL_PARAM_construct_size_t(OSSL_MAC_PARAM_TLS_DATA_SIZE, &record_len),
+      OSSL_PARAM_construct_end()};
+  MacCtxPtr ctx = NewKeyedCtx();
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(EVP_MAC_CTX_set_params(ctx.get(), params));
+  const Bytes header(13), record(record_len);
+  Bytes out(EVP_MAX_MD_SIZE);
+  size_t len = 0;
+  ASSERT_TRUE(EVP_MAC_update(ctx.get(), header.data(), header.size()));
+  EXPECT_FALSE(EVP_MAC_final(ctx.get(), out.data(), &len, out.size()));
+  ERR_clear_error();
+  ASSERT_TRUE(EVP_MAC_update(ctx.get(), record.data(), 16));
+  EXPECT_TRUE(EVP_MAC_final(ctx.get(), out.data(), &len, out.size()));
+  EXPECT_EQ(0, FipsIndicator(ctx.get()));
 }
 
 }  // namespace

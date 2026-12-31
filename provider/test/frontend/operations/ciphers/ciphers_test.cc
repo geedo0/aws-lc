@@ -57,11 +57,11 @@ class CipherTest : public ProviderTest {
     return ctx;
   }
 
-  // A context set up as libssl sets up a CBC record cipher for |version| with
-  // encrypt-then-MAC.
-  CipherCtxPtr TlsRecordCtx(EVP_CIPHER *cipher, int encrypt, int version) {
+  // A context set up as libssl sets up a CBC record cipher for |version|. Only
+  // records without encrypt-then-MAC have a |mac_size|.
+  CipherCtxPtr TlsRecordCtx(EVP_CIPHER *cipher, int encrypt, int version,
+                            size_t mac_size = 0) {
     CipherCtxPtr ctx(EVP_CIPHER_CTX_new());
-    size_t mac_size = 0;
     const OSSL_PARAM params[] = {
         OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_TLS_VERSION, &version),
         OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_TLS_MAC_SIZE, &mac_size),
@@ -81,12 +81,13 @@ class CipherTest : public ProviderTest {
 TEST_F(CipherTest, DeclaresParams) {
   CipherPtr cipher = Fetch(kRequireAwslc);
   ASSERT_TRUE(cipher);
-  EXPECT_EQ((std::set<std::string>{
-                OSSL_CIPHER_PARAM_KEYLEN, OSSL_CIPHER_PARAM_IVLEN,
-                OSSL_CIPHER_PARAM_PADDING, OSSL_CIPHER_PARAM_IV,
-                OSSL_CIPHER_PARAM_UPDATED_IV, OSSL_CIPHER_PARAM_NUM,
-                OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR}),
-            Names(EVP_CIPHER_gettable_ctx_params(cipher.get())));
+  EXPECT_EQ(
+      (std::set<std::string>{OSSL_CIPHER_PARAM_KEYLEN, OSSL_CIPHER_PARAM_IVLEN,
+                             OSSL_CIPHER_PARAM_PADDING, OSSL_CIPHER_PARAM_IV,
+                             OSSL_CIPHER_PARAM_UPDATED_IV,
+                             OSSL_CIPHER_PARAM_NUM, OSSL_CIPHER_PARAM_TLS_MAC,
+                             OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR}),
+      Names(EVP_CIPHER_gettable_ctx_params(cipher.get())));
   EXPECT_EQ((std::set<std::string>{
                 OSSL_CIPHER_PARAM_KEYLEN, OSSL_CIPHER_PARAM_PADDING,
                 OSSL_CIPHER_PARAM_TLS_VERSION, OSSL_CIPHER_PARAM_TLS_MAC_SIZE}),
@@ -94,22 +95,19 @@ TEST_F(CipherTest, DeclaresParams) {
 }
 
 // Each asks for behavior the provider lacks, so dropping one would change the
-// result silently. SSL 3.0 pads differently, a MAC size asks for a
-// constant-time MAC removal, and a caller that shortens the key length passes a
-// key buffer of that length.
+// result silently. SSL 3.0 pads differently, no MAC is as long as the one asked
+// for, and a caller that shortens the key length passes a key buffer of that
+// length.
 TEST_F(CipherTest, RefusesParametersItCannotHonor) {
   CipherPtr cipher = Fetch(kRequireAwslc);
   ASSERT_TRUE(cipher);
   unsigned int version = SSL3_VERSION;
-  size_t mac_size = 20;
-  unsigned char mac[20] = {0};
+  size_t mac_size = EVP_MAX_MD_SIZE + 1;
   unsigned int num = 3;
   size_t keylen = 8;
   const OSSL_PARAM kRefused[] = {
       OSSL_PARAM_construct_uint(OSSL_CIPHER_PARAM_TLS_VERSION, &version),
       OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_TLS_MAC_SIZE, &mac_size),
-      OSSL_PARAM_construct_octet_string(OSSL_CIPHER_PARAM_TLS_MAC, mac,
-                                        sizeof(mac)),
       OSSL_PARAM_construct_uint(OSSL_CIPHER_PARAM_NUM, &num),
       OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_KEYLEN, &keylen),
   };
@@ -193,6 +191,64 @@ TEST_F(CipherTest, RefusesTlsRecordWithBadPadding) {
     EXPECT_EQ(Bytes(sealed.size(), 0), sealed);
     EXPECT_EQ(1u, ProviderErrors(DrainErrors()).size());
   }
+}
+
+// Without encrypt-then-MAC, opening a record also takes its MAC off, and a
+// record with bad padding opens to a MAC that cannot match, not to an error.
+TEST_F(CipherTest, TakesMacOffTlsRecordsLikeDefault) {
+  constexpr size_t kMacSize = 20;
+  CipherPtr providers[] = {Fetch(kRequireDefault), Fetch(kRequireAwslc)};
+  ASSERT_TRUE(providers[0]);
+  ASSERT_TRUE(providers[1]);
+  for (int version : {TLS1_VERSION, TLS1_2_VERSION}) {
+    SCOPED_TRACE(version);
+    // A record of 80 bytes, |padding| of them padding.
+    for (size_t padding : {1, 40}) {
+      SCOPED_TRACE(padding);
+      for (bool spoiled : {false, true}) {
+        SCOPED_TRACE(spoiled);
+        Bytes record(80, (unsigned char)(padding - 1));
+        for (size_t i = 0; i < record.size() - padding; i++) {
+          record[i] = (unsigned char)(0x80 + i);
+        }
+        if (spoiled) {
+          record.back() = 200;
+        }
+        const Bytes sent_mac(record.end() - padding - kMacSize,
+                             record.end() - padding);
+        Bytes sealed;
+        ASSERT_TRUE(
+            Crypt(providers[0].get(), 1, key_, iv_, record, 0, &sealed));
+
+        int lens[2];
+        Bytes macs[2];
+        for (int i = 0; i < 2; i++) {
+          CipherCtxPtr open =
+              TlsRecordCtx(providers[i].get(), 0, version, kMacSize);
+          ASSERT_TRUE(open);
+          Bytes opened = sealed;
+          ASSERT_TRUE(EVP_CipherUpdate(open.get(), opened.data(), &lens[i],
+                                       opened.data(), (int)opened.size()));
+          void *mac = nullptr;
+          OSSL_PARAM params[] = {OSSL_PARAM_construct_octet_ptr(
+                                     OSSL_CIPHER_PARAM_TLS_MAC, &mac, kMacSize),
+                                 OSSL_PARAM_construct_end()};
+          ASSERT_TRUE(EVP_CIPHER_CTX_get_params(open.get(), params));
+          ASSERT_EQ(kMacSize, params[0].return_size);
+          macs[i].assign((unsigned char *)mac, (unsigned char *)mac + kMacSize);
+        }
+        EXPECT_EQ(lens[0], lens[1]);
+        if (spoiled) {
+          EXPECT_NE(macs[0], macs[1]);
+          EXPECT_NE(sent_mac, macs[1]);
+        } else {
+          EXPECT_EQ(macs[0], macs[1]);
+          EXPECT_EQ(sent_mac, macs[1]);
+        }
+      }
+    }
+  }
+  EXPECT_EQ(0ul, ERR_peek_error());
 }
 
 // Padding reaches AWS-LC: default decrypts our unpadded output only with

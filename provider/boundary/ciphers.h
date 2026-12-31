@@ -81,13 +81,18 @@ int awslc_prov_be_cipher_tls_encrypt(void *ctx, unsigned char *out,
                                      size_t *out_len, size_t out_size,
                                      const unsigned char *in, size_t in_len);
 
-// Decrypts |in| and checks its padding, with |*out_len| set to the length left
-// between the |iv_len| bytes of explicit IV and the padding. Its timing reveals
-// the padding, so the record must already be authenticated.
+// Decrypts |in| and removes its padding, with |*out_len| set to the length left
+// after the |iv_len| bytes of explicit IV.
+//
+// A |mac_size| also takes a MAC of that length off the end and puts it in
+// |mac|. Its value and |*out_len| then stay secret until the MAC is checked:
+// bad padding is not an error but yields a random MAC. With no |mac_size| the
+// timing reveals the padding, so the record must already be authenticated.
 int awslc_prov_be_cipher_tls_decrypt(void *ctx, unsigned char *out,
                                      size_t *out_len, size_t out_size,
                                      const unsigned char *in, size_t in_len,
-                                     size_t iv_len);
+                                     size_t iv_len, unsigned char *mac,
+                                     size_t mac_size);
 
 #if defined(__cplusplus)
 }  // extern "C"
