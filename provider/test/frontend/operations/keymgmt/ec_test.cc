@@ -567,14 +567,16 @@ TEST_F(EcKeymgmtTest, DeclaresParamsLikeDefault) {
   EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_EC_SEED},
             Difference(Names(EVP_PKEY_settable_params(theirs.get())),
                        Names(EVP_PKEY_settable_params(ours.get()))));
-  EXPECT_EQ(
-      (std::set<std::string>{
-          OSSL_PKEY_PARAM_EC_SEED, OSSL_PKEY_PARAM_EC_CHAR2_M,
-          OSSL_PKEY_PARAM_EC_CHAR2_TYPE, OSSL_PKEY_PARAM_EC_CHAR2_TP_BASIS,
-          OSSL_PKEY_PARAM_EC_CHAR2_PP_K1, OSSL_PKEY_PARAM_EC_CHAR2_PP_K2,
-          OSSL_PKEY_PARAM_EC_CHAR2_PP_K3}),
-      Difference(Names(EVP_PKEY_gettable_params(theirs.get())),
-                 Names(EVP_PKEY_gettable_params(ours.get()))));
+  std::set<std::string> gettable_missing = {OSSL_PKEY_PARAM_EC_SEED};
+#if !defined(OPENSSL_NO_EC2M)
+  gettable_missing.insert(
+      {OSSL_PKEY_PARAM_EC_CHAR2_M, OSSL_PKEY_PARAM_EC_CHAR2_TYPE,
+       OSSL_PKEY_PARAM_EC_CHAR2_TP_BASIS, OSSL_PKEY_PARAM_EC_CHAR2_PP_K1,
+       OSSL_PKEY_PARAM_EC_CHAR2_PP_K2, OSSL_PKEY_PARAM_EC_CHAR2_PP_K3});
+#endif
+  EXPECT_EQ(gettable_missing,
+            Difference(Names(EVP_PKEY_gettable_params(theirs.get())),
+                       Names(EVP_PKEY_gettable_params(ours.get()))));
 
   std::set<std::string> gen[2], fromdata[2];
   const char *const kPropqs[] = {kRequireAwslc, kRequireDefault};
