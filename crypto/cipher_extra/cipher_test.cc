@@ -16,9 +16,11 @@
 #include <openssl/chacha.h>
 #include <openssl/cipher.h>
 #include <openssl/err.h>
+#include <openssl/hmac.h>
 #include <openssl/nid.h>
 #include <openssl/obj.h>
 #include <openssl/rand.h>
+#include <openssl/service_indicator.h>
 #include <openssl/sha.h>
 #include <openssl/span.h>
 
@@ -1300,6 +1302,162 @@ TEST(CipherTest, SHA384WithSecretSuffix) {
   }
 }
 
+// A decrypted TLS CBC record: |data_len| bytes of data, the MAC of |header| and
+// that data, and |padding| bytes of padding, counting the length byte.
+struct TLSCBCRecord {
+  TLSCBCRecord(const EVP_MD *md, size_t data_len, size_t padding)
+      : key(EVP_MD_size(md)), record(data_len), mac(EVP_MD_size(md)) {
+    RAND_bytes(key.data(), key.size());
+    RAND_bytes(record.data(), record.size());
+    RAND_bytes(header, 11);
+    header[11] = static_cast<uint8_t>(data_len >> 8);
+    header[12] = static_cast<uint8_t>(data_len);
+    std::vector<uint8_t> input(header, header + sizeof(header));
+    input.insert(input.end(), record.begin(), record.end());
+    unsigned mac_len;
+    HMAC(md, key.data(), key.size(), input.data(), input.size(), mac.data(),
+         &mac_len);
+    record.insert(record.end(), mac.begin(), mac.end());
+    record.insert(record.end(), padding, static_cast<uint8_t>(padding - 1));
+  }
+
+  std::vector<uint8_t> key;
+  uint8_t header[13];
+  std::vector<uint8_t> record;
+  std::vector<uint8_t> mac;
+};
+
+TEST(CipherTest, TLSCBCOpenRecord) {
+  for (const EVP_MD *md : {EVP_sha1(), EVP_sha256(), EVP_sha384()}) {
+    SCOPED_TRACE(EVP_MD_type(md));
+    const size_t mac_size = EVP_MD_size(md);
+    for (size_t record_len : {64, 80, 256, 304, 320, 512, 1024}) {
+      SCOPED_TRACE(record_len);
+      for (size_t padding = 1; padding <= 256; padding++) {
+        if (record_len < mac_size + padding) {
+          break;
+        }
+        SCOPED_TRACE(padding);
+        const size_t data_len = record_len - mac_size - padding;
+        TLSCBCRecord r(md, data_len, padding);
+        ASSERT_EQ(record_len, r.record.size());
+        CONSTTIME_SECRET(r.key.data(), r.key.size());
+        CONSTTIME_SECRET(r.header, sizeof(r.header));
+        CONSTTIME_SECRET(r.record.data(), r.record.size());
+
+        uint8_t record_mac[EVP_MAX_MD_SIZE], mac[EVP_MAX_MD_SIZE];
+        size_t secret_len, mac_len;
+        ASSERT_TRUE(EVP_tls_cbc_extract_mac(record_mac, &secret_len,
+                                            r.record.data(), r.record.size(),
+                                            AES_BLOCK_SIZE, mac_size));
+        ASSERT_TRUE(EVP_tls_cbc_digest_record(
+            md, mac, &mac_len, r.header, r.record.data(), secret_len,
+            r.record.size(), r.key.data(), r.key.size()));
+
+        CONSTTIME_DECLASSIFY(&secret_len, sizeof(secret_len));
+        CONSTTIME_DECLASSIFY(record_mac, sizeof(record_mac));
+        CONSTTIME_DECLASSIFY(mac, sizeof(mac));
+        EXPECT_EQ(data_len, secret_len);
+        EXPECT_EQ(Bytes(r.mac), Bytes(record_mac, mac_size));
+        EXPECT_EQ(Bytes(r.mac), Bytes(mac, mac_len));
+      }
+    }
+  }
+}
+
+// Bad padding succeeds like any other record, with a MAC nobody can predict.
+TEST(CipherTest, TLSCBCExtractMACBadPadding) {
+  const size_t mac_size = SHA_DIGEST_LENGTH;
+  const TLSCBCRecord good(EVP_sha1(), 44, 16);
+  std::vector<uint8_t> first_byte = good.record, too_long = good.record;
+  first_byte[first_byte.size() - 16] ^= 1;
+  too_long.back()++;
+  struct {
+    const char *name;
+    std::vector<uint8_t> record;
+  } kTests[] = {
+      {"first byte of the padding", first_byte},
+      {"length one too long", too_long},
+      // Consistent padding, but 61 bytes of it leave 19 for the MAC.
+      {"no room for the MAC", std::vector<uint8_t>(80, 60)},
+      {"longer than the record", std::vector<uint8_t>(80, 255)},
+  };
+  for (auto &t : kTests) {
+    SCOPED_TRACE(t.name);
+    const std::vector<uint8_t> record = t.record;
+    const size_t bad_data_len = record.size() - mac_size;
+    CONSTTIME_SECRET(t.record.data(), t.record.size());
+    uint8_t macs[2][EVP_MAX_MD_SIZE];
+    for (auto &mac : macs) {
+      size_t data_len;
+      ASSERT_TRUE(EVP_tls_cbc_extract_mac(mac, &data_len, t.record.data(),
+                                          t.record.size(), AES_BLOCK_SIZE,
+                                          mac_size));
+      CONSTTIME_DECLASSIFY(mac, sizeof(macs[0]));
+      CONSTTIME_DECLASSIFY(&data_len, sizeof(data_len));
+      EXPECT_EQ(bad_data_len, data_len);
+      EXPECT_NE(Bytes(&record[bad_data_len], mac_size), Bytes(mac, mac_size));
+    }
+    EXPECT_NE(Bytes(macs[0], mac_size), Bytes(macs[1], mac_size));
+  }
+}
+
+#if defined(AWSLC_FIPS)
+// The random MAC and the hashes come from approved services, but neither
+// function is one.
+TEST(CipherTest, TLSCBCServiceIndicatorNotApproved) {
+  const TLSCBCRecord r(EVP_sha256(), 20, 12);
+  uint8_t mac[EVP_MAX_MD_SIZE];
+  size_t len;
+  FIPSStatus approved = AWSLC_APPROVED;
+  CALL_SERVICE_AND_CHECK_APPROVED(
+      approved, ASSERT_TRUE(EVP_tls_cbc_extract_mac(
+                    mac, &len, r.record.data(), r.record.size(), AES_BLOCK_SIZE,
+                    SHA256_DIGEST_LENGTH)));
+  EXPECT_EQ(AWSLC_NOT_APPROVED, approved);
+  approved = AWSLC_APPROVED;
+  CALL_SERVICE_AND_CHECK_APPROVED(
+      approved, ASSERT_TRUE(EVP_tls_cbc_digest_record(
+                    EVP_sha256(), mac, &len, r.header, r.record.data(), 20,
+                    r.record.size(), r.key.data(), r.key.size())));
+  EXPECT_EQ(AWSLC_NOT_APPROVED, approved);
+}
+#endif
+
+TEST(CipherTest, TLSCBCRejectsPublicErrors) {
+  uint8_t mac[EVP_MAX_MD_SIZE];
+  size_t len;
+  const std::vector<uint8_t> zeros(1024);
+  auto extract = [&](size_t in_len, size_t block_size, size_t mac_size) {
+    ERR_clear_error();
+    return EVP_tls_cbc_extract_mac(mac, &len, zeros.data(), in_len, block_size,
+                                   mac_size);
+  };
+  // The shortest record holds a MAC and a padding length.
+  EXPECT_TRUE(extract(48, 16, 47));
+  EXPECT_FALSE(extract(48, 16, 48));
+  EXPECT_FALSE(extract(0, 16, 20));
+  EXPECT_FALSE(extract(47, 16, 20));
+  EXPECT_FALSE(extract(80, 0, 20));
+  EXPECT_FALSE(extract(80, 16, 0));
+  EXPECT_FALSE(extract(160, 16, EVP_MAX_MD_SIZE + 1));
+
+  auto digest = [&](const EVP_MD *md, size_t data_size, unsigned key_len) {
+    ERR_clear_error();
+    return EVP_tls_cbc_digest_record(md, mac, &len, zeros.data(), zeros.data(),
+                                     data_size, zeros.size(), zeros.data(),
+                                     key_len);
+  };
+  // The MAC and 256 bytes of padding are the most that can follow the data.
+  const size_t min_data = zeros.size() - SHA_DIGEST_LENGTH - 256;
+  EXPECT_TRUE(digest(EVP_sha1(), min_data, SHA_CBLOCK));
+  EXPECT_FALSE(digest(EVP_sha1(), min_data - 1, SHA_CBLOCK));
+  EXPECT_TRUE(digest(EVP_sha1(), zeros.size(), SHA_CBLOCK));
+  EXPECT_FALSE(digest(EVP_sha1(), zeros.size() + 1, SHA_CBLOCK));
+  EXPECT_FALSE(digest(EVP_sha1(), min_data, SHA_CBLOCK + 1));
+  EXPECT_FALSE(digest(EVP_sha512(), min_data, SHA512_DIGEST_LENGTH));
+  ERR_clear_error();
+}
 
 TEST(CipherTest, GetCipher) {
   const auto test_get_cipher = [](int nid, const char *name) {
