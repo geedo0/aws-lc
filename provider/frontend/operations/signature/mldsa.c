@@ -35,7 +35,9 @@ typedef struct {
 
 static const OSSL_PARAM awslc_prov_mldsa_sig_settable[] = {
     OSSL_PARAM_octet_string(OSSL_SIGNATURE_PARAM_CONTEXT_STRING, NULL, 0),
-    OSSL_PARAM_int(OSSL_SIGNATURE_PARAM_MU, NULL), OSSL_PARAM_END};
+    OSSL_PARAM_int(OSSL_SIGNATURE_PARAM_MU, NULL),
+    OSSL_PARAM_int(OSSL_SIGNATURE_PARAM_MESSAGE_ENCODING, NULL),
+    OSSL_PARAM_int(OSSL_SIGNATURE_PARAM_DETERMINISTIC, NULL), OSSL_PARAM_END};
 
 static const OSSL_PARAM awslc_prov_mldsa_sig_gettable[] = {
     OSSL_PARAM_octet_string(OSSL_SIGNATURE_PARAM_ALGORITHM_ID, NULL, 0),
@@ -85,8 +87,7 @@ static int awslc_prov_mldsa_sig_set_ctx_params(void *vctx,
     return 0;
   }
   // Refused, not ignored: AWS-LC signs hedged and encodes every message, and a
-  // signature made otherwise than the caller asked looks like any other. None
-  // is settable, because only the value that matches AWS-LC is accepted.
+  // signature made otherwise than the caller asked looks like any other.
   if (ctx->signing) {
     p = OSSL_PARAM_locate_const(params, OSSL_SIGNATURE_PARAM_TEST_ENTROPY);
     if (p != NULL) {

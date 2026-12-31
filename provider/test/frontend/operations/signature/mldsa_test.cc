@@ -355,8 +355,15 @@ TEST_F(MlDsaSignatureTest, DeclaresParams) {
   ASSERT_TRUE(EVP_DigestSignInit_ex(ctx.get(), &pctx, nullptr, libctx(),
                                     kRequireAwslc, key.get(), nullptr));
   EXPECT_EQ((std::set<std::string>{OSSL_SIGNATURE_PARAM_CONTEXT_STRING,
-                                   OSSL_SIGNATURE_PARAM_MU}),
+                                   OSSL_SIGNATURE_PARAM_MU,
+                                   OSSL_SIGNATURE_PARAM_MESSAGE_ENCODING,
+                                   OSSL_SIGNATURE_PARAM_DETERMINISTIC}),
             Names(EVP_PKEY_CTX_settable_params(pctx)));
+  // This route, the CLI's -pkeyopt, takes only a declared name.
+  EXPECT_EQ(1, EVP_PKEY_CTX_ctrl_str(pctx, "message-encoding", "1"));
+  EXPECT_EQ(1, EVP_PKEY_CTX_ctrl_str(pctx, "deterministic", "0"));
+  EXPECT_NE(1, EVP_PKEY_CTX_ctrl_str(pctx, "deterministic", "1"));
+  ERR_clear_error();
   EXPECT_EQ(
       (std::set<std::string>{OSSL_SIGNATURE_PARAM_ALGORITHM_ID,
                              OSSL_SIGNATURE_PARAM_FIPS_APPROVED_INDICATOR}),
