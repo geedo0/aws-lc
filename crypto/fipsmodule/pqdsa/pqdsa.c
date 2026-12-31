@@ -6,6 +6,7 @@
 
 #include "../delocate.h"
 #include "../../evp_extra/internal.h"
+#include "../cpucap/internal.h"
 #include "../ml_dsa/ml_dsa.h"
 #include "internal.h"
 
@@ -178,12 +179,16 @@ err:
  * The function performs the following steps:
  * 1. Generates a keypair from the provided seed.
  * 2. Derives a public key from the provided expanded private key.
- * 3. Compares the public keys from steps 1 and 2 to ensure consistency.
+ * 3. Compares the public keys from steps 1 and 2, and the private key from step
+ *    1 with the provided one, to ensure consistency.
  * 4. If consistent, stores the seed, expanded private key, and derived public key
  *    in the PQDSA_KEY structure.
  */
 int PQDSA_KEY_set_raw_keypair_from_both(PQDSA_KEY *key, CBS *seed,
                                         CBS *expanded_key) {
+  // No EVP entry point sets DIT on the way to the private key comparison below.
+  SET_DIT_AUTO_RESET;
+
   // Check if the parsed length corresponds with the expected length.
   if (CBS_len(seed) != key->pqdsa->keygen_seed_len ||
       CBS_len(expanded_key) != key->pqdsa->private_key_len) {
@@ -225,9 +230,13 @@ int PQDSA_KEY_set_raw_keypair_from_both(PQDSA_KEY *key, CBS *seed,
     goto err;
   }
 
-  // Compare public keys for consistency.
+  // RFC 9881, section 8.2 requires the private keys to be bytewise equal. The
+  // public keys alone are not enough, as they do not depend on K.
   if (CRYPTO_memcmp(seed_public_key, expanded_public_key,
-                    key->pqdsa->public_key_len) != 0) {
+                    key->pqdsa->public_key_len) != 0 ||
+      constant_time_declassify_int(
+          CRYPTO_memcmp(seed_private_key, CBS_data(expanded_key),
+                        key->pqdsa->private_key_len) != 0)) {
     OPENSSL_PUT_ERROR(EVP, EVP_R_DECODE_ERROR);
     goto err;
   }
