@@ -251,7 +251,7 @@ behaviors below asks for it by name, with the property query `provider=default`.
 | Randomness in signatures | Deterministic ECDSA nonces, deterministic ML-DSA signing, and caller-supplied ML-DSA randomness are refused. |
 | Ed25519 | `Ed25519ctx` is not provided. |
 | EC curves | Curves other than those in `ALGORITHM_SUPPORT.md` fail at key generation and import. Keys on them that OpenSSL decodes from a file still work, through the default provider. Keys made from an `EC_KEY` object do not. |
-| RSA key generation | Two primes and the public exponent 65537 only. |
+| RSA key generation | Two primes, the public exponent 65537, and a size of 2048 bits or more in multiples of 128. `openssl genrsa 1024` and `ssh-keygen -b 3000` fail. |
 | RSA private keys | Keys of more than two primes fail at import, as do keys with a public exponent over 33 bits that lack a CRT value. Those that OpenSSL decodes or imports into the default provider still work through it. Keys made from an `RSA` object do not. |
 | Keys derived from input material | `dhkem-ikm` is refused, so `OSSL_HPKE_keygen` works only without `ikm`. |
 | AES-WRAP-PAD | Only the initial value RFC 5649 defines. |
