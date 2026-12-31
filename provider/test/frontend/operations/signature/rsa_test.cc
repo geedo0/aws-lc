@@ -218,6 +218,61 @@ TEST_F(RsaSignatureTest, MapsOpenSslSaltLengths) {
   ERR_clear_error();
 }
 
+// The modulus here leaves SHA-512 less than its own length of salt, and its top
+// byte holds one bit, which PSS does not use.
+TEST_F(RsaSignatureTest, FitsSaltToTheModulus) {
+  PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), "RSA", kRequireDefault));
+  EVP_PKEY *raw = nullptr;
+  ASSERT_TRUE(ctx);
+  ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
+  ASSERT_GT(EVP_PKEY_CTX_set_rsa_keygen_bits(ctx.get(), 1025), 0);
+  ASSERT_GT(EVP_PKEY_generate(ctx.get(), &raw), 0);
+  PkeyPtr key(raw);
+  constexpr char kSalt[] = "62";  // 129 - 64 - 2, less the unused byte.
+
+  const Bytes ours =
+      Sign(key.get(), kRequireAwslc, "SHA2-512", Pss("auto-digestmax"));
+  ASSERT_FALSE(ours.empty());
+  EXPECT_EQ(1,
+            Verify(key.get(), kRequireDefault, "SHA2-512", Pss(kSalt), ours));
+  const Bytes theirs = Sign(key.get(), kRequireDefault, "SHA2-512", Pss(kSalt));
+  ASSERT_FALSE(theirs.empty());
+  EXPECT_EQ(1,
+            Verify(key.get(), kRequireAwslc, "SHA2-512", Pss("max"), theirs));
+}
+
+// OpenSSL documents the salt length as an integer or a string, either way
+// round.
+TEST_F(RsaSignatureTest, TakesSaltLengthAsAnInteger) {
+  PkeyPtr key = Decode();
+  ASSERT_TRUE(key);
+  MdCtxPtr ctx(EVP_MD_CTX_new());
+  EVP_PKEY_CTX *pctx = nullptr;
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(EVP_DigestSignInit_ex(ctx.get(), &pctx, kSignatureDigest,
+                                    libctx(), kRequireAwslc, key.get(),
+                                    nullptr));
+  ASSERT_TRUE(Apply(pctx, kPss));
+  int saltlen = 20;
+  char text[8] = "";
+  const OSSL_PARAM set[] = {
+      OSSL_PARAM_construct_int(OSSL_SIGNATURE_PARAM_PSS_SALTLEN, &saltlen),
+      OSSL_PARAM_construct_end()};
+  OSSL_PARAM get[] = {OSSL_PARAM_construct_utf8_string(
+                          OSSL_SIGNATURE_PARAM_PSS_SALTLEN, text, sizeof(text)),
+                      OSSL_PARAM_construct_end()};
+  ASSERT_TRUE(EVP_PKEY_CTX_set_params(pctx, set));
+  ASSERT_TRUE(EVP_PKEY_CTX_get_params(pctx, get));
+  EXPECT_STREQ("20", text);
+
+  Bytes sig(256);
+  size_t len = sig.size();
+  ASSERT_TRUE(EVP_DigestSign(ctx.get(), sig.data(), &len, Message(),
+                             sizeof(kMessage) - 1));
+  EXPECT_EQ(
+      1, Verify(key.get(), kRequireDefault, kSignatureDigest, Pss("20"), sig));
+}
+
 // A UTF-8 value ends at its data_size, even when no NUL follows it.
 TEST_F(RsaSignatureTest, ReadsStringParamsOnlyToDataSize) {
   PkeyPtr key = Decode();
@@ -285,7 +340,8 @@ TEST_F(RsaSignatureTest, ReportsParametersLikeDefault) {
     std::string mgf1_digest;
     std::vector<unsigned char> algorithm_id;
   };
-  auto report = [&](const char *propq, const char *md, bool pss, bool verify) {
+  auto report = [&](const char *propq, const char *md, bool pss, bool verify,
+                    int saltlen) {
     Report out;
     MdCtxPtr ctx(EVP_MD_CTX_new());
     EVP_PKEY_CTX *pctx = nullptr;
@@ -302,7 +358,7 @@ TEST_F(RsaSignatureTest, ReportsParametersLikeDefault) {
     // Verify keeps the default salt length, which there accepts any salt.
     if (pss && !verify &&
         (EVP_PKEY_CTX_set_rsa_mgf1_md_name(pctx, "SHA2-384", nullptr) <= 0 ||
-         EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx, RSA_PSS_SALTLEN_AUTO) <= 0)) {
+         EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx, saltlen) <= 0)) {
       return out;
     }
     char padding_name[16] = {0};
@@ -344,17 +400,24 @@ TEST_F(RsaSignatureTest, ReportsParametersLikeDefault) {
     const char *md;
     bool pss;
     bool verify;
+    int saltlen;
   } kCases[] = {
-      {"PKCS#1 v1.5 sign", kSignatureDigest, false, false},
-      {"PSS sign", kSignatureDigest, true, false},
-      {"PSS verify", kSignatureDigest, true, true},
+      {"PKCS#1 v1.5 sign", kSignatureDigest, false, false, 0},
+      {"PSS sign", kSignatureDigest, true, false, RSA_PSS_SALTLEN_AUTO},
+      {"PSS sign, digest's salt length", kSignatureDigest, true, false,
+       RSA_PSS_SALTLEN_DIGEST},
+      // DER leaves out a value that is the field's default.
+      {"PSS sign, salt of 20", kSignatureDigest, true, false, 20},
+      {"PSS verify", kSignatureDigest, true, true, 0},
       // PSS nests the digest's own AlgorithmIdentifier.
-      {"PSS sign, SHA-512/256", "SHA2-512/256", true, false},
+      {"PSS sign, SHA-512/256", "SHA2-512/256", true, false,
+       RSA_PSS_SALTLEN_AUTO},
   };
   for (const auto &c : kCases) {
     SCOPED_TRACE(c.name);
-    const Report ours = report(kRequireAwslc, c.md, c.pss, c.verify);
-    const Report theirs = report(kRequireDefault, c.md, c.pss, c.verify);
+    const Report ours = report(kRequireAwslc, c.md, c.pss, c.verify, c.saltlen);
+    const Report theirs =
+        report(kRequireDefault, c.md, c.pss, c.verify, c.saltlen);
     ASSERT_FALSE(theirs.algorithm_id.empty());
     EXPECT_EQ(theirs.algorithm_id, ours.algorithm_id);
     EXPECT_EQ(theirs.padding, ours.padding);
@@ -486,6 +549,11 @@ TEST_F(RsaSignatureTest, SignsAndRecoversThroughPrehashSlots) {
   ASSERT_TRUE(ours);
   ASSERT_GT(EVP_PKEY_verify_recover_init(ours.get()), 0);
   ASSERT_GT(EVP_PKEY_CTX_set_signature_md(ours.get(), EVP_sha256()), 0);
+  len = 0;
+  ASSERT_GT(EVP_PKEY_verify_recover(ours.get(), nullptr, &len, sig.data(),
+                                    sig.size()),
+            0);
+  EXPECT_EQ(256u, len);
   recovered.assign(256, 0);
   len = recovered.size();
   ASSERT_GT(EVP_PKEY_verify_recover(ours.get(), recovered.data(), &len,
@@ -494,6 +562,59 @@ TEST_F(RsaSignatureTest, SignsAndRecoversThroughPrehashSlots) {
   recovered.resize(len);
   EXPECT_EQ(digest, recovered);
   EXPECT_EQ(0ul, ERR_peek_error());
+}
+
+// With no padding the input is the whole block, so both providers make the one
+// signature it has.
+TEST_F(RsaSignatureTest, SignsWithoutPadding) {
+  PkeyPtr key = Decode();
+  ASSERT_TRUE(key);
+  const Bytes block(256, 0x07);
+  Bytes sigs[2];
+  const char *const kPropqs[] = {kRequireAwslc, kRequireDefault};
+  for (size_t i = 0; i < 2; i++) {
+    SCOPED_TRACE(kPropqs[i]);
+    PkeyCtxPtr ctx = PrehashCtx(key.get(), kPropqs[i]);
+    ASSERT_TRUE(ctx);
+    ASSERT_GT(EVP_PKEY_sign_init(ctx.get()), 0);
+    ASSERT_GT(EVP_PKEY_CTX_set_rsa_padding(ctx.get(), RSA_NO_PADDING), 0);
+    int padding = 0;
+    ASSERT_GT(EVP_PKEY_CTX_get_rsa_padding(ctx.get(), &padding), 0);
+    EXPECT_EQ(RSA_NO_PADDING, padding);
+    sigs[i].resize(256);
+    size_t len = sigs[i].size();
+    ASSERT_GT(EVP_PKEY_sign(ctx.get(), sigs[i].data(), &len, block.data(),
+                            block.size()),
+              0);
+  }
+  EXPECT_EQ(sigs[1], sigs[0]);
+}
+
+// AWS-LC has no X9.31, so asking for it must not leave another padding in
+// force unremarked.
+TEST_F(RsaSignatureTest, RefusesPaddingAwslcLacks) {
+  PkeyPtr key = Decode();
+  ASSERT_TRUE(key);
+  const Options x931 = {{"rsa_padding_mode", "x931"}};
+  EXPECT_FALSE(
+      Sign(key.get(), kRequireDefault, kSignatureDigest, x931).empty());
+  ERR_clear_error();
+  EXPECT_TRUE(Sign(key.get(), kRequireAwslc, kSignatureDigest, x931).empty());
+  const std::vector<ErrorRecord> errors = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, errors.size());
+  EXPECT_EQ(OSSL_SIGNATURE_PARAM_PAD_MODE, errors[0].data);
+}
+
+// PKCS#1 v1.5 has no salt. AWS-LC refuses the length, which is not kept for a
+// later padding to use.
+TEST_F(RsaSignatureTest, RefusesSaltLengthWithoutPss) {
+  PkeyPtr key = Decode();
+  ASSERT_TRUE(key);
+  const Options salt = {{"rsa_pss_saltlen", "20"}};
+  EXPECT_TRUE(Sign(key.get(), kRequireDefault, kSignatureDigest, salt).empty());
+  ERR_clear_error();
+  EXPECT_TRUE(Sign(key.get(), kRequireAwslc, kSignatureDigest, salt).empty());
+  EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
 }
 
 // AWS-LC sees the caller's capacity, not the key size, so a short buffer fails

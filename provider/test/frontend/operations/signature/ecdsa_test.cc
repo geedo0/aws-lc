@@ -176,6 +176,39 @@ TEST_F(EcdsaTest, ReinitWithoutKeyStartsAgainOnSameKey) {
   EXPECT_EQ(1, Verify(key.get(), kRequireDefault, sig, "SHA2-384"));
 }
 
+// With no digest named, a caller may still say how long its input is.
+TEST_F(EcdsaTest, HoldsPrehashToItsDeclaredSize) {
+  PkeyPtr key = Generate(kRequireDefault);
+  ASSERT_TRUE(key);
+  PkeyCtxPtr sign =
+      Prehash(key.get(), kRequireAwslc, EVP_PKEY_sign_init, nullptr);
+  ASSERT_TRUE(sign);
+  size_t size = 20;
+  const OSSL_PARAM params[] = {
+      OSSL_PARAM_construct_size_t(OSSL_SIGNATURE_PARAM_DIGEST_SIZE, &size),
+      OSSL_PARAM_construct_end()};
+  ASSERT_TRUE(EVP_PKEY_CTX_set_params(sign.get(), params));
+
+  const Bytes input(size, 0x5c);
+  Bytes sig(EVP_PKEY_get_size(key.get()));
+  size_t len = sig.size();
+  ASSERT_GT(
+      EVP_PKEY_sign(sign.get(), sig.data(), &len, input.data(), input.size()),
+      0);
+  PkeyCtxPtr verify =
+      Prehash(key.get(), kRequireDefault, EVP_PKEY_verify_init, nullptr);
+  ASSERT_TRUE(verify);
+  EXPECT_EQ(1, EVP_PKEY_verify(verify.get(), sig.data(), len, input.data(),
+                               input.size()));
+
+  const Bytes longer = Digest();
+  len = sig.size();
+  EXPECT_LE(
+      EVP_PKEY_sign(sign.get(), sig.data(), &len, longer.data(), longer.size()),
+      0);
+  EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
+}
+
 // The parameters read back as default reports them, including the DER
 // AlgorithmIdentifier that X.509 and CMS sign under.
 TEST_F(EcdsaTest, ReportsParametersLikeDefault) {

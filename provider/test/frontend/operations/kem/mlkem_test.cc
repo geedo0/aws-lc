@@ -88,6 +88,20 @@ TEST_F(MlKemKemTest, AnswersSizeQueriesLikeDefault) {
   }
 }
 
+// OpenSSL lets a caller who knows the length leave it out.
+TEST_F(MlKemKemTest, DecapsulatesWithoutALength) {
+  PkeyPtr key = Generate(kRequireAwslc);
+  ASSERT_TRUE(key);
+  Bytes ciphertext, secret;
+  ASSERT_TRUE(Encapsulate(key.get(), kRequireDefault, &ciphertext, &secret));
+  PkeyCtxPtr decap = InitCtx(key.get(), false);
+  ASSERT_TRUE(decap);
+  Bytes shared(secret.size());
+  EXPECT_EQ(1, EVP_PKEY_decapsulate(decap.get(), shared.data(), nullptr,
+                                    ciphertext.data(), ciphertext.size()));
+  EXPECT_EQ(secret, shared);
+}
+
 // The caller's buffer sizes, not the KEM's, bound what AWS-LC writes.
 TEST_F(MlKemKemTest, RefusesUndersizedBuffers) {
   PkeyPtr key = Generate(kRequireAwslc);

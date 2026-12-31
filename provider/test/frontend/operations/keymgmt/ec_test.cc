@@ -571,6 +571,10 @@ TEST_F(EcKeymgmtTest, DeclaresParamsLikeDefault) {
     PkeyCtxPtr ctx = GenCtx(kPropqs[i], "P-256");
     ASSERT_TRUE(ctx);
     gen[i] = Names(EVP_PKEY_CTX_settable_params(ctx.get()));
+    if (i == 0) {
+      EXPECT_EQ(std::set<std::string>{OSSL_PKEY_PARAM_FIPS_APPROVED_INDICATOR},
+                Names(EVP_PKEY_CTX_gettable_params(ctx.get())));
+    }
     PkeyCtxPtr import(EVP_PKEY_CTX_new_from_name(libctx(), "EC", kPropqs[i]));
     ASSERT_TRUE(import);
     ASSERT_GT(EVP_PKEY_fromdata_init(import.get()), 0);

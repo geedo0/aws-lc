@@ -111,5 +111,24 @@ TEST_F(X25519KeyexchTest, ReportsKeygenAndDeriveUnapproved) {
   EXPECT_EQ(2 * kFipsBuild, unapproved.count());
 }
 
+// An application that vetoes the derive gets no secret.
+TEST_F(X25519KeyexchTest, VetoWithholdsSecret) {
+  if (!kFipsBuild) {
+    GTEST_SKIP() << "only a FIPS provider asks";
+  }
+  PkeyPtr key = Generate(kRequireAwslc);
+  ASSERT_TRUE(key);
+  PkeyCtxPtr ctx = DeriveCtx(key.get(), key.get(), kRequireAwslc);
+  ASSERT_TRUE(ctx);
+
+  Bytes secret(32, 0xa5);
+  size_t len = secret.size();
+  {
+    UnapprovedCallCounter vetoed(libctx(), 0);
+    EXPECT_LE(EVP_PKEY_derive(ctx.get(), secret.data(), &len), 0);
+  }
+  EXPECT_EQ(Bytes(32, 0), secret);
+}
+
 }  // namespace
 }  // namespace awslc_provider_test

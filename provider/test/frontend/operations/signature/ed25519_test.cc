@@ -164,6 +164,7 @@ class Ed25519SignatureTest : public EcxTest {
 // input was hashed all reached AWS-LC.
 constexpr Case kServed[] = {
     {Entry::kDigestSign, kEd25519, nullptr, nullptr},
+    {Entry::kDigestSign, kEd25519, "Ed25519", nullptr},
     {Entry::kDigestSign, kEd25519, "Ed25519ph", "context"},
     {Entry::kSignMessage, kEd25519, nullptr, nullptr},
     {Entry::kSign, kEd25519, "Ed25519ph", "context"},

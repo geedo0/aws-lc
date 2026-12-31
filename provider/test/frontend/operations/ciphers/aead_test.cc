@@ -712,6 +712,15 @@ TEST_F(AeadTest, GeneratesIvWhenGivenNone) {
     EXPECT_EQ(plaintext_, out);
   }
   EXPECT_NE(ivs[0], ivs[1]);
+
+  // One byte short of what may be random.
+  CipherCtxPtr seal = Start(ours_.get(), 1, key_, {});
+  ASSERT_TRUE(seal);
+  ASSERT_GT(
+      EVP_CIPHER_CTX_ctrl(seal.get(), EVP_CTRL_AEAD_SET_IVLEN, 11, nullptr), 0);
+  Bytes ciphertext;
+  EXPECT_FALSE(Stream(seal.get(), plaintext_, {}, &ciphertext));
+  EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
 }
 
 // Once a message has begun under an IV, nothing but a new IV starts another.
@@ -1001,6 +1010,20 @@ TEST_F(AeadTest, Tls12RecordsInteroperateWithDefault) {
     }
   }
   EXPECT_EQ(0ul, ERR_peek_error());
+}
+
+// What is left of a record after its IV and tag cannot be negative.
+TEST_F(AeadTest, RefusesTls12RecordShorterThanItsOverhead) {
+  TlsRecords open(ours_.get(), 0, key_);
+  for (unsigned char size : {8 + 16, 8 + 16 - 1}) {
+    SCOPED_TRACE(size);
+    unsigned char aad[EVP_AEAD_TLS1_AAD_LEN] = {0, 0,  0, 0, 0, 0,   0,
+                                                0, 23, 3, 3, 0, size};
+    EXPECT_EQ(size == 8 + 16 ? 16 : 0,
+              EVP_CIPHER_CTX_ctrl(open.ctx(), EVP_CTRL_AEAD_TLS1_AAD,
+                                  sizeof(aad), aad));
+  }
+  EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
 }
 
 // DTLS drops a record that fails and goes on with the same context.

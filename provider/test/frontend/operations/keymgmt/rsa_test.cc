@@ -549,16 +549,19 @@ TEST_F(RsaKeymgmtTest, DeclaresGettableParams) {
   EXPECT_EQ(gettable, Names(EVP_KEYMGMT_gettable_params(pss.get())));
 }
 
-TEST_F(RsaKeymgmtTest, DeclaresPssImportTypes) {
-  PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), "RSA-PSS", kRequireAwslc));
-  ASSERT_TRUE(ctx);
-  ASSERT_GT(EVP_PKEY_fromdata_init(ctx.get()), 0);
-  std::set<std::string> importable(std::begin(kComponents),
-                                   std::end(kComponents));
-  importable.insert(std::begin(kPssRestrictions), std::end(kPssRestrictions));
-  importable.insert(OSSL_PKEY_PARAM_RSA_MASKGENFUNC);
-  EXPECT_EQ(importable,
-            Names(EVP_PKEY_fromdata_settable(ctx.get(), EVP_PKEY_KEYPAIR)));
+TEST_F(RsaKeymgmtTest, DeclaresImportTypes) {
+  const auto importable = [this](const char *type) {
+    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), type, kRequireAwslc));
+    return ctx && EVP_PKEY_fromdata_init(ctx.get()) > 0
+               ? Names(EVP_PKEY_fromdata_settable(ctx.get(), EVP_PKEY_KEYPAIR))
+               : std::set<std::string>{};
+  };
+  std::set<std::string> expected(std::begin(kComponents),
+                                 std::end(kComponents));
+  EXPECT_EQ(expected, importable("RSA"));
+  expected.insert(std::begin(kPssRestrictions), std::end(kPssRestrictions));
+  expected.insert(OSSL_PKEY_PARAM_RSA_MASKGENFUNC);
+  EXPECT_EQ(expected, importable("RSA-PSS"));
 }
 
 // AWS-LC cannot encode a SHA3 digest in RSASSA-PSS-params, so the restriction

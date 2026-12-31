@@ -152,6 +152,8 @@ TEST_P(MdTest, MatchesDefault) {
   EXPECT_EQ(EVP_MD_get_block_size(theirs.get()),
             EVP_MD_get_block_size(ours.get()));
   EXPECT_EQ(EVP_MD_get_flags(theirs.get()), EVP_MD_get_flags(ours.get()));
+  EXPECT_EQ(Names(EVP_MD_gettable_params(theirs.get())),
+            Names(EVP_MD_gettable_params(ours.get())));
 
   const Bytes message(200, 0x5c);
   unsigned char expected[EVP_MAX_MD_SIZE], actual[EVP_MAX_MD_SIZE];

@@ -306,6 +306,8 @@ TEST_F(EcxKeymgmtTest, DuplicatesMatchesAndValidates) {
             Octets(dup.get(), OSSL_PKEY_PARAM_PRIV_KEY));
   EXPECT_EQ(1, EVP_PKEY_eq(key.get(), dup.get()));
   EXPECT_EQ(0, EVP_PKEY_eq(key.get(), other.get()));
+  // There are no parameters to differ in or to be wrong.
+  EXPECT_EQ(1, EVP_PKEY_parameters_eq(key.get(), other.get()));
 
   PkeyPtr pub =
       CopyInto(key.get(), kX25519, kRequireAwslc, EVP_PKEY_PUBLIC_KEY);
@@ -318,9 +320,25 @@ TEST_F(EcxKeymgmtTest, DuplicatesMatchesAndValidates) {
     PkeyCtxPtr ctx(
         EVP_PKEY_CTX_new_from_pkey(libctx(), expect.pkey, kRequireAwslc));
     ASSERT_TRUE(ctx);
+    EXPECT_EQ(1, EVP_PKEY_param_check(ctx.get()));
     EXPECT_EQ(1, EVP_PKEY_public_check(ctx.get()));
     EXPECT_EQ(expect.pair_check, EVP_PKEY_check(ctx.get()));
   }
+}
+
+TEST_F(EcxKeymgmtTest, RefusesShortKeyBuffer) {
+  PkeyPtr key = Generate(kRequireAwslc);
+  ASSERT_TRUE(key);
+  const Bytes untouched(32, 0xa5);
+  Bytes out = untouched;
+  size_t len = 0;
+  EXPECT_FALSE(EVP_PKEY_get_octet_string_param(
+      key.get(), OSSL_PKEY_PARAM_PRIV_KEY, out.data(), out.size() - 1, &len));
+  EXPECT_EQ(untouched, out);
+  const std::vector<ErrorRecord> errors = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, errors.size());
+  EXPECT_EQ((unsigned long)AWSLC_PROV_R_OUTPUT_BUFFER_TOO_SMALL,
+            errors[0].reason());
 }
 
 }  // namespace
