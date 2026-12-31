@@ -109,6 +109,17 @@ TEST(Ed25519Test, Malleability) {
       ED25519_verify(kMsgInvalid, sizeof(kMsgInvalid), kSigInvalid, kPub2));
 }
 
+TEST(Ed25519Test, CheckPublicKey) {
+  uint8_t public_key[ED25519_PUBLIC_KEY_LEN];
+  uint8_t private_key[ED25519_PRIVATE_KEY_LEN];
+  ED25519_keypair(public_key, private_key);
+  EXPECT_TRUE(ED25519_check_public_key(public_key));
+
+  // No point on the curve has y = 2.
+  static const uint8_t kNotOnCurve[ED25519_PUBLIC_KEY_LEN] = {0x02};
+  EXPECT_FALSE(ED25519_check_public_key(kNotOnCurve));
+}
+
 TEST(Ed25519Test, KeypairFromSeed) {
   uint8_t public_key1[32], private_key1[64];
   ED25519_keypair(public_key1, private_key1);

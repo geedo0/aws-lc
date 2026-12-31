@@ -920,7 +920,7 @@ EC_group_p521 AWS_LC_1.0 PUBLIC
 EC_group_secp256k1 AWS_LC_1.0 PUBLIC
 EC_hash_to_curve_p256_xmd_sha256_sswu AWS_LC_1.0 PUBLIC
 EC_hash_to_curve_p384_xmd_sha384_sswu AWS_LC_1.0 PUBLIC
-ED25519_check_public_key AWS_LC_1.0 PRIVATE
+ED25519_check_public_key AWS_LC_1.0 PUBLIC
 ED25519_keypair AWS_LC_1.0 PUBLIC
 ED25519_keypair_from_seed AWS_LC_1.0 PUBLIC
 ED25519_sign AWS_LC_1.0 PUBLIC

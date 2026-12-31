@@ -84,6 +84,14 @@ OPENSSL_EXPORT int ED25519_verify(const uint8_t *message, size_t message_len,
                                   const uint8_t signature[ED25519_SIGNATURE_LEN],
                                   const uint8_t public_key[ED25519_PUBLIC_KEY_LEN]);
 
+// ED25519_check_public_key returns one if |public_key| is the encoding of a
+// point on the curve, as decoded by RFC 8032, section 5.1.3, and zero otherwise.
+// Non-canonical encodings are rejected. |ED25519_verify| fails for every
+// signature under a key this function rejects. The point's order is not checked,
+// so points of small order are accepted.
+OPENSSL_EXPORT int ED25519_check_public_key(
+    const uint8_t public_key[ED25519_PUBLIC_KEY_LEN]);
+
 // ED25519ctx_sign sets |out_sig| to be a Ed25519ctx (RFC 8032) pure signature
 // of |message_len| bytes from |message| using |private_key|, and the provided
 // |context_len| bytes for |context|. |context_len| must be greater than zero,
