@@ -139,6 +139,13 @@ static int awslc_prov_names_contain(const char *names, const char *name) {
 
 static size_t awslc_prov_digest_index(const char *name) {
   if (name != NULL) {
+    // The frontend keeps the canonical name it was given, so most lookups are
+    // of a name from this table.
+    for (size_t i = 0; i < AWSLC_PROV_DIGEST_NAME_COUNT; i++) {
+      if (name == awslc_prov_digest_canonical[i]) {
+        return i;
+      }
+    }
     for (size_t i = 0; i < AWSLC_PROV_DIGEST_NAME_COUNT; i++) {
       if (awslc_prov_names_contain(awslc_prov_digest_names[i].names, name)) {
         return i;
