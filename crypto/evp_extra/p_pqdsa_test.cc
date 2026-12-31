@@ -2331,9 +2331,9 @@ TEST_P(PQDSAParameterTest, ParsePrivateKeyBoth) {
   OPENSSL_memcpy(der_corrupt, der_priv, der_priv_len);
 
   // ASN.1 DER "both" format accumulative offsets:
-  // SEQUENCE(2) + INT(3) + SEQ/OID(13) + OCTET/SEQ(4) + seed(34) =
-  // expanded_key starts at offset 62
-  const size_t asn1_expanded_key_offset = 62;
+  // SEQUENCE(4) + INT(3) + SEQ/OID(13) + OCTET(4) + SEQ(4) + seed(34) +
+  // OCTET(4) = expanded_key starts at offset 66
+  const size_t asn1_expanded_key_offset = 66;
   for(size_t i = 0; i < 4; i++) {
     der_corrupt[asn1_expanded_key_offset + i] ^= 0xff;
   }
@@ -2343,10 +2343,18 @@ TEST_P(PQDSAParameterTest, ParsePrivateKeyBoth) {
   EXPECT_FALSE(EVP_parse_private_key(&cbs_corrupt));
   ERR_clear_error();
 
+  // The expanded key is rho (32 bytes), K (32 bytes), and the rest. The public
+  // key does not depend on K, so this difference leaves it unchanged.
+  OPENSSL_memcpy(der_corrupt, der_priv, der_priv_len);
+  der_corrupt[asn1_expanded_key_offset + 32] ^= 0xff;
+  CBS_init(&cbs_corrupt, der_corrupt, der_priv_len);
+  EXPECT_FALSE(EVP_parse_private_key(&cbs_corrupt));
+  ERR_clear_error();
+
   // ---- 4. Test with corrupted seed ----
   OPENSSL_memcpy(der_corrupt, der_priv, der_priv_len);
-  // The seed is in the 32 bytes immediately before the expanded key
-  const size_t asn1_seed_offset = asn1_expanded_key_offset - 32;
+  // The seed is in the 32 bytes immediately before the expanded key's header
+  const size_t asn1_seed_offset = asn1_expanded_key_offset - 4 - 32;
   for(size_t i = 0; i < 4; i++) {
     der_corrupt[asn1_seed_offset + i] ^= 0xff;
   }
