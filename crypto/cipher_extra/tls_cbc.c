@@ -4,13 +4,17 @@
 #include <assert.h>
 #include <string.h>
 
+#include <openssl/cipher.h>
 #include <openssl/digest.h>
+#include <openssl/err.h>
 #include <openssl/nid.h>
+#include <openssl/rand.h>
 #include <openssl/sha.h>
 
 #include "../internal.h"
 #include "internal.h"
 #include "../fipsmodule/cipher/internal.h"
+#include "../fipsmodule/service_indicator/internal.h"
 
 // The length of the additional data field in AES-CBC-HMAC based AEADs.
 #define AEAD_TLS_AES_CBC_HMAC_AD_LENGTH (13)
@@ -125,6 +129,39 @@ void EVP_tls_cbc_copy_mac(uint8_t *out, size_t md_size, const uint8_t *in,
   }
 
   OPENSSL_memcpy(out, rotated_mac, md_size);
+}
+
+int EVP_tls_cbc_extract_mac(uint8_t *out_mac, size_t *out_data_len,
+                            const uint8_t *in, size_t in_len, size_t block_size,
+                            size_t mac_size) {
+  uint8_t mac[EVP_MAX_MD_SIZE], random_mac[EVP_MAX_MD_SIZE];
+  crypto_word_t padding_ok;
+  size_t data_plus_mac_len;
+
+  // These lengths are all public so we can test them in non-constant time.
+  if (mac_size == 0 || mac_size > EVP_MAX_MD_SIZE || block_size == 0 ||
+      in_len % block_size != 0 ||
+      !EVP_tls_cbc_remove_padding(&padding_ok, &data_plus_mac_len, in, in_len,
+                                  block_size, mac_size)) {
+    OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_BAD_DECRYPT);
+    return 0;
+  }
+
+  // Always draw the random MAC, so that drawing it says nothing. The draw is an
+  // approved service, but this function is not one.
+  FIPS_service_indicator_lock_state();
+  const int drawn = RAND_bytes(random_mac, mac_size);
+  FIPS_service_indicator_unlock_state();
+  if (!drawn) {
+    return 0;
+  }
+  EVP_tls_cbc_copy_mac(mac, mac_size, in, data_plus_mac_len, in_len);
+  for (size_t i = 0; i < mac_size; i++) {
+    out_mac[i] =
+        constant_time_select_8((uint8_t)padding_ok, mac[i], random_mac[i]);
+  }
+  *out_data_len = data_plus_mac_len - mac_size;
+  return 1;
 }
 
 int EVP_final_with_secret_suffix_sha1(SHA_CTX *ctx,
@@ -606,13 +643,25 @@ int EVP_tls_cbc_record_digest_supported(const EVP_MD *md) {
          (EVP_MD_type(md) == NID_sha384);
 }
 
-int EVP_tls_cbc_digest_record(const EVP_MD *md, uint8_t *md_out,
-                              size_t *md_out_size,
-                              const uint8_t header[AEAD_TLS_AES_CBC_HMAC_AD_LENGTH],
-                              const uint8_t *data, size_t data_size,
-                              size_t data_plus_mac_plus_padding_size,
-                              const uint8_t *mac_secret,
-                              unsigned mac_secret_length) {
+static int tls_cbc_digest_record(
+    const EVP_MD *md, uint8_t *md_out, size_t *md_out_size,
+    const uint8_t header[AEAD_TLS_AES_CBC_HMAC_AD_LENGTH], const uint8_t *data,
+    size_t data_size, size_t data_plus_mac_plus_padding_size,
+    const uint8_t *mac_secret, unsigned mac_secret_length) {
+  *md_out_size = 0;
+  if (mac_secret_length > EVP_MD_block_size(md)) {
+    OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_UNSUPPORTED_KEY_SIZE);
+    return 0;
+  }
+  // The MAC and at most 256 bytes of padding follow the data. |data_size| is
+  // secret, but whether it breaks that rule is not. One larger than the record
+  // wraps around and breaks it too.
+  if (!constant_time_declassify_w(
+          constant_time_ge_w(EVP_MD_size(md) + 256,
+                             data_plus_mac_plus_padding_size - data_size))) {
+    OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_UNSUPPORTED_INPUT_SIZE);
+    return 0;
+  }
 
   // The specific hash algorithm is public knowledge.
   if (EVP_MD_type(md) == NID_sha1) {
@@ -629,10 +678,21 @@ int EVP_tls_cbc_digest_record(const EVP_MD *md, uint8_t *md_out,
         data_plus_mac_plus_padding_size, mac_secret, mac_secret_length);
   }
 
-  // EVP_tls_cbc_record_digest_supported should have been called first to
-  // check that the hash function is supported.
-  assert(0);
-  *md_out_size = 0;
-
+  OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_INVALID_OPERATION);
   return 0;
+}
+
+int EVP_tls_cbc_digest_record(
+    const EVP_MD *md, uint8_t *md_out, size_t *md_out_size,
+    const uint8_t header[AEAD_TLS_AES_CBC_HMAC_AD_LENGTH], const uint8_t *data,
+    size_t data_size, size_t data_plus_mac_plus_padding_size,
+    const uint8_t *mac_secret, unsigned mac_secret_length) {
+  // The hashes inside are approved services, but this HMAC is computed outside
+  // the FIPS module.
+  FIPS_service_indicator_lock_state();
+  const int ret = tls_cbc_digest_record(
+      md, md_out, md_out_size, header, data, data_size,
+      data_plus_mac_plus_padding_size, mac_secret, mac_secret_length);
+  FIPS_service_indicator_unlock_state();
+  return ret;
 }

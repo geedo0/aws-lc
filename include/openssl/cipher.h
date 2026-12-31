@@ -378,6 +378,68 @@ OPENSSL_EXPORT int EVP_BytesToKey(const EVP_CIPHER *type, const EVP_MD *md,
 #define EVP_CIPH_FLAG_NON_FIPS_ALLOW 0
 
 
+// TLS CBC records.
+//
+// These functions are for implementations of TLS that decrypt an AES-CBC record
+// and check its MAC as separate steps. The padding, and so the length of the
+// data, must stay secret until the MAC has been checked: revealing it, through
+// timing or otherwise, gives an attacker the Lucky Thirteen and POODLE
+// decryption oracles. Prefer the |EVP_AEAD|s in <openssl/aead.h>, such as
+// |EVP_aead_aes_128_cbc_sha1_tls|, which do both steps at once.
+//
+// To open a record, decrypt it without removing the padding, drop the explicit
+// IV if the version has one, and call |EVP_tls_cbc_extract_mac|. Then compute
+// the expected MAC with |EVP_tls_cbc_digest_record| and compare the two with
+// |CRYPTO_memcmp|. Only a match makes the data, and its length, public.
+//
+// Neither function is part of the FIPS module, and the service indicator never
+// reports either as approved.
+
+// EVP_tls_cbc_extract_mac finds the data and the |mac_size|-byte MAC in the
+// decrypted record |in|, which is laid out as data, MAC, and TLS padding. It
+// writes the length of the data to |*out_data_len| and the MAC to |out_mac|. If
+// the padding is invalid, it writes the length of |in| less |mac_size|, and
+// random bytes in place of the MAC, so that the record fails the same way as
+// one with an invalid MAC. |mac_size| must be the output size of the hash
+// function that |EVP_tls_cbc_digest_record| is then given.
+//
+// It returns one on success, which says nothing about the padding, and zero if
+// the record is publicly invalid or on internal error. A record is publicly
+// invalid if |in_len| is not a multiple of |block_size| or is too short for a
+// MAC and one byte of padding.
+//
+// It runs in time independent of the contents of |in|, and both outputs are
+// secret.
+OPENSSL_EXPORT int EVP_tls_cbc_extract_mac(uint8_t *out_mac,
+                                           size_t *out_data_len,
+                                           const uint8_t *in, size_t in_len,
+                                           size_t block_size, size_t mac_size);
+
+// EVP_tls_cbc_digest_record computes the HMAC of |header| and the first
+// |data_size| bytes of a decrypted record. It writes the MAC to |md_out|, which
+// must have room for |EVP_MAX_MD_SIZE| bytes, and its length to |*md_out_size|.
+//
+//   md: the hash function used in the HMAC, which must be SHA-1, SHA-256, or
+//     SHA-384.
+//   header: the 13-byte TLS record header, whose last two bytes are the big
+//     endian |data_size|.
+//   data: the whole decrypted record, with its MAC and padding.
+//   data_size: the secret length of the data without the MAC and padding, as
+//     reported by |EVP_tls_cbc_extract_mac|, which leaves no more than
+//     |EVP_MD_size(md)| + 256 bytes after it. More is an error.
+//   data_plus_mac_plus_padding_size: the public length of |data|.
+//   mac_secret: the HMAC key, no longer than a block of |md|.
+//
+// It returns one on success and zero if an argument breaks these rules, which is
+// not secret. Otherwise it runs in time independent of |data_size| and of the
+// contents of every input.
+OPENSSL_EXPORT int EVP_tls_cbc_digest_record(
+    const EVP_MD *md, uint8_t *md_out, size_t *md_out_size,
+    const uint8_t header[13], const uint8_t *data, size_t data_size,
+    size_t data_plus_mac_plus_padding_size, const uint8_t *mac_secret,
+    unsigned mac_secret_length);
+
+
 // Deprecated functions
 
 // EVP_aes_128/256_cbc_hmac_sha1/256 return |EVP_CIPHER| objects that implement

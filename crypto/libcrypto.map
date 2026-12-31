@@ -1429,6 +1429,8 @@ AWS_LC_1.0 {
     EVP_sha512_256;
     EVP_shake128;
     EVP_shake256;
+    EVP_tls_cbc_digest_record;
+    EVP_tls_cbc_extract_mac;
     EXTENDED_KEY_USAGE_free;
     EXTENDED_KEY_USAGE_it;
     EXTENDED_KEY_USAGE_new;
