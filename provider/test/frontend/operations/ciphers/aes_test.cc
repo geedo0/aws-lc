@@ -115,13 +115,7 @@ TEST_P(AesTest, ReportsParametersLikeDefault) {
 }
 
 std::string CaseName(const testing::TestParamInfo<AesCase> &info) {
-  std::string name = info.param.name;
-  for (char &c : name) {
-    if (!isalnum(static_cast<unsigned char>(c))) {
-      c = '_';
-    }
-  }
-  return name;
+  return TestName(info.param.name);
 }
 
 INSTANTIATE_TEST_SUITE_P(Aes, AesTest, testing::ValuesIn(kAesCases), CaseName);

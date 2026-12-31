@@ -455,8 +455,6 @@ TEST_F(CipherTest, WithholdsVetoedOutput) {
   if (!kFipsBuild) {
     GTEST_SKIP() << "only a FIPS provider consults the callback";
   }
-  static std::vector<std::string> refused;
-  refused.clear();
   CipherPtr cipher = Fetch(kRequireAwslc, "AES-128-CFB");
   ASSERT_TRUE(cipher);
   CipherCtxPtr ctx(EVP_CIPHER_CTX_new());
@@ -464,17 +462,10 @@ TEST_F(CipherTest, WithholdsVetoedOutput) {
   ASSERT_TRUE(EVP_DecryptInit_ex2(ctx.get(), cipher.get(), key_.data(),
                                   iv_.data(), nullptr));
   Bytes out(ciphertext_.size(), 0xa5);
-  OSSL_INDICATOR_set_callback(
-      libctx(), [](const char *type, const char *desc, const OSSL_PARAM[]) {
-        refused = {type, desc};
-        return 0;
-      });
-  const int len =
-      EVP_Cipher(ctx.get(), out.data(), ciphertext_.data(), ciphertext_.size());
-  OSSL_INDICATOR_set_callback(libctx(), nullptr);
-
-  EXPECT_EQ(-1, len);
-  EXPECT_EQ((std::vector<std::string>{"AES-128-CFB", "Decrypt"}), refused);
+  UnapprovedCallCounter vetoed(libctx(), 0);
+  EXPECT_EQ(-1, EVP_Cipher(ctx.get(), out.data(), ciphertext_.data(),
+                           ciphertext_.size()));
+  EXPECT_EQ((std::vector<std::string>{"AES-128-CFB Decrypt"}), vetoed.heard());
   EXPECT_EQ(Bytes(out.size(), 0), out);
   const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
   ASSERT_EQ(1u, ours.size());

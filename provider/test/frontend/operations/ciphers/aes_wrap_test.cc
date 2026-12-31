@@ -175,13 +175,7 @@ TEST_P(AesWrapVariantTest, ReportsFipsIndicator) {
 }
 
 std::string CaseName(const testing::TestParamInfo<const char *> &info) {
-  std::string name = info.param;
-  for (char &c : name) {
-    if (!isalnum(static_cast<unsigned char>(c))) {
-      c = '_';
-    }
-  }
-  return name;
+  return TestName(info.param);
 }
 
 INSTANTIATE_TEST_SUITE_P(Aes, AesWrapVariantTest,

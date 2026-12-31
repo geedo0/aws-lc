@@ -193,12 +193,7 @@ TEST_P(AeadRowTest, ReportsParametersLikeDefault) {
 
 INSTANTIATE_TEST_SUITE_P(Aead, AeadRowTest, testing::ValuesIn(kAeadCases),
                          [](const testing::TestParamInfo<AeadCase> &info) {
-                           std::string name = info.param.name;
-                           for (char &c : name) {
-                             c = isalnum(static_cast<unsigned char>(c)) ? c
-                                                                        : '_';
-                           }
-                           return name;
+                           return TestName(info.param.name);
                          });
 
 // CCM asks for the whole message up front and settles it on the text, which is
@@ -378,20 +373,19 @@ TEST_F(CcmTest, VetoFailsFinal) {
   Bytes out(plaintext_.size());
   CipherCtxPtr ctx = Start(ours_.get(), 1, ccm_key_, ccm_iv_, 12);
   ASSERT_TRUE(ctx);
-  OSSL_INDICATOR_set_callback(libctx(), [](const char *, const char *,
-                                           const OSSL_PARAM[]) { return 0; });
   int len = 0;
-  const int updated =
-      EVP_EncryptUpdate(ctx.get(), out.data(), &len, plaintext_.data(),
-                        static_cast<int>(plaintext_.size()));
-  OSSL_INDICATOR_set_callback(libctx(), nullptr);
-  EXPECT_FALSE(updated);
+  {
+    UnapprovedCallCounter vetoed(libctx(), 0);
+    EXPECT_FALSE(EVP_EncryptUpdate(ctx.get(), out.data(), &len,
+                                   plaintext_.data(),
+                                   static_cast<int>(plaintext_.size())));
+  }
   EXPECT_FALSE(EVP_EncryptFinal_ex(ctx.get(), out.data(), &len));
   ERR_clear_error();
 }
 
 // EVP_Cipher reaches its own slot, where two NULLs are a length for CCM and the
-// end of the message for every other cipher.
+// end of the message for GCM.
 TEST_F(CcmTest, RunsThroughEvpCipherLikeDefault) {
   const unsigned int aad_len = static_cast<unsigned int>(aad_.size());
   const unsigned int text_len = static_cast<unsigned int>(plaintext_.size());
@@ -1200,11 +1194,10 @@ TEST_F(AeadTest, VetoWithholdsTag) {
   Bytes out, tag;
   CipherCtxPtr ctx = Start(ours_.get(), 1, key_, iv_);
   ASSERT_TRUE(ctx);
-  OSSL_INDICATOR_set_callback(libctx(), [](const char *, const char *,
-                                           const OSSL_PARAM[]) { return 0; });
-  const bool finished = Stream(ctx.get(), plaintext_, {}, &out);
-  OSSL_INDICATOR_set_callback(libctx(), nullptr);
-  EXPECT_FALSE(finished);
+  {
+    UnapprovedCallCounter vetoed(libctx(), 0);
+    EXPECT_FALSE(Stream(ctx.get(), plaintext_, {}, &out));
+  }
   EXPECT_FALSE(GetTag(ctx.get(), &tag));
   ASSERT_TRUE(
       EVP_EncryptInit_ex2(ctx.get(), nullptr, nullptr, nullptr, nullptr));
