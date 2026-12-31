@@ -13,6 +13,5 @@ int awslc_prov_be_scrypt(const unsigned char *pass, size_t pass_len,
   const size_t capped = (size_t)max_mem;
 
   return EVP_PBE_scrypt((const char *)pass, pass_len, salt, salt_len, n, r, p,
-                        capped == max_mem ? capped : SIZE_MAX, out,
-                        out == NULL ? 0 : out_len);
+                        capped == max_mem ? capped : SIZE_MAX, out, out_len);
 }

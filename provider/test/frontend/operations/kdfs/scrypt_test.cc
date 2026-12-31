@@ -125,11 +125,14 @@ TEST_F(ScryptTest, MemoryLimitReachesAwslc) {
 }
 
 // OpenSSL validates the costs of a PKCS#8 file by deriving into a NULL buffer.
+// The application hears of no unapproved derivation, because there is none.
 TEST_F(ScryptTest, NullOutputChecksCosts) {
   KdfCtxPtr ctx = NewCtx(kScrypt, kRequireAwslc);
   ASSERT_TRUE(ctx);
+  UnapprovedCallCounter unapproved(libctx());
   EXPECT_EQ(1, EVP_KDF_derive(ctx.get(), nullptr, 0, Inputs(16).get()));
   EXPECT_EQ(0, EVP_KDF_derive(ctx.get(), nullptr, 0, Inputs(17).get()));
+  EXPECT_EQ(0, unapproved.count());
 }
 
 TEST_F(ScryptTest, IsNeverApproved) {

@@ -120,10 +120,14 @@ static int awslc_prov_scrypt_derive(void *vctx, unsigned char *out,
   }
 
   awslc_prov_call_begin(&call, ctx->base.provctx);
-  // OpenSSL passes a NULL |out| to check N, r, and p before it stores them.
   ok = awslc_prov_be_scrypt(ctx->base.key.data, ctx->base.key.len,
                             ctx->base.salt.data, ctx->base.salt.len, ctx->n,
                             ctx->r, ctx->p, ctx->max_mem, out, outlen);
+  // OpenSSL passes a NULL |out| to check N, r, and p before it stores them.
+  // That derives nothing, so there is no operation to report.
+  if (out == NULL) {
+    return AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_SCRYPT_NAME);
+  }
   ok = AWSLC_PROV_CALL_END_UNAPPROVED(&call, ok, AWSLC_PROV_SCRYPT_NAME,
                                       AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION,
                                       &ctx->base.fips_approved);

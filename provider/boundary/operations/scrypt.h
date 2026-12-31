@@ -12,8 +12,7 @@ extern "C" {
 #endif
 
 // scrypt (RFC 7914) limited to |max_mem| bytes, where zero means AWS-LC's own
-// limit of 32 MiB. A NULL |out| only checks the parameters, at the cost of a
-// full derivation.
+// limit of 32 MiB. A NULL |out| only checks the parameters.
 int awslc_prov_be_scrypt(const unsigned char *pass, size_t pass_len,
                          const unsigned char *salt, size_t salt_len, uint64_t n,
                          uint64_t r, uint64_t p, uint64_t max_mem,
