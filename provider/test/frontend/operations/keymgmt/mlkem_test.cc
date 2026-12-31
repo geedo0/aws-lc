@@ -326,7 +326,7 @@ TEST_F(MlKemKeymgmtTest, DuplicatesMatchesAndValidates) {
   EXPECT_EQ(1, EVP_PKEY_check(check.get()));
   EXPECT_EQ(1, EVP_PKEY_public_check(check.get()));
 
-  // A key with no private half takes its own duplication path.
+  // A public key duplicates as one.
   PkeyPtr pub = CopyInto(key.get(), kMlKem, kRequireAwslc, EVP_PKEY_PUBLIC_KEY);
   ASSERT_TRUE(pub);
   PkeyPtr pub_dup(EVP_PKEY_dup(pub.get()));

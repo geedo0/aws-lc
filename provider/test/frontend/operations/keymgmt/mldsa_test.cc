@@ -248,8 +248,8 @@ TEST_F(MlDsaKeymgmtTest, DuplicatesMatchesAndValidates) {
   ASSERT_TRUE(check);
   EXPECT_EQ(1, EVP_PKEY_check(check.get()));
 
-  // A public key alone, which a key pair selection also accepts, takes its own
-  // duplication path.
+  // A public key alone, which a key pair selection also accepts, duplicates as
+  // one.
   ParamsPtr params = OctetParams(
       {{OSSL_PKEY_PARAM_PUB_KEY, Octets(key.get(), OSSL_PKEY_PARAM_PUB_KEY)}});
   ASSERT_TRUE(params);

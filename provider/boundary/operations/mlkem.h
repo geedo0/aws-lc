@@ -4,54 +4,14 @@
 #ifndef AWSLC_PROVIDER_BOUNDARY_OPERATIONS_MLKEM_H
 #define AWSLC_PROVIDER_BOUNDARY_OPERATIONS_MLKEM_H
 
-// The ML-KEM entry points the back side implements. A key is an AWS-LC
-// EVP_PKEY, which boundary/evp_pkey.h frees, references, reads, and compares.
+// The ML-KEM encapsulation entry points the back side implements. A key is an
+// AWS-LC EVP_PKEY from boundary/evp_pkey.h.
 
 #include <stddef.h>
 
 #if defined(__cplusplus)
 extern "C" {
 #endif
-
-typedef enum {
-  AWSLC_PROV_MLKEM_512 = 0,
-  AWSLC_PROV_MLKEM_768,
-  AWSLC_PROV_MLKEM_1024,
-  AWSLC_PROV_MLKEM_VARIANT_COUNT
-} AWSLC_PROV_MLKEM_VARIANT;
-
-// The FIPS 203 key generation seed d||z, the same length for every variant.
-#define AWSLC_PROV_MLKEM_SEED_LEN 64
-
-// |variant|'s ciphertext length, or zero.
-size_t awslc_prov_be_mlkem_ciphertext_len(AWSLC_PROV_MLKEM_VARIANT variant);
-
-// A new private key that AWS-LC parses and validates from the 64-byte |seed|,
-// the FIPS 203 decapsulation key |priv|, or both, wrapped as the matching
-// RFC 9935 PKCS#8 private key. A NULL pointer is an absent value. The key keeps
-// any seed it was given.
-void *awslc_prov_be_mlkem_new_private(AWSLC_PROV_MLKEM_VARIANT variant,
-                                      const unsigned char *seed,
-                                      size_t seed_len,
-                                      const unsigned char *priv,
-                                      size_t priv_len);
-
-// A new public key that AWS-LC validates from the FIPS 203 encapsulation key
-// |pub|.
-void *awslc_prov_be_mlkem_new_public(AWSLC_PROV_MLKEM_VARIANT variant,
-                                     const unsigned char *pub, size_t pub_len);
-
-// A new key holding only |key|'s public key.
-void *awslc_prov_be_mlkem_new_public_copy(const void *key);
-
-// A new key pair from |seed|, or from AWS-LC's DRBG when |seed| is NULL. The
-// key keeps its seed.
-void *awslc_prov_be_mlkem_generate(AWSLC_PROV_MLKEM_VARIANT variant,
-                                   const unsigned char *seed, size_t seed_len);
-
-// AWS-LC's validation of |key|'s public key, and with |include_private| of
-// the whole pair, including a pairwise consistency test.
-int awslc_prov_be_mlkem_check(const void *key, int include_private);
 
 // Encapsulate to |key|. NULL |ciphertext| and |shared_secret| set both
 // lengths. Otherwise each length is the buffer's size on input and the bytes

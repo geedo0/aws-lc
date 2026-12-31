@@ -24,6 +24,7 @@
 #include "boundary.h"
 #include "boundary/evp_pkey.h"
 #include "boundary/operations/ecx.h"
+#include "frontend/evp_pkey.h"
 #include "frontend/operations/ecx.h"
 #include "frontend/provider.h"
 #include "frontend/utils.h"
@@ -212,7 +213,7 @@ static int awslc_prov_ed25519_sig_init(void *vctx, void *keydata,
                                        const OSSL_PARAM params[], int ph,
                                        int instance_fixed, int prehashed) {
   AWSLC_PROV_ED25519_SIG_CTX *ctx = (AWSLC_PROV_ED25519_SIG_CTX *)vctx;
-  const AWSLC_PROV_ECX_KEY *key = (const AWSLC_PROV_ECX_KEY *)keydata;
+  const AWSLC_PROV_PKEY *key = (const AWSLC_PROV_PKEY *)keydata;
   AWSLC_PROV_CALL call;
 
   if (ctx == NULL) {

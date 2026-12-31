@@ -4,9 +4,8 @@
 #ifndef AWSLC_PROVIDER_BOUNDARY_OPERATIONS_ECX_H
 #define AWSLC_PROVIDER_BOUNDARY_OPERATIONS_ECX_H
 
-// The X25519 and Ed25519 entry points the back side implements. A key is an
-// AWS-LC EVP_PKEY, which boundary/evp_pkey.h frees, references, reads, and
-// compares.
+// The X25519 exchange and Ed25519 signature entry points the back side
+// implements. A key is an AWS-LC EVP_PKEY from boundary/evp_pkey.h.
 
 #include <stddef.h>
 
@@ -14,29 +13,7 @@
 extern "C" {
 #endif
 
-typedef enum {
-  AWSLC_PROV_ECX_X25519 = 0,
-  AWSLC_PROV_ECX_ED25519,
-  AWSLC_PROV_ECX_TYPE_COUNT
-} AWSLC_PROV_ECX_TYPE;
-
-// The length of a raw private key, a raw public key, and a shared secret. The
-// raw Ed25519 private key is the RFC 8032 seed.
-#define AWSLC_PROV_ECX_KEY_LEN 32
-
 #define AWSLC_PROV_ED25519_SIG_LEN 64
-
-// A new key pair whose public key AWS-LC derives from the raw private key
-// |priv|.
-void *awslc_prov_be_ecx_new_private(AWSLC_PROV_ECX_TYPE type,
-                                    const unsigned char *priv, size_t priv_len);
-
-// A new public key from the raw encoding |pub|. AWS-LC checks only its length.
-void *awslc_prov_be_ecx_new_public(AWSLC_PROV_ECX_TYPE type,
-                                   const unsigned char *pub, size_t pub_len);
-
-// A new key pair from AWS-LC's DRBG.
-void *awslc_prov_be_ecx_generate(AWSLC_PROV_ECX_TYPE type);
 
 // Write the X25519 shared secret of the private key |key| and the public key
 // |peer| to |secret|. A NULL |secret| sets |*secret_len| to the length;

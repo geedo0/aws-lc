@@ -5,15 +5,34 @@
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/mem.h>
+#include <openssl/nid.h>
 #include <openssl/obj.h>
 
-#include "backend/evp_pkey.h"
 #include "boundary/evp_pkey.h"
 
-EVP_PKEY *awslc_prov_pkey_from_seed_or_expanded(int nid, const uint8_t *seed,
-                                                size_t seed_len,
-                                                const uint8_t *priv,
-                                                size_t priv_len) {
+// The AWS-LC key type and, for the types that have one, the parameter set.
+static const struct {
+  int pkey_type;
+  int nid;
+} awslc_prov_pkey_types[AWSLC_PROV_PKEY_TYPE_COUNT] = {
+    [AWSLC_PROV_PKEY_X25519] = {EVP_PKEY_X25519, NID_undef},
+    [AWSLC_PROV_PKEY_ED25519] = {EVP_PKEY_ED25519, NID_undef},
+    [AWSLC_PROV_PKEY_MLKEM_512] = {EVP_PKEY_KEM, NID_MLKEM512},
+    [AWSLC_PROV_PKEY_MLKEM_768] = {EVP_PKEY_KEM, NID_MLKEM768},
+    [AWSLC_PROV_PKEY_MLKEM_1024] = {EVP_PKEY_KEM, NID_MLKEM1024},
+    [AWSLC_PROV_PKEY_MLDSA_44] = {EVP_PKEY_PQDSA, NID_MLDSA44},
+    [AWSLC_PROV_PKEY_MLDSA_65] = {EVP_PKEY_PQDSA, NID_MLDSA65},
+    [AWSLC_PROV_PKEY_MLDSA_87] = {EVP_PKEY_PQDSA, NID_MLDSA87},
+};
+
+// A new |nid| private key that AWS-LC parses and validates from |seed|, the
+// expanded key |priv|, or both, wrapped as a PKCS#8 private key of the shape
+// ML-KEM and ML-DSA share.
+static EVP_PKEY *awslc_prov_pkey_from_seed_or_expanded(int nid,
+                                                       const uint8_t *seed,
+                                                       size_t seed_len,
+                                                       const uint8_t *priv,
+                                                       size_t priv_len) {
   CBB cbb, info, algorithm, key, both, field;
   uint8_t *der = NULL;
   size_t der_len = 0;
@@ -64,6 +83,138 @@ EVP_PKEY *awslc_prov_pkey_from_seed_or_expanded(int nid, const uint8_t *seed,
   OPENSSL_cleanse(der, der_len);
   OPENSSL_free(der);
   return pkey;
+}
+
+void *awslc_prov_be_pkey_new_private(AWSLC_PROV_PKEY_TYPE type,
+                                     const unsigned char *seed, size_t seed_len,
+                                     const unsigned char *priv,
+                                     size_t priv_len) {
+  const int pkey_type = awslc_prov_pkey_types[type].pkey_type;
+
+  if (pkey_type == EVP_PKEY_KEM || pkey_type == EVP_PKEY_PQDSA) {
+    return awslc_prov_pkey_from_seed_or_expanded(
+        awslc_prov_pkey_types[type].nid, seed, seed_len, priv, priv_len);
+  }
+  return EVP_PKEY_new_raw_private_key(pkey_type, NULL, priv, priv_len);
+}
+
+// AWS-LC checks only the length of |pub|.
+static EVP_PKEY *awslc_prov_pkey_from_raw_public(AWSLC_PROV_PKEY_TYPE type,
+                                                 const uint8_t *pub,
+                                                 size_t pub_len) {
+  const int pkey_type = awslc_prov_pkey_types[type].pkey_type;
+  const int nid = awslc_prov_pkey_types[type].nid;
+
+  switch (pkey_type) {
+    case EVP_PKEY_KEM:
+      return EVP_PKEY_kem_new_raw_public_key(nid, pub, pub_len);
+    case EVP_PKEY_PQDSA:
+      return EVP_PKEY_pqdsa_new_raw_public_key(nid, pub, pub_len);
+    default:
+      return EVP_PKEY_new_raw_public_key(pkey_type, NULL, pub, pub_len);
+  }
+}
+
+void *awslc_prov_be_pkey_new_public(AWSLC_PROV_PKEY_TYPE type,
+                                    const unsigned char *pub, size_t pub_len) {
+  EVP_PKEY *pkey = awslc_prov_pkey_from_raw_public(type, pub, pub_len);
+
+  if (pkey != NULL && !awslc_prov_be_pkey_check(type, pkey, 0)) {
+    EVP_PKEY_free(pkey);
+    return NULL;
+  }
+  return pkey;
+}
+
+void *awslc_prov_be_pkey_new_public_copy(AWSLC_PROV_PKEY_TYPE type,
+                                         const void *key) {
+  uint8_t *pub = NULL;
+  size_t pub_len = 0;
+  EVP_PKEY *copy = NULL;
+
+  if (!awslc_prov_be_pkey_get_public(key, NULL, 0, &pub_len)) {
+    return NULL;
+  }
+  pub = OPENSSL_malloc(pub_len);
+  if (pub != NULL &&
+      awslc_prov_be_pkey_get_public(key, pub, pub_len, &pub_len)) {
+    copy = awslc_prov_pkey_from_raw_public(type, pub, pub_len);
+  }
+  OPENSSL_free(pub);
+  return copy;
+}
+
+void *awslc_prov_be_pkey_generate(AWSLC_PROV_PKEY_TYPE type) {
+  const int pkey_type = awslc_prov_pkey_types[type].pkey_type;
+  const int nid = awslc_prov_pkey_types[type].nid;
+  EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(pkey_type, NULL);
+  EVP_PKEY *pkey = NULL;
+  int ok = ctx != NULL;
+
+  if (ok && pkey_type == EVP_PKEY_KEM) {
+    ok = EVP_PKEY_CTX_kem_set_params(ctx, nid);
+  } else if (ok && pkey_type == EVP_PKEY_PQDSA) {
+    ok = EVP_PKEY_CTX_pqdsa_set_params(ctx, nid);
+  }
+  if (!ok || !EVP_PKEY_keygen_init(ctx) || !EVP_PKEY_keygen(ctx, &pkey)) {
+    EVP_PKEY_free(pkey);
+    pkey = NULL;
+  }
+  EVP_PKEY_CTX_free(ctx);
+  return pkey;
+}
+
+// The FIPS 203 section 7.2 modulus check, and with |include_private| a pairwise
+// consistency test too.
+static int awslc_prov_kem_check(EVP_PKEY *pkey, int include_private) {
+  EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(pkey, NULL);
+  int ok = 0;
+
+  if (ctx != NULL) {
+    ok = include_private ? EVP_PKEY_check(ctx) : EVP_PKEY_public_check(ctx);
+  }
+  EVP_PKEY_CTX_free(ctx);
+  return ok == 1;
+}
+
+// AWS-LC's EVP_PKEY_check does not take ML-DSA keys. Its parser derives the
+// public key from an expanded private key, so parsing |pkey|'s again supplies
+// the pair to compare with.
+static int awslc_prov_mldsa_check_private(int nid, const EVP_PKEY *pkey) {
+  uint8_t *priv = NULL;
+  size_t priv_len = 0;
+  EVP_PKEY *derived = NULL;
+  int ok = 0;
+
+  if (!EVP_PKEY_get_raw_private_key(pkey, NULL, &priv_len)) {
+    return 0;
+  }
+  priv = OPENSSL_malloc(priv_len);
+  if (priv != NULL && EVP_PKEY_get_raw_private_key(pkey, priv, &priv_len)) {
+    derived =
+        awslc_prov_pkey_from_seed_or_expanded(nid, NULL, 0, priv, priv_len);
+    ok = awslc_prov_be_pkey_public_equal(pkey, derived);
+  }
+  OPENSSL_free(priv);
+  EVP_PKEY_free(derived);
+  return ok;
+}
+
+int awslc_prov_be_pkey_check(AWSLC_PROV_PKEY_TYPE type, const void *key,
+                             int include_private) {
+  if (key == NULL) {
+    return 0;
+  }
+  switch (awslc_prov_pkey_types[type].pkey_type) {
+    case EVP_PKEY_KEM:
+      return awslc_prov_kem_check((EVP_PKEY *)key, include_private);
+    case EVP_PKEY_PQDSA:
+      return !include_private ||
+             awslc_prov_mldsa_check_private(awslc_prov_pkey_types[type].nid,
+                                            (const EVP_PKEY *)key);
+    default:
+      return 1;
+  }
 }
 
 void awslc_prov_be_pkey_free(void *key) { EVP_PKEY_free((EVP_PKEY *)key); }

@@ -43,6 +43,7 @@ add_library(awslc_provider_front OBJECT
   frontend/provider.c
   frontend/registry.c
   frontend/errors.c
+  frontend/evp_pkey.c
   frontend/utils.c
   frontend/operations/rsa.c
   frontend/operations/asymciphers/rsa.c
@@ -109,9 +110,6 @@ add_library(awslc_provider_back OBJECT
   backend/operations/keyexch/ecdh.c
   backend/operations/keyexch/x25519.c
   backend/operations/keymgmt/ec.c
-  backend/operations/keymgmt/ecx.c
-  backend/operations/keymgmt/mldsa.c
-  backend/operations/keymgmt/mlkem.c
   backend/operations/keymgmt/rsa.c
   backend/operations/macs/hmac.c
   backend/operations/signature/ecdsa.c

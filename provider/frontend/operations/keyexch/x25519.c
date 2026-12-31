@@ -10,6 +10,7 @@
 #include "boundary.h"
 #include "boundary/evp_pkey.h"
 #include "boundary/operations/ecx.h"
+#include "frontend/evp_pkey.h"
 #include "frontend/operations/ecx.h"
 #include "frontend/provider.h"
 #include "frontend/utils.h"
@@ -64,7 +65,7 @@ static void awslc_prov_x25519_keyexch_freectx(void *vctx) {
 static int awslc_prov_x25519_keyexch_hold(
     const AWSLC_PROV_X25519_KEYEXCH_CTX *ctx, void **held,
     const void *keydata) {
-  const AWSLC_PROV_ECX_KEY *key = (const AWSLC_PROV_ECX_KEY *)keydata;
+  const AWSLC_PROV_PKEY *key = (const AWSLC_PROV_PKEY *)keydata;
   AWSLC_PROV_CALL call;
 
   if (key == NULL || key->pkey == NULL) {

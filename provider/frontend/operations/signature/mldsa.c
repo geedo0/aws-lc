@@ -14,6 +14,7 @@
 #include "boundary.h"
 #include "boundary/evp_pkey.h"
 #include "boundary/operations/mldsa.h"
+#include "frontend/evp_pkey.h"
 #include "frontend/operations/mldsa.h"
 #include "frontend/provider.h"
 #include "frontend/utils.h"
@@ -179,7 +180,7 @@ static int awslc_prov_mldsa_sig_set_ctx_params(void *vctx,
 static int awslc_prov_mldsa_sig_init(void *vctx, void *keydata,
                                      const OSSL_PARAM params[], int signing) {
   AWSLC_PROV_MLDSA_SIG_CTX *ctx = (AWSLC_PROV_MLDSA_SIG_CTX *)vctx;
-  const AWSLC_PROV_MLDSA_KEY *key = (const AWSLC_PROV_MLDSA_KEY *)keydata;
+  const AWSLC_PROV_PKEY *key = (const AWSLC_PROV_PKEY *)keydata;
   AWSLC_PROV_CALL call;
 
   if (ctx == NULL) {
@@ -193,12 +194,12 @@ static int awslc_prov_mldsa_sig_init(void *vctx, void *keydata,
   if (key != NULL) {
     awslc_prov_call_begin(&call, ctx->provctx);
     const int ok = awslc_prov_be_pkey_up_ref(key->pkey);
-    if (!AWSLC_PROV_CALL_END(&call, ok, awslc_prov_mldsa_name(key->variant))) {
+    if (!AWSLC_PROV_CALL_END(&call, ok, key->info->name)) {
       return 0;
     }
     awslc_prov_be_pkey_free(ctx->pkey);
     ctx->pkey = key->pkey;
-    ctx->name = awslc_prov_mldsa_name(key->variant);
+    ctx->name = key->info->name;
   }
   ctx->signing = signing;
   ctx->is_mu = 0;

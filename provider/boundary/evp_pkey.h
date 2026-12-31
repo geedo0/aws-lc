@@ -5,14 +5,55 @@
 #define AWSLC_PROVIDER_BOUNDARY_EVP_PKEY_H
 
 // Entry points for a key the back side holds as an AWS-LC EVP_PKEY with a raw
-// encoding, whichever family built it. Such a key is never mutated once built,
-// so a reference may be shared.
+// encoding: X25519, Ed25519, ML-KEM, and ML-DSA. Such a key is never mutated
+// once built, so a reference may be shared.
 
 #include <stddef.h>
 
 #if defined(__cplusplus)
 extern "C" {
 #endif
+
+// One per algorithm and parameter set.
+typedef enum {
+  AWSLC_PROV_PKEY_X25519 = 0,
+  AWSLC_PROV_PKEY_ED25519,
+  AWSLC_PROV_PKEY_MLKEM_512,
+  AWSLC_PROV_PKEY_MLKEM_768,
+  AWSLC_PROV_PKEY_MLKEM_1024,
+  AWSLC_PROV_PKEY_MLDSA_44,
+  AWSLC_PROV_PKEY_MLDSA_65,
+  AWSLC_PROV_PKEY_MLDSA_87,
+  AWSLC_PROV_PKEY_TYPE_COUNT
+} AWSLC_PROV_PKEY_TYPE;
+
+// A new key pair whose public key AWS-LC derives. ML-KEM and ML-DSA keys come
+// from |seed|, the expanded key |priv|, or both, a NULL pointer being an absent
+// value, and keep any seed they were given. Of both, AWS-LC refuses a |priv| that
+// is not |seed|'s expanded key. The other types ignore |seed|.
+void *awslc_prov_be_pkey_new_private(AWSLC_PROV_PKEY_TYPE type,
+                                     const unsigned char *seed, size_t seed_len,
+                                     const unsigned char *priv,
+                                     size_t priv_len);
+
+// A new public key from the raw encoding |pub|. AWS-LC checks its length, and
+// for ML-KEM its coefficients. Every ML-DSA string of the right length encodes
+// a public key.
+void *awslc_prov_be_pkey_new_public(AWSLC_PROV_PKEY_TYPE type,
+                                    const unsigned char *pub, size_t pub_len);
+
+// A new key holding only the public key of |key|, a |type| key.
+void *awslc_prov_be_pkey_new_public_copy(AWSLC_PROV_PKEY_TYPE type,
+                                         const void *key);
+
+// A new key pair from AWS-LC's DRBG. ML-KEM and ML-DSA keys keep their seed.
+void *awslc_prov_be_pkey_generate(AWSLC_PROV_PKEY_TYPE type);
+
+// Whether |key|, a |type| key, is valid, and with |include_private| whether its
+// halves match. X25519 and Ed25519 keys always pass: AWS-LC derives every pair
+// and has no check for a public key.
+int awslc_prov_be_pkey_check(AWSLC_PROV_PKEY_TYPE type, const void *key,
+                             int include_private);
 
 void awslc_prov_be_pkey_free(void *key);
 int awslc_prov_be_pkey_up_ref(void *key);
