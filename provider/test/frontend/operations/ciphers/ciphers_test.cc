@@ -29,6 +29,9 @@ constexpr char kPlaintext[] =
 constexpr char kCiphertext[] =
     "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2";
 
+// AWS-LC's reason for padding that does not check.
+constexpr int kAwslcCipherBadDecrypt = 101;
+
 class CipherTest : public ProviderTest {
  protected:
   void SetUp() override {

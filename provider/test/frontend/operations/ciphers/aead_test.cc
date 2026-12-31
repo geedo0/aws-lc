@@ -467,9 +467,12 @@ TEST_F(CcmTest, FinalFailsAfterForgery) {
   ASSERT_TRUE(DeclareLength(ctx.get(), ciphertext.size()));
   ASSERT_TRUE(AddAad(ctx.get(), aad_));
   int len = 0;
+  ERR_clear_error();
   EXPECT_FALSE(EVP_DecryptUpdate(ctx.get(), out.data(), &len, ciphertext.data(),
                                  static_cast<int>(ciphertext.size())));
   EXPECT_EQ(Bytes(out.size(), 0), out);
+  // Unlike the other AEADs, and as in OpenSSL.
+  EXPECT_EQ(1u, ProviderErrors(DrainErrors()).size());
   EXPECT_FALSE(EVP_DecryptFinal_ex(ctx.get(), out.data(), &len));
   ERR_clear_error();
 }
@@ -813,30 +816,46 @@ TEST_F(AeadTest, RekeysUnderTheLatestIv) {
   EXPECT_EQ(plaintext_, out);
 }
 
-// The plaintext is already out, so final is all that tells a caller to drop it.
-TEST_F(AeadTest, BadTagFailsFinalWithAwslcReason) {
-  Bytes ciphertext, tag, out;
-  CipherCtxPtr seal = Start(ours_.get(), 1, key_, iv_);
-  ASSERT_TRUE(seal);
-  ASSERT_TRUE(Stream(seal.get(), plaintext_, {}, &ciphertext));
-  ASSERT_TRUE(GetTag(seal.get(), &tag));
-  tag[0] ^= 1;
+// The plaintext is already out, so this result is all that tells a caller to
+// drop it. A caller may read anything on the queue as some other failure.
+TEST_F(AeadTest, BadTagFailsWithNothingQueued) {
+  for (const char *name : {"AES-256-GCM", "ChaCha20-Poly1305"}) {
+    CipherPtr cipher = Fetch(name, kRequireAwslc);
+    ASSERT_TRUE(cipher);
+    Bytes ciphertext, tag, out;
+    CipherCtxPtr seal = Start(cipher.get(), 1, key_, iv_);
+    ASSERT_TRUE(seal);
+    ASSERT_TRUE(Stream(seal.get(), plaintext_, {}, &ciphertext));
+    ASSERT_TRUE(GetTag(seal.get(), &tag));
+    tag[0] ^= 1;
 
-  CipherCtxPtr open = Start(ours_.get(), 0, key_, iv_);
-  ASSERT_TRUE(open);
-  ASSERT_TRUE(SetTag(open.get(), tag));
-  out.assign(ciphertext.size(), 0);
-  int len = 0;
-  ASSERT_TRUE(EVP_DecryptUpdate(open.get(), out.data(), &len, ciphertext.data(),
-                                static_cast<int>(ciphertext.size())));
-  EXPECT_EQ(plaintext_, out);
-  ERR_clear_error();
-  EXPECT_FALSE(EVP_DecryptFinal_ex(open.get(), out.data(), &len));
-  const std::vector<ErrorRecord> all = DrainErrors();
-  const std::vector<ErrorRecord> ours = ProviderErrors(all);
-  ASSERT_EQ(1u, ours.size());
-  EXPECT_EQ(CipherReason(kAwslcCipherBadDecrypt), ours[0].reason());
-  EXPECT_EQ(all.size(), ours.size()) << "a record escaped the private library";
+    for (bool evp_cipher : {false, true}) {
+      SCOPED_TRACE(std::string(name) + (evp_cipher ? ", EVP_Cipher" : ""));
+      CipherCtxPtr open = Start(cipher.get(), 0, key_, iv_);
+      ASSERT_TRUE(open);
+      ASSERT_TRUE(SetTag(open.get(), tag));
+      out.assign(ciphertext.size(), 0);
+      int len = 0;
+      ASSERT_TRUE(EVP_DecryptUpdate(open.get(), out.data(), &len,
+                                    ciphertext.data(),
+                                    static_cast<int>(ciphertext.size())));
+      EXPECT_EQ(plaintext_, out);
+      ERR_clear_error();
+      const auto end = [&] {
+        return evp_cipher ? EVP_Cipher(open.get(), nullptr, nullptr, 0) >= 0
+                          : EVP_DecryptFinal_ex(open.get(), out.data(), &len);
+      };
+      EXPECT_FALSE(end());
+      EXPECT_TRUE(DrainErrors().empty());
+
+      // The message is over, and ending it again is some other failure.
+      EXPECT_FALSE(end());
+      const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+      ASSERT_EQ(1u, ours.size());
+      EXPECT_EQ(CipherReason(kAwslcCipherInputNotInitialized),
+                ours[0].reason());
+    }
+  }
 }
 
 // OpenSSH's use of GCM: a whole first IV, one more IV per packet, and
@@ -1035,9 +1054,7 @@ TEST_F(AeadTest, Tls12RecordsContinuePastForgery) {
   record.back() ^= 1;
   EXPECT_FALSE(open.Run(record, &out));
   EXPECT_EQ(Bytes(record.size(), 0), out);
-  const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
-  ASSERT_EQ(1u, ours.size());
-  EXPECT_EQ(CipherReason(kAwslcCipherBadDecrypt), ours[0].reason());
+  EXPECT_TRUE(DrainErrors().empty());
 
   ASSERT_TRUE(seal.Run(plaintext_, &record));
   ASSERT_TRUE(open.Run(record, &out));

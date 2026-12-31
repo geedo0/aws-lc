@@ -92,6 +92,9 @@ int awslc_prov_be_aead_update(void *ctx, unsigned char *out, size_t *out_len,
 // decrypting. |*finished| is clear when an update had already settled it, and
 // the result is then that update's.
 int awslc_prov_be_aead_final(void *ctx, int *finished);
+// Whether the last update or final failed only because the tag did not match or
+// was never given. CCM never says so.
+int awslc_prov_be_aead_tag_rejected(const void *ctx);
 
 // Whether AWS-LC approves the message that just completed. AWS-LC's service
 // indicator does not move for these ciphers, so this answers in its place.

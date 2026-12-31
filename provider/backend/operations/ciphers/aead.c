@@ -62,6 +62,7 @@ typedef struct {
   int aad_added;
   int text_done;
   int text_ok;
+  int tag_rejected;
   // The next TLS 1.2 record: its additional data, carrying the payload length
   // AWS-LC authenticates, that length again, and what sealing adds to it.
   uint8_t tls_aad[EVP_AEAD_TLS1_AAD_LEN];
@@ -592,14 +593,16 @@ static int awslc_prov_aead_ccm_update(AWSLC_PROV_AEAD_STATE *state,
 static int awslc_prov_aead_finish(AWSLC_PROV_AEAD_STATE *state) {
   uint8_t unused[EVP_MAX_BLOCK_LENGTH];
   int written = 0;
+  uint32_t error = 0;
 
   if (EVP_CipherFinal_ex(&state->evp, unused, &written)) {
     return 1;
   }
-  // AWS-LC reports a bad tag here without saying so.
-  if (!awslc_prov_be_aead_encrypting(state) && ERR_peek_error() == 0) {
-    OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_BAD_DECRYPT);
-  }
+  // For a bad tag GCM queues nothing, and ChaCha20-Poly1305 BAD_DECRYPT.
+  error = ERR_peek_error();
+  state->tag_rejected =
+      !awslc_prov_be_aead_encrypting(state) &&
+      (error == 0 || ERR_GET_REASON(error) == CIPHER_R_BAD_DECRYPT);
   return 0;
 }
 
@@ -687,6 +690,7 @@ int awslc_prov_be_aead_update(void *ctx, unsigned char *out, size_t *out_len,
   }
   *out_len = 0;
   *finished = 0;
+  state->tag_rejected = 0;
   // Two NULL pointers and a length are CCM's declaration of its text length,
   // which is how libssl opens a TLS 1.3 CCM record.
   if (in_len > INT_MAX || (in == NULL && in_len != 0 &&
@@ -732,6 +736,7 @@ int awslc_prov_be_aead_final(void *ctx, int *finished) {
     return awslc_prov_be_aead_update(state, NULL, &out_len, NULL, 0, finished);
   }
   *finished = 1;
+  state->tag_rejected = 0;
   if (awslc_prov_aead_is_ccm(state)) {
     // A CCM text settles its own message. Where there is none, this is the
     // whole of it: the additional data alone, or nothing at all.
@@ -748,6 +753,12 @@ int awslc_prov_be_aead_final(void *ctx, int *finished) {
   ok = awslc_prov_aead_finish(state);
   awslc_prov_aead_stop(state);
   return ok;
+}
+
+int awslc_prov_be_aead_tag_rejected(const void *ctx) {
+  const AWSLC_PROV_AEAD_STATE *state = (const AWSLC_PROV_AEAD_STATE *)ctx;
+
+  return state != NULL && state->tag_rejected;
 }
 
 // The rules by which AWS-LC credits its EVP_AEAD path, the only one it credits.

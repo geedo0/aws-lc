@@ -359,6 +359,11 @@ static int awslc_prov_aead_call_end(AWSLC_PROV_AEAD_CTX *ctx,
                                     int finished) {
   int published = 0;
 
+  // Callers read an empty queue as a bad tag, which is how OpenSSL leaves it.
+  if (!ok && awslc_prov_be_aead_tag_rejected(ctx->state)) {
+    (void)AWSLC_PROV_CALL_END(call, 1, NULL);
+    return 0;
+  }
   if (!ok || !finished || awslc_prov_be_aead_approved(ctx->state)) {
     published = AWSLC_PROV_CALL_END(call, ok, ctx->cipher->name);
   } else {
