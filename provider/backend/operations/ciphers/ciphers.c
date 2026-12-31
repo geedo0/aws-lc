@@ -296,3 +296,62 @@ int awslc_prov_be_cipher_cipher(void *ctx, unsigned char *out, size_t *out_len,
   }
   return 1;
 }
+
+int awslc_prov_be_cipher_tls_encrypt(void *ctx, unsigned char *out,
+                                     size_t *out_len, size_t out_size,
+                                     const unsigned char *in, size_t in_len) {
+  AWSLC_PROV_CIPHER_STATE *state = (AWSLC_PROV_CIPHER_STATE *)ctx;
+  uint8_t last[EVP_MAX_BLOCK_LENGTH];
+  size_t block = 0;
+  size_t whole = 0;
+  int ok = 0;
+
+  if (state == NULL || out_len == NULL || (in == NULL && in_len != 0)) {
+    return 0;
+  }
+  block = EVP_CIPHER_CTX_block_size(&state->evp);
+  *out_len = 0;
+  if (block <= 1 || in_len > SIZE_MAX - block) {
+    return 0;
+  }
+  whole = in_len - in_len % block;
+  *out_len = whole + block;
+  if (out_size < *out_len || out == NULL) {
+    return 0;
+  }
+  // Every padding byte is one less than their number.
+  memset(last, (int)(*out_len - in_len - 1), block);
+  if (in_len > whole) {
+    memcpy(last, in + whole, in_len - whole);
+  }
+  ok = (whole == 0 || EVP_Cipher(&state->evp, out, in, whole)) &&
+       EVP_Cipher(&state->evp, out + whole, last, block);
+  OPENSSL_cleanse(last, sizeof(last));
+  return ok;
+}
+
+int awslc_prov_be_cipher_tls_decrypt(void *ctx, unsigned char *out,
+                                     size_t *out_len, size_t out_size,
+                                     const unsigned char *in, size_t in_len,
+                                     size_t iv_len) {
+  size_t padding = 0;
+
+  if (!awslc_prov_be_cipher_cipher(ctx, out, out_len, out_size, in, in_len)) {
+    return 0;
+  }
+  if (in_len <= iv_len) {
+    return 0;
+  }
+  // The last byte is part of the padding and gives the length of the rest.
+  padding = (size_t)out[in_len - 1] + 1;
+  if (padding > in_len - iv_len) {
+    return 0;
+  }
+  for (size_t i = 1; i <= padding; i++) {
+    if (out[in_len - i] != padding - 1) {
+      return 0;
+    }
+  }
+  *out_len = in_len - iv_len - padding;
+  return 1;
+}

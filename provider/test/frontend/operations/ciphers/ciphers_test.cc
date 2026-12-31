@@ -9,7 +9,9 @@
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
 #include <openssl/params.h>
+#include <openssl/prov_ssl.h>
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -59,6 +61,24 @@ class CipherTest : public ProviderTest {
     return ctx;
   }
 
+  // A context set up as libssl sets up a CBC record cipher for |version| with
+  // encrypt-then-MAC.
+  CipherCtxPtr TlsRecordCtx(EVP_CIPHER *cipher, int encrypt, int version) {
+    CipherCtxPtr ctx(EVP_CIPHER_CTX_new());
+    size_t mac_size = 0;
+    const OSSL_PARAM params[] = {
+        OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_TLS_VERSION, &version),
+        OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_TLS_MAC_SIZE, &mac_size),
+        OSSL_PARAM_construct_end()};
+    if (!ctx ||
+        !EVP_CipherInit_ex(ctx.get(), cipher, nullptr, key_.data(), iv_.data(),
+                           encrypt) ||
+        !EVP_CIPHER_CTX_set_params(ctx.get(), params)) {
+      return nullptr;
+    }
+    return ctx;
+  }
+
   Bytes key_, iv_, plaintext_, ciphertext_;
 };
 
@@ -71,19 +91,20 @@ TEST_F(CipherTest, DeclaresParams) {
                 OSSL_CIPHER_PARAM_UPDATED_IV, OSSL_CIPHER_PARAM_NUM,
                 OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR}),
             Names(EVP_CIPHER_gettable_ctx_params(cipher.get())));
-  EXPECT_EQ((std::set<std::string>{OSSL_CIPHER_PARAM_KEYLEN,
-                                   OSSL_CIPHER_PARAM_PADDING}),
+  EXPECT_EQ((std::set<std::string>{
+                OSSL_CIPHER_PARAM_KEYLEN, OSSL_CIPHER_PARAM_PADDING,
+                OSSL_CIPHER_PARAM_TLS_VERSION, OSSL_CIPHER_PARAM_TLS_MAC_SIZE}),
             Names(EVP_CIPHER_settable_ctx_params(cipher.get())));
 }
 
 // Each asks for behavior the provider lacks, so dropping one would change the
-// result silently. libssl sets tls-version and tls-mac-size on every CBC
-// record cipher, and a caller that shortens the key length passes a key buffer
-// of that length.
+// result silently. SSL 3.0 pads differently, a MAC size asks for a
+// constant-time MAC removal, and a caller that shortens the key length passes a
+// key buffer of that length.
 TEST_F(CipherTest, RefusesParametersItCannotHonor) {
   CipherPtr cipher = Fetch(kRequireAwslc);
   ASSERT_TRUE(cipher);
-  unsigned int version = 0x0303;
+  unsigned int version = SSL3_VERSION;
   size_t mac_size = 20;
   unsigned char mac[20] = {0};
   unsigned int num = 3;
@@ -109,6 +130,72 @@ TEST_F(CipherTest, RefusesParametersItCannotHonor) {
     ASSERT_EQ(1u, ours.size());
     EXPECT_EQ((unsigned long)AWSLC_PROV_R_INVALID_PARAMETER, ours[0].reason());
     EXPECT_EQ(refused.key, ours[0].data);
+  }
+}
+
+// Records of every version interoperate with default, in place and in sequence:
+// the padding is TLS's, the chaining value carries over, and the explicit IV of
+// versions after TLS 1.0 is left out of the length opening reports.
+TEST_F(CipherTest, TlsRecordsInteroperateWithDefault) {
+  CipherPtr ours = Fetch(kRequireAwslc);
+  CipherPtr theirs = Fetch(kRequireDefault);
+  ASSERT_TRUE(ours);
+  ASSERT_TRUE(theirs);
+  for (int version : {TLS1_VERSION, TLS1_1_VERSION, TLS1_2_VERSION,
+                      DTLS1_BAD_VER, DTLS1_VERSION, DTLS1_2_VERSION}) {
+    SCOPED_TRACE(version);
+    const size_t iv_len = version == TLS1_VERSION ? 0 : 16;
+    CipherCtxPtr seal = TlsRecordCtx(ours.get(), 1, version);
+    CipherCtxPtr seal_reference = TlsRecordCtx(theirs.get(), 1, version);
+    CipherCtxPtr open = TlsRecordCtx(ours.get(), 0, version);
+    ASSERT_TRUE(seal);
+    ASSERT_TRUE(seal_reference);
+    ASSERT_TRUE(open);
+    // The most, the least, and an ordinary amount of padding.
+    for (size_t len : {32, 31, 20}) {
+      SCOPED_TRACE(len);
+      const Bytes record(len, 0x5c);
+      Bytes sealed = record, reference = record;
+      sealed.resize(len + 16);
+      reference.resize(len + 16);
+      int sealed_len = 0, reference_len = 0, opened_len = 0;
+      ASSERT_TRUE(EVP_CipherUpdate(seal.get(), sealed.data(), &sealed_len,
+                                   sealed.data(), (int)len));
+      ASSERT_TRUE(EVP_CipherUpdate(seal_reference.get(), reference.data(),
+                                   &reference_len, reference.data(), (int)len));
+      ASSERT_EQ(reference_len, sealed_len);
+      EXPECT_EQ(reference, sealed);
+
+      ASSERT_TRUE(EVP_CipherUpdate(open.get(), sealed.data(), &opened_len,
+                                   sealed.data(), sealed_len));
+      ASSERT_EQ(len - iv_len, (size_t)opened_len);
+      EXPECT_EQ(Bytes(record.begin() + iv_len, record.end()),
+                Bytes(sealed.begin() + iv_len, sealed.begin() + len));
+    }
+    EXPECT_EQ(kFipsBuild, FipsIndicator(seal.get()));
+    EXPECT_EQ(kFipsBuild, FipsIndicator(open.get()));
+  }
+}
+
+// A record whose last block is not TLS padding is refused, and none of its
+// plaintext is left behind.
+TEST_F(CipherTest, RefusesTlsRecordWithBadPadding) {
+  CipherPtr cipher = Fetch(kRequireAwslc);
+  ASSERT_TRUE(cipher);
+  // A padding length with one wrong padding byte, then one that reaches into
+  // the explicit IV.
+  Bytes wrong_byte(48, 3), too_long(32, 16);
+  wrong_byte[44] = 2;
+  for (const Bytes &record : {wrong_byte, too_long}) {
+    Bytes sealed;
+    ASSERT_TRUE(Crypt(cipher.get(), 1, key_, iv_, record, 0, &sealed));
+    CipherCtxPtr open = TlsRecordCtx(cipher.get(), 0, TLS1_2_VERSION);
+    ASSERT_TRUE(open);
+    int len = 0;
+    EXPECT_FALSE(EVP_CipherUpdate(open.get(), sealed.data(), &len,
+                                  sealed.data(), (int)sealed.size()));
+    EXPECT_EQ(Bytes(sealed.size(), 0), sealed);
+    EXPECT_EQ(1u, ProviderErrors(DrainErrors()).size());
   }
 }
 

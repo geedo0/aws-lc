@@ -73,6 +73,22 @@ int awslc_prov_be_cipher_cipher(void *ctx, unsigned char *out, size_t *out_len,
                                 size_t out_size, const unsigned char *in,
                                 size_t in_len);
 
+// One TLS CBC record per call, in place or not, over a cipher in CBC mode. The
+// chaining value carries over to the next record.
+
+// Encrypts |in| and the TLS padding that completes its last block.
+int awslc_prov_be_cipher_tls_encrypt(void *ctx, unsigned char *out,
+                                     size_t *out_len, size_t out_size,
+                                     const unsigned char *in, size_t in_len);
+
+// Decrypts |in| and checks its padding, with |*out_len| set to the length left
+// between the |iv_len| bytes of explicit IV and the padding. Its timing reveals
+// the padding, so the record must already be authenticated.
+int awslc_prov_be_cipher_tls_decrypt(void *ctx, unsigned char *out,
+                                     size_t *out_len, size_t out_size,
+                                     const unsigned char *in, size_t in_len,
+                                     size_t iv_len);
+
 #if defined(__cplusplus)
 }  // extern "C"
 #endif

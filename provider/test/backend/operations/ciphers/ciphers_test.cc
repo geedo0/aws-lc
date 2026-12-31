@@ -135,4 +135,26 @@ TEST(CipherHeldBlockTest, ReportsRoomForBlockReleasedUnpadded) {
   }
 }
 
+// A TLS record grows by up to a block of padding, and a caller sees how much
+// before anything is written. EVP always offers a block more than the input.
+TEST(CipherTlsRecordTest, ReportsRoomForPadding) {
+  const std::vector<unsigned char> key(16, 0x2a);
+  const std::vector<unsigned char> iv(16, 0x17);
+  std::vector<unsigned char> record(48, 0x5c);
+  const std::vector<unsigned char> original = record;
+  size_t len = 0;
+  void *ctx = awslc_prov_be_cipher_new(awslc_prov_be_aes_128_cbc_evp_cipher());
+  ASSERT_NE(nullptr, ctx);
+  ASSERT_TRUE(awslc_prov_be_cipher_init(ctx, key.data(), key.size(), iv.data(),
+                                        iv.size(), 1));
+  EXPECT_FALSE(awslc_prov_be_cipher_tls_encrypt(ctx, record.data(), &len, 47,
+                                                record.data(), 32));
+  EXPECT_EQ(48u, len);
+  EXPECT_EQ(original, record);
+  EXPECT_TRUE(awslc_prov_be_cipher_tls_encrypt(ctx, record.data(), &len, 48,
+                                               record.data(), 32));
+  EXPECT_EQ(48u, len);
+  awslc_prov_be_cipher_free(ctx);
+}
+
 }  // namespace
