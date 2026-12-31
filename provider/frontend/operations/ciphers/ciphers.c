@@ -409,11 +409,12 @@ int awslc_prov_cipher_decrypt_init(void *vctx, const unsigned char *key,
 }
 
 // AWS-LC has no notion of a missing key and would run on an unset schedule.
-static int awslc_prov_cipher_ready(const AWSLC_PROV_CIPHER_CTX *ctx) {
+static int awslc_prov_cipher_ready(const AWSLC_PROV_CIPHER_CTX *ctx,
+                                   const size_t *outl) {
   if (ctx == NULL) {
     return 0;
   }
-  if (!ctx->key_set) {
+  if (!ctx->key_set || outl == NULL) {
     AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            ctx->cipher->name);
     return 0;
@@ -488,12 +489,7 @@ int awslc_prov_cipher_update_op(void *vctx, unsigned char *out, size_t *outl,
   size_t produced = 0;
   AWSLC_PROV_CALL call;
 
-  if (!awslc_prov_cipher_ready(ctx)) {
-    return 0;
-  }
-  if (outl == NULL) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           ctx->cipher->name);
+  if (!awslc_prov_cipher_ready(ctx, outl)) {
     return 0;
   }
   if (ctx->tls_version != 0) {
@@ -515,12 +511,7 @@ int awslc_prov_cipher_final_op(void *vctx, unsigned char *out, size_t *outl,
   size_t produced = 0;
   AWSLC_PROV_CALL call;
 
-  if (!awslc_prov_cipher_ready(ctx)) {
-    return 0;
-  }
-  if (outl == NULL) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           ctx->cipher->name);
+  if (!awslc_prov_cipher_ready(ctx, outl)) {
     return 0;
   }
   if (ctx->tls_version != 0) {
@@ -544,12 +535,7 @@ int awslc_prov_cipher_cipher_op(void *vctx, unsigned char *out, size_t *outl,
   size_t produced = 0;
   AWSLC_PROV_CALL call;
 
-  if (!awslc_prov_cipher_ready(ctx)) {
-    return 0;
-  }
-  if (outl == NULL) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           ctx->cipher->name);
+  if (!awslc_prov_cipher_ready(ctx, outl)) {
     return 0;
   }
   // The raw pass neither buffers nor pads, and AWS-LC leaves a partial block
