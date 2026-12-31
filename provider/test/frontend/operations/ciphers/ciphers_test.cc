@@ -327,6 +327,32 @@ TEST_F(CipherTest, AcceptsUnpaddingMidDecryption) {
   EXPECT_EQ(0ul, ERR_peek_error());
 }
 
+// A message may follow another without an init between. CBC chains on from it,
+// and nothing else of it is left.
+TEST_F(CipherTest, StartsTheNextMessageLikeDefault) {
+  CipherPtr ours = Fetch(kRequireAwslc);
+  CipherPtr theirs = Fetch(kRequireDefault);
+  ASSERT_TRUE(ours);
+  ASSERT_TRUE(theirs);
+  const Bytes first(plaintext_.begin(), plaintext_.begin() + 5);
+  Bytes sealed[2], reference[2];
+  const auto run = [&](EVP_CIPHER *cipher, int encrypt, const Bytes(&in)[2],
+                       Bytes(*out)[2]) {
+    CipherCtxPtr ctx(EVP_CIPHER_CTX_new());
+    return ctx &&
+           EVP_CipherInit_ex2(ctx.get(), cipher, key_.data(), iv_.data(),
+                              encrypt, nullptr) &&
+           Stream(ctx.get(), in[0], {}, &(*out)[0]) &&
+           Stream(ctx.get(), in[1], {}, &(*out)[1]);
+  };
+  ASSERT_TRUE(run(theirs.get(), 1, {first, plaintext_}, &reference));
+  ASSERT_TRUE(run(ours.get(), 1, {first, plaintext_}, &sealed));
+  EXPECT_EQ(reference[1], sealed[1]);
+  Bytes opened[2];
+  ASSERT_TRUE(run(ours.get(), 0, reference, &opened));
+  EXPECT_EQ(plaintext_, opened[1]);
+}
+
 // Key and IV may arrive in separate inits, either first, and a later init on
 // the same context restarts it.
 TEST_F(CipherTest, InitsKeyAndIvSeparately) {

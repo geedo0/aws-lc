@@ -265,6 +265,10 @@ int awslc_prov_be_cipher_final(void *ctx, unsigned char *out, size_t *out_len,
   if (!EVP_CipherFinal_ex(&state->evp, out + released, &len)) {
     return 0;
   }
+  // AWS-LC keeps the block it just ended on until an init, and an update that
+  // comes before one would run it into the next message.
+  state->evp.buf_len = 0;
+  state->evp.final_used = 0;
   *out_len = released + (size_t)len;
   return 1;
 }
