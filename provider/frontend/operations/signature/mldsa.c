@@ -22,10 +22,7 @@
 #define AWSLC_PROV_MLDSA_SIG_NAME "ML-DSA"
 
 typedef struct {
-  AWSLC_PROV_CTX *provctx;
-  // An AWS-LC EVP_PKEY this context holds its own reference to.
-  void *pkey;
-  const char *name;
+  AWSLC_PROV_PKEY_CTX base;
   int signing;
   // Whether the caller supplies mu rather than the message. Each init resets
   // it; the context string stays until it is set again.
@@ -46,8 +43,6 @@ static const OSSL_PARAM awslc_prov_mldsa_sig_gettable[] = {
     OSSL_PARAM_END};
 
 static OSSL_FUNC_signature_newctx_fn awslc_prov_mldsa_sig_newctx;
-static OSSL_FUNC_signature_freectx_fn awslc_prov_mldsa_sig_freectx;
-static OSSL_FUNC_signature_dupctx_fn awslc_prov_mldsa_sig_dupctx;
 static OSSL_FUNC_signature_sign_message_init_fn
     awslc_prov_mldsa_sig_sign_message_init;
 static OSSL_FUNC_signature_verify_message_init_fn
@@ -68,54 +63,15 @@ static OSSL_FUNC_signature_gettable_ctx_params_fn
     awslc_prov_mldsa_sig_gettable_ctx_params;
 
 static void *awslc_prov_mldsa_sig_newctx(void *provctx, const char *propq) {
-  AWSLC_PROV_MLDSA_SIG_CTX *ctx = NULL;
-  AWSLC_PROV_CALL call;
-
   (void)propq;
-  awslc_prov_call_begin(&call, provctx);
-  ctx = awslc_prov_zalloc(sizeof(*ctx));
-  if (!AWSLC_PROV_CALL_END(&call, ctx != NULL, AWSLC_PROV_MLDSA_SIG_NAME)) {
-    return NULL;
-  }
-  ctx->provctx = (AWSLC_PROV_CTX *)provctx;
-  ctx->name = AWSLC_PROV_MLDSA_SIG_NAME;
-  return ctx;
-}
-
-static void awslc_prov_mldsa_sig_freectx(void *vctx) {
-  AWSLC_PROV_MLDSA_SIG_CTX *ctx = (AWSLC_PROV_MLDSA_SIG_CTX *)vctx;
-
-  if (ctx == NULL) {
-    return;
-  }
-  awslc_prov_be_pkey_free(ctx->pkey);
-  awslc_prov_clear_free(ctx, sizeof(*ctx));
-}
-
-static void *awslc_prov_mldsa_sig_dupctx(void *vctx) {
-  const AWSLC_PROV_MLDSA_SIG_CTX *ctx = (const AWSLC_PROV_MLDSA_SIG_CTX *)vctx;
-  AWSLC_PROV_MLDSA_SIG_CTX *copy = NULL;
-  AWSLC_PROV_CALL call;
-
-  if (ctx == NULL) {
-    return NULL;
-  }
-  awslc_prov_call_begin(&call, ctx->provctx);
-  copy = awslc_prov_zalloc(sizeof(*copy));
-  if (copy != NULL) {
-    *copy = *ctx;
-    if (copy->pkey != NULL && !awslc_prov_be_pkey_up_ref(copy->pkey)) {
-      awslc_prov_clear_free(copy, sizeof(*copy));
-      copy = NULL;
-    }
-  }
-  (void)AWSLC_PROV_CALL_END(&call, copy != NULL, ctx->name);
-  return copy;
+  return awslc_prov_pkey_newctx(provctx, AWSLC_PROV_MLDSA_SIG_NAME,
+                                sizeof(AWSLC_PROV_MLDSA_SIG_CTX));
 }
 
 static int awslc_prov_mldsa_sig_refuse_param(
     const AWSLC_PROV_MLDSA_SIG_CTX *ctx, const char *key) {
-  AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER, key);
+  AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                         key);
   return 0;
 }
 
@@ -155,7 +111,8 @@ static int awslc_prov_mldsa_sig_set_ctx_params(void *vctx,
     // default provider does, so a caller that ignores the failure signs under
     // no context rather than a stale one.
     ctx->context_len = 0;
-    if (!awslc_prov_param_get_octets(ctx->provctx, p, &context, &context_len)) {
+    if (!awslc_prov_param_get_octets(ctx->base.provctx, p, &context,
+                                     &context_len)) {
       return 0;
     }
     if (context_len > sizeof(ctx->context)) {
@@ -180,30 +137,15 @@ static int awslc_prov_mldsa_sig_set_ctx_params(void *vctx,
 static int awslc_prov_mldsa_sig_init(void *vctx, void *keydata,
                                      const OSSL_PARAM params[], int signing) {
   AWSLC_PROV_MLDSA_SIG_CTX *ctx = (AWSLC_PROV_MLDSA_SIG_CTX *)vctx;
-  const AWSLC_PROV_PKEY *key = (const AWSLC_PROV_PKEY *)keydata;
-  AWSLC_PROV_CALL call;
 
-  if (ctx == NULL) {
+  if (ctx == NULL ||
+      ((keydata != NULL || ctx->base.pkey == NULL) &&
+       !awslc_prov_pkey_hold(&ctx->base, &ctx->base.pkey, keydata))) {
     return 0;
-  }
-  if (key == NULL ? ctx->pkey == NULL : key->pkey == NULL) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           ctx->name);
-    return 0;
-  }
-  if (key != NULL) {
-    awslc_prov_call_begin(&call, ctx->provctx);
-    const int ok = awslc_prov_be_pkey_up_ref(key->pkey);
-    if (!AWSLC_PROV_CALL_END(&call, ok, key->info->name)) {
-      return 0;
-    }
-    awslc_prov_be_pkey_free(ctx->pkey);
-    ctx->pkey = key->pkey;
-    ctx->name = key->info->name;
   }
   ctx->signing = signing;
   ctx->is_mu = 0;
-  ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
+  ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->base.provctx);
   return awslc_prov_mldsa_sig_set_ctx_params(ctx, params);
 }
 
@@ -248,9 +190,9 @@ static int awslc_prov_mldsa_sig_ready(const AWSLC_PROV_MLDSA_SIG_CTX *ctx,
   if (ctx == NULL) {
     return 0;
   }
-  if (ctx->pkey == NULL || ctx->signing != signing) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           ctx->name);
+  if (ctx->base.pkey == NULL || ctx->signing != signing) {
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                           ctx->base.name);
     return 0;
   }
   return 1;
@@ -282,13 +224,13 @@ static int awslc_prov_mldsa_sig_sign(void *vctx, unsigned char *sig,
   const AWSLC_PROV_MLDSA_MESSAGE message =
       awslc_prov_mldsa_sig_message(ctx, tbs, tbslen);
 
-  awslc_prov_call_begin(&call, ctx->provctx);
+  awslc_prov_call_begin(&call, ctx->base.provctx);
   const int ok =
-      awslc_prov_be_mldsa_sign(ctx->pkey, &message, sig, siglen, sigsize);
+      awslc_prov_be_mldsa_sign(ctx->base.pkey, &message, sig, siglen, sigsize);
   if (sig == NULL) {
-    return AWSLC_PROV_CALL_END(&call, ok, ctx->name);
+    return AWSLC_PROV_CALL_END(&call, ok, ctx->base.name);
   }
-  if (!AWSLC_PROV_CALL_END_CHECK_APPROVED(&call, ok, ctx->name,
+  if (!AWSLC_PROV_CALL_END_CHECK_APPROVED(&call, ok, ctx->base.name,
                                           AWSLC_PROV_SIGN_OPERATION_DESCRIPTION,
                                           &ctx->fips_approved)) {
     awslc_prov_cleanse(sig, sigsize);
@@ -309,10 +251,11 @@ static int awslc_prov_mldsa_sig_verify(void *vctx, const unsigned char *sig,
   const AWSLC_PROV_MLDSA_MESSAGE message =
       awslc_prov_mldsa_sig_message(ctx, tbs, tbslen);
 
-  awslc_prov_call_begin(&call, ctx->provctx);
-  const int ok = awslc_prov_be_mldsa_verify(ctx->pkey, &message, sig, siglen);
+  awslc_prov_call_begin(&call, ctx->base.provctx);
+  const int ok =
+      awslc_prov_be_mldsa_verify(ctx->base.pkey, &message, sig, siglen);
   return AWSLC_PROV_CALL_END_CHECK_APPROVED(
-      &call, ok, ctx->name, AWSLC_PROV_VERIFY_OPERATION_DESCRIPTION,
+      &call, ok, ctx->base.name, AWSLC_PROV_VERIFY_OPERATION_DESCRIPTION,
       &ctx->fips_approved);
 }
 
@@ -332,12 +275,13 @@ static int awslc_prov_mldsa_sig_get_ctx_params(void *vctx,
   }
   const AWSLC_PROV_PARAM_OCTETS algorithm_id = {
       OSSL_SIGNATURE_PARAM_ALGORITHM_ID, awslc_prov_be_mldsa_get_algorithm_id,
-      ctx->pkey};
-  return awslc_prov_param_set_int(ctx->provctx, params,
+      ctx->base.pkey};
+  return awslc_prov_param_set_int(ctx->base.provctx, params,
                                   OSSL_SIGNATURE_PARAM_FIPS_APPROVED_INDICATOR,
                                   ctx->fips_approved) &&
-         (ctx->pkey == NULL ||
-          awslc_prov_param_set_octets(ctx->provctx, params, &algorithm_id));
+         (ctx->base.pkey == NULL ||
+          awslc_prov_param_set_octets(ctx->base.provctx, params,
+                                      &algorithm_id));
 }
 
 static const OSSL_PARAM *awslc_prov_mldsa_sig_gettable_ctx_params(
@@ -349,8 +293,8 @@ static const OSSL_PARAM *awslc_prov_mldsa_sig_gettable_ctx_params(
 
 const OSSL_DISPATCH awslc_prov_mldsa_signature_functions[] = {
     {OSSL_FUNC_SIGNATURE_NEWCTX, (void (*)(void))awslc_prov_mldsa_sig_newctx},
-    {OSSL_FUNC_SIGNATURE_FREECTX, (void (*)(void))awslc_prov_mldsa_sig_freectx},
-    {OSSL_FUNC_SIGNATURE_DUPCTX, (void (*)(void))awslc_prov_mldsa_sig_dupctx},
+    {OSSL_FUNC_SIGNATURE_FREECTX, (void (*)(void))awslc_prov_pkey_freectx},
+    {OSSL_FUNC_SIGNATURE_DUPCTX, (void (*)(void))awslc_prov_pkey_dupctx},
     {OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_INIT,
      (void (*)(void))awslc_prov_mldsa_sig_sign_message_init},
     {OSSL_FUNC_SIGNATURE_SIGN, (void (*)(void))awslc_prov_mldsa_sig_sign},

@@ -253,8 +253,10 @@ int awslc_prov_be_pkey_check(AWSLC_PROV_PKEY_TYPE type, const void *key,
 
 void awslc_prov_be_pkey_free(void *key) { EVP_PKEY_free((EVP_PKEY *)key); }
 
-int awslc_prov_be_pkey_up_ref(void *key) {
-  return key != NULL && EVP_PKEY_up_ref((EVP_PKEY *)key);
+void awslc_prov_be_pkey_up_ref(void *key) {
+  if (key != NULL) {
+    EVP_PKEY_up_ref((EVP_PKEY *)key);
+  }
 }
 
 int awslc_prov_be_pkey_get_public(const void *key, unsigned char *out,

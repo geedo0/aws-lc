@@ -345,7 +345,8 @@ void *awslc_prov_pkey_dup(const void *keydata, int selection) {
   // An AWS-LC key is never mutated, so a duplicate shares it unless that would
   // carry a private half the selection leaves out.
   if ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0 || !key->has_private) {
-    duplicate->pkey = awslc_prov_be_pkey_up_ref(key->pkey) ? key->pkey : NULL;
+    awslc_prov_be_pkey_up_ref(key->pkey);
+    duplicate->pkey = key->pkey;
     duplicate->has_private = key->has_private;
   } else {
     duplicate->pkey =
@@ -474,4 +475,63 @@ void *awslc_prov_pkey_gen(void *genctx, OSSL_CALLBACK *callback, void *cbarg) {
     return NULL;
   }
   return key;
+}
+
+void *awslc_prov_pkey_newctx(void *provctx, const char *name, size_t size) {
+  AWSLC_PROV_PKEY_CTX *ctx = NULL;
+  AWSLC_PROV_CALL call;
+
+  awslc_prov_call_begin(&call, provctx);
+  ctx = awslc_prov_zalloc(size);
+  if (!AWSLC_PROV_CALL_END(&call, ctx != NULL, name)) {
+    return NULL;
+  }
+  ctx->provctx = (AWSLC_PROV_CTX *)provctx;
+  ctx->name = name;
+  ctx->size = size;
+  return ctx;
+}
+
+void awslc_prov_pkey_freectx(void *vctx) {
+  AWSLC_PROV_PKEY_CTX *ctx = (AWSLC_PROV_PKEY_CTX *)vctx;
+
+  if (ctx == NULL) {
+    return;
+  }
+  awslc_prov_be_pkey_free(ctx->pkey);
+  awslc_prov_be_pkey_free(ctx->peer);
+  awslc_prov_clear_free(ctx, ctx->size);
+}
+
+void *awslc_prov_pkey_dupctx(void *vctx) {
+  const AWSLC_PROV_PKEY_CTX *ctx = (const AWSLC_PROV_PKEY_CTX *)vctx;
+  AWSLC_PROV_PKEY_CTX *copy = NULL;
+
+  if (ctx == NULL) {
+    return NULL;
+  }
+  copy = awslc_prov_pkey_newctx(ctx->provctx, ctx->name, ctx->size);
+  if (copy == NULL) {
+    return NULL;
+  }
+  memcpy(copy, ctx, ctx->size);
+  awslc_prov_be_pkey_up_ref(copy->pkey);
+  awslc_prov_be_pkey_up_ref(copy->peer);
+  return copy;
+}
+
+int awslc_prov_pkey_hold(AWSLC_PROV_PKEY_CTX *ctx, void **held,
+                         const void *keydata) {
+  const AWSLC_PROV_PKEY *key = (const AWSLC_PROV_PKEY *)keydata;
+
+  if (key == NULL || key->pkey == NULL) {
+    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                           ctx->name);
+    return 0;
+  }
+  awslc_prov_be_pkey_up_ref(key->pkey);
+  awslc_prov_be_pkey_free(*held);
+  *held = key->pkey;
+  ctx->name = key->info->name;
+  return 1;
 }

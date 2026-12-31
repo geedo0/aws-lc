@@ -34,9 +34,7 @@
 #define AWSLC_PROV_ED25519_ALGORITHM_ID_SIZE 16
 
 typedef struct {
-  AWSLC_PROV_CTX *provctx;
-  // An AWS-LC EVP_PKEY this context holds its own reference to.
-  void *pkey;
+  AWSLC_PROV_PKEY_CTX base;
   // Whether the instance is Ed25519ph rather than Ed25519.
   int ph;
   int instance_fixed;
@@ -63,8 +61,6 @@ static const OSSL_PARAM awslc_prov_ed25519_sig_gettable[] = {
     OSSL_PARAM_END};
 
 static OSSL_FUNC_signature_newctx_fn awslc_prov_ed25519_sig_newctx;
-static OSSL_FUNC_signature_freectx_fn awslc_prov_ed25519_sig_freectx;
-static OSSL_FUNC_signature_dupctx_fn awslc_prov_ed25519_sig_dupctx;
 static OSSL_FUNC_signature_query_key_types_fn
     awslc_prov_ed25519_sig_query_key_types;
 static OSSL_FUNC_signature_sign_init_fn awslc_prov_ed25519_sig_prehash_init;
@@ -94,53 +90,10 @@ static const char *awslc_prov_ed25519_sig_name(
 }
 
 static void *awslc_prov_ed25519_sig_newctx(void *provctx, const char *propq) {
-  AWSLC_PROV_ED25519_SIG_CTX *ctx = NULL;
-  AWSLC_PROV_CALL call;
-
   // SHA-512 is AWS-LC's own, so there is nothing to fetch with |propq|.
   (void)propq;
-  awslc_prov_call_begin(&call, provctx);
-  ctx = awslc_prov_zalloc(sizeof(*ctx));
-  if (!AWSLC_PROV_CALL_END(&call, ctx != NULL, AWSLC_PROV_ED25519_NAME)) {
-    return NULL;
-  }
-  ctx->provctx = (AWSLC_PROV_CTX *)provctx;
-  return ctx;
-}
-
-static void awslc_prov_ed25519_sig_freectx(void *vctx) {
-  AWSLC_PROV_ED25519_SIG_CTX *ctx = (AWSLC_PROV_ED25519_SIG_CTX *)vctx;
-
-  if (ctx == NULL) {
-    return;
-  }
-  awslc_prov_be_pkey_free(ctx->pkey);
-  awslc_prov_clear_free(ctx, sizeof(*ctx));
-}
-
-static void *awslc_prov_ed25519_sig_dupctx(void *vctx) {
-  const AWSLC_PROV_ED25519_SIG_CTX *ctx =
-      (const AWSLC_PROV_ED25519_SIG_CTX *)vctx;
-  AWSLC_PROV_ED25519_SIG_CTX *duplicate = NULL;
-  AWSLC_PROV_CALL call;
-
-  if (ctx == NULL) {
-    return NULL;
-  }
-  awslc_prov_call_begin(&call, ctx->provctx);
-  duplicate = awslc_prov_zalloc(sizeof(*duplicate));
-  if (duplicate != NULL) {
-    *duplicate = *ctx;
-    if (ctx->pkey != NULL && !awslc_prov_be_pkey_up_ref(ctx->pkey)) {
-      awslc_prov_clear_free(duplicate, sizeof(*duplicate));
-      duplicate = NULL;
-    }
-  }
-  if (!AWSLC_PROV_CALL_END(&call, duplicate != NULL,
-                           awslc_prov_ed25519_sig_name(ctx))) {
-    return NULL;
-  }
-  return duplicate;
+  return awslc_prov_pkey_newctx(provctx, AWSLC_PROV_ED25519_NAME,
+                                sizeof(AWSLC_PROV_ED25519_SIG_CTX));
 }
 
 static const char **awslc_prov_ed25519_sig_query_key_types(void) {
@@ -169,7 +122,7 @@ static int awslc_prov_ed25519_sig_set_ctx_params(void *vctx,
       ok = ph || strcasecmp(instance, AWSLC_PROV_ED25519_NAME) == 0;
     }
     if (!ok) {
-      AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+      AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                              OSSL_SIGNATURE_PARAM_INSTANCE);
       return 0;
     }
@@ -183,7 +136,7 @@ static int awslc_prov_ed25519_sig_set_ctx_params(void *vctx,
     if (!OSSL_PARAM_get_octet_string(p, &context, sizeof(ctx->context),
                                      &ctx->context_len)) {
       ctx->context_len = 0;
-      AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+      AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                              OSSL_SIGNATURE_PARAM_CONTEXT_STRING);
       return 0;
     }
@@ -213,29 +166,16 @@ static int awslc_prov_ed25519_sig_init(void *vctx, void *keydata,
                                        const OSSL_PARAM params[], int ph,
                                        int instance_fixed, int prehashed) {
   AWSLC_PROV_ED25519_SIG_CTX *ctx = (AWSLC_PROV_ED25519_SIG_CTX *)vctx;
-  const AWSLC_PROV_PKEY *key = (const AWSLC_PROV_PKEY *)keydata;
-  AWSLC_PROV_CALL call;
 
-  if (ctx == NULL) {
+  if (ctx == NULL ||
+      !awslc_prov_pkey_hold(&ctx->base, &ctx->base.pkey, keydata)) {
     return 0;
   }
-  if (key == NULL || key->pkey == NULL) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           AWSLC_PROV_ED25519_NAME);
-    return 0;
-  }
-  awslc_prov_call_begin(&call, ctx->provctx);
-  const int ok = awslc_prov_be_pkey_up_ref(key->pkey);
-  if (!AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_ED25519_NAME)) {
-    return 0;
-  }
-  awslc_prov_be_pkey_free(ctx->pkey);
-  ctx->pkey = key->pkey;
   ctx->ph = ph;
   ctx->instance_fixed = instance_fixed;
   ctx->prehashed = prehashed;
   ctx->context_len = 0;
-  ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
+  ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->base.provctx);
   return awslc_prov_ed25519_sig_set_ctx_params(ctx, params);
 }
 
@@ -274,11 +214,11 @@ static int awslc_prov_ed25519_sig_digest_init(void *vctx, const char *digest,
     return 0;
   }
   if (digest != NULL && digest[0] != '\0') {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            OSSL_SIGNATURE_PARAM_DIGEST);
     return 0;
   }
-  if (keydata == NULL && ctx->pkey != NULL) {
+  if (keydata == NULL && ctx->base.pkey != NULL) {
     return awslc_prov_ed25519_sig_set_ctx_params(ctx, params);
   }
   return awslc_prov_ed25519_sig_init(ctx, keydata, params, /*ph=*/0,
@@ -290,7 +230,7 @@ static int awslc_prov_ed25519_sig_digest_init(void *vctx, const char *digest,
 static int awslc_prov_ed25519_sig_ready(const AWSLC_PROV_ED25519_SIG_CTX *ctx) {
   const char *invalid = NULL;
 
-  if (ctx->pkey == NULL) {
+  if (ctx->base.pkey == NULL) {
     invalid = AWSLC_PROV_ED25519_NAME;
   } else if (!ctx->ph && ctx->prehashed) {
     invalid = OSSL_SIGNATURE_PARAM_INSTANCE;
@@ -298,7 +238,7 @@ static int awslc_prov_ed25519_sig_ready(const AWSLC_PROV_ED25519_SIG_CTX *ctx) {
     invalid = OSSL_SIGNATURE_PARAM_CONTEXT_STRING;
   }
   if (invalid != NULL) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            invalid);
     return 0;
   }
@@ -324,17 +264,18 @@ static int awslc_prov_ed25519_sig_sign(void *vctx, unsigned char *sig,
     return 0;
   }
   if (sigsize < AWSLC_PROV_ED25519_SIG_LEN) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_OUTPUT_BUFFER_TOO_SMALL,
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx,
+                           AWSLC_PROV_R_OUTPUT_BUFFER_TOO_SMALL,
                            awslc_prov_ed25519_sig_name(ctx));
     return 0;
   }
 
-  awslc_prov_call_begin(&call, ctx->provctx);
+  awslc_prov_call_begin(&call, ctx->base.provctx);
   const int ok =
-      ctx->ph ? awslc_prov_be_ed25519ph_sign(ctx->pkey, ctx->prehashed,
+      ctx->ph ? awslc_prov_be_ed25519ph_sign(ctx->base.pkey, ctx->prehashed,
                                              ctx->context, ctx->context_len,
                                              tbs, tbslen, sig)
-              : awslc_prov_be_ed25519_sign(ctx->pkey, tbs, tbslen, sig);
+              : awslc_prov_be_ed25519_sign(ctx->base.pkey, tbs, tbslen, sig);
   if (!AWSLC_PROV_CALL_END_CHECK_APPROVED(
           &call, ok, awslc_prov_ed25519_sig_name(ctx),
           AWSLC_PROV_SIGN_OPERATION_DESCRIPTION, &ctx->fips_approved)) {
@@ -357,13 +298,12 @@ static int awslc_prov_ed25519_sig_verify(void *vctx, const unsigned char *sig,
   if (ctx == NULL || !awslc_prov_ed25519_sig_ready(ctx)) {
     return 0;
   }
-  awslc_prov_call_begin(&call, ctx->provctx);
-  const int ok =
-      ctx->ph
-          ? awslc_prov_be_ed25519ph_verify(ctx->pkey, ctx->prehashed,
-                                           ctx->context, ctx->context_len, tbs,
-                                           tbslen, sig, siglen)
-          : awslc_prov_be_ed25519_verify(ctx->pkey, tbs, tbslen, sig, siglen);
+  awslc_prov_call_begin(&call, ctx->base.provctx);
+  const int ok = ctx->ph ? awslc_prov_be_ed25519ph_verify(
+                               ctx->base.pkey, ctx->prehashed, ctx->context,
+                               ctx->context_len, tbs, tbslen, sig, siglen)
+                         : awslc_prov_be_ed25519_verify(ctx->base.pkey, tbs,
+                                                        tbslen, sig, siglen);
   return AWSLC_PROV_CALL_END_CHECK_APPROVED(
       &call, ok, awslc_prov_ed25519_sig_name(ctx),
       AWSLC_PROV_VERIFY_OPERATION_DESCRIPTION, &ctx->fips_approved);
@@ -376,7 +316,7 @@ static int awslc_prov_ed25519_sig_get_ctx_params(void *vctx,
   AWSLC_PROV_CALL call;
 
   if (ctx == NULL ||
-      !awslc_prov_param_set_int(ctx->provctx, params,
+      !awslc_prov_param_set_int(ctx->base.provctx, params,
                                 OSSL_SIGNATURE_PARAM_FIPS_APPROVED_INDICATOR,
                                 ctx->fips_approved)) {
     return 0;
@@ -391,16 +331,16 @@ static int awslc_prov_ed25519_sig_get_ctx_params(void *vctx,
     size_t aid_len = 0;
 
     if (ctx->ph) {
-      AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+      AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                              OSSL_SIGNATURE_PARAM_ALGORITHM_ID);
       return 0;
     }
 
-    awslc_prov_call_begin(&call, ctx->provctx);
+    awslc_prov_call_begin(&call, ctx->base.provctx);
     const int ok =
         awslc_prov_be_ed25519_algorithm_id(aid, sizeof(aid), &aid_len);
     if (!AWSLC_PROV_CALL_END(&call, ok, OSSL_SIGNATURE_PARAM_ALGORITHM_ID) ||
-        !awslc_prov_param_set_octet_string(ctx->provctx, params,
+        !awslc_prov_param_set_octet_string(ctx->base.provctx, params,
                                            OSSL_SIGNATURE_PARAM_ALGORITHM_ID,
                                            aid, aid_len)) {
       return 0;
@@ -418,9 +358,8 @@ static const OSSL_PARAM *awslc_prov_ed25519_sig_gettable_ctx_params(
 
 const OSSL_DISPATCH awslc_prov_ed25519_signature_functions[] = {
     {OSSL_FUNC_SIGNATURE_NEWCTX, (void (*)(void))awslc_prov_ed25519_sig_newctx},
-    {OSSL_FUNC_SIGNATURE_FREECTX,
-     (void (*)(void))awslc_prov_ed25519_sig_freectx},
-    {OSSL_FUNC_SIGNATURE_DUPCTX, (void (*)(void))awslc_prov_ed25519_sig_dupctx},
+    {OSSL_FUNC_SIGNATURE_FREECTX, (void (*)(void))awslc_prov_pkey_freectx},
+    {OSSL_FUNC_SIGNATURE_DUPCTX, (void (*)(void))awslc_prov_pkey_dupctx},
     {OSSL_FUNC_SIGNATURE_QUERY_KEY_TYPES,
      (void (*)(void))awslc_prov_ed25519_sig_query_key_types},
     {OSSL_FUNC_SIGNATURE_SIGN_INIT,
@@ -453,9 +392,8 @@ const OSSL_DISPATCH awslc_prov_ed25519_signature_functions[] = {
 
 const OSSL_DISPATCH awslc_prov_ed25519ph_signature_functions[] = {
     {OSSL_FUNC_SIGNATURE_NEWCTX, (void (*)(void))awslc_prov_ed25519_sig_newctx},
-    {OSSL_FUNC_SIGNATURE_FREECTX,
-     (void (*)(void))awslc_prov_ed25519_sig_freectx},
-    {OSSL_FUNC_SIGNATURE_DUPCTX, (void (*)(void))awslc_prov_ed25519_sig_dupctx},
+    {OSSL_FUNC_SIGNATURE_FREECTX, (void (*)(void))awslc_prov_pkey_freectx},
+    {OSSL_FUNC_SIGNATURE_DUPCTX, (void (*)(void))awslc_prov_pkey_dupctx},
     {OSSL_FUNC_SIGNATURE_QUERY_KEY_TYPES,
      (void (*)(void))awslc_prov_ed25519_sig_query_key_types},
     {OSSL_FUNC_SIGNATURE_SIGN_INIT,

@@ -64,8 +64,9 @@ void *awslc_prov_be_pkey_generate(AWSLC_PROV_PKEY_TYPE type);
 int awslc_prov_be_pkey_check(AWSLC_PROV_PKEY_TYPE type, const void *key,
                              int include_private);
 
+// Neither can fail, and both accept a NULL |key|.
 void awslc_prov_be_pkey_free(void *key);
-int awslc_prov_be_pkey_up_ref(void *key);
+void awslc_prov_be_pkey_up_ref(void *key);
 
 // Write |key|'s raw public or private key into |out_size| bytes at |out|. A
 // NULL |out| sets |*out_len| to the length; an |out_size| short of it fails.

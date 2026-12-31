@@ -4,9 +4,10 @@
 #ifndef AWSLC_PROVIDER_FRONTEND_EVP_PKEY_H
 #define AWSLC_PROVIDER_FRONTEND_EVP_PKEY_H
 
-// Key management over boundary/evp_pkey.h, shared by its key types. A family
-// supplies an AWSLC_PROV_PKEY_INFO per type, its param tables, and the slots
-// where OpenSSL's own key managers differ.
+// Key management over boundary/evp_pkey.h, shared by its key types, and the
+// contexts of the operations that use such a key. A family supplies an
+// AWSLC_PROV_PKEY_INFO per type, its param tables, and the slots where
+// OpenSSL's own key managers differ.
 
 #include <stddef.h>
 
@@ -94,6 +95,32 @@ OSSL_FUNC_keymgmt_gen_get_params_fn awslc_prov_pkey_gen_get_params;
 OSSL_FUNC_keymgmt_gen_gettable_params_fn awslc_prov_pkey_gen_gettable_params;
 OSSL_FUNC_keymgmt_gen_fn awslc_prov_pkey_gen;
 OSSL_FUNC_keymgmt_gen_cleanup_fn awslc_prov_pkey_gen_cleanup;
+
+// The first member of a signature, exchange, or KEM context, which may add only
+// plain values.
+typedef struct {
+  AWSLC_PROV_CTX *provctx;
+  // The key's canonical algorithm name, or the family's before the first init.
+  const char *name;
+  // Of the family's whole context.
+  size_t size;
+  // An AWS-LC EVP_PKEY this context holds its own reference to, NULL before the
+  // first init.
+  void *pkey;
+  // The same for an exchange's peer.
+  void *peer;
+} AWSLC_PROV_PKEY_CTX;
+
+// A context of |size| bytes for the algorithm |name|, zero past the first three
+// members, or NULL.
+void *awslc_prov_pkey_newctx(void *provctx, const char *name, size_t size);
+void awslc_prov_pkey_freectx(void *vctx);
+void *awslc_prov_pkey_dupctx(void *vctx);
+
+// Replace the reference |*held|, one of |ctx|'s two, with one to |keydata|'s
+// key, and take its name. Raises when |keydata| has no key.
+int awslc_prov_pkey_hold(AWSLC_PROV_PKEY_CTX *ctx, void **held,
+                         const void *keydata);
 
 #if defined(__cplusplus)
 }  // extern "C"
