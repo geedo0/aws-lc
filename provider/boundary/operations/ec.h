@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 
+#include "boundary/operations/signature.h"
 #include "boundary/utils.h"
 
 #if defined(__cplusplus)
@@ -99,63 +100,31 @@ int awslc_prov_be_ec_encode_point(
     AWSLC_PROV_EC_POINT_FORMAT format,
     unsigned char out[AWSLC_PROV_EC_MAX_POINT_LEN], size_t *out_len);
 
-typedef enum {
-  AWSLC_PROV_ECDSA_SIGN = 0,
-  AWSLC_PROV_ECDSA_VERIFY,
-  AWSLC_PROV_ECDSA_DIGEST_SIGN,
-  AWSLC_PROV_ECDSA_DIGEST_VERIFY,
-} AWSLC_PROV_ECDSA_OPERATION;
-
 // AWS-LC refuses to sign into less than its own bound for the curve, which on
 // P-521 is two bytes above awslc_prov_be_ec_max_signature_len.
 #define AWSLC_PROV_ECDSA_MAX_SIGNATURE_LEN 141
 #define AWSLC_PROV_ECDSA_MAX_ALGORITHM_ID_LEN 16
 
-// Whether |operation| is DIGEST_SIGN or DIGEST_VERIFY.
-int awslc_prov_be_ecdsa_operation_is_digest(
-    AWSLC_PROV_ECDSA_OPERATION operation);
-
-// A new |operation| over |ec|, holding its own reference to it. |digest| is
-// required for the digest operations and ignored by the others.
-void *awslc_prov_be_ecdsa_new(void *ec, AWSLC_PROV_ECDSA_OPERATION operation,
+// An ECDSA signature, for boundary/operations/signature.h: a new |operation|
+// over |ec|, holding its own reference to it. |digest| is required for the
+// digest operations and ignored by the others. AWS-LC does not compare the
+// length of the input to sign or verify with the digest.
+void *awslc_prov_be_ecdsa_new(void *ec,
+                              AWSLC_PROV_SIGNATURE_OPERATION operation,
                               const char *digest);
-void *awslc_prov_be_ecdsa_dup(const void *sig);
-void awslc_prov_be_ecdsa_free(void *sig);
 
 // Fails in a digest operation, whose digest is fixed at creation.
 int awslc_prov_be_ecdsa_set_digest(void *sig, const char *digest);
 // With a digest set, fails unless |size| is its size.
 int awslc_prov_be_ecdsa_set_digest_size(void *sig, size_t size);
-
-// The digest's OpenSSL canonical name, or NULL when there is none.
-const char *awslc_prov_be_ecdsa_digest(const void *sig);
 // The digest's size, else the size set, else zero.
 size_t awslc_prov_be_ecdsa_digest_size(const void *sig);
-// |sig| must be non-NULL.
-AWSLC_PROV_ECDSA_OPERATION awslc_prov_be_ecdsa_operation(const void *sig);
 
 // The DER AlgorithmIdentifier of the signature |sig|'s digest makes. Fails when
 // there is no digest, or none is registered for it.
 int awslc_prov_be_ecdsa_algorithm_id(
     const void *sig, unsigned char out[AWSLC_PROV_ECDSA_MAX_ALGORITHM_ID_LEN],
     size_t *out_len);
-
-// For the digest operations.
-int awslc_prov_be_ecdsa_update(void *sig, const unsigned char *data,
-                               size_t len);
-int awslc_prov_be_ecdsa_sign_final(
-    void *sig, unsigned char out[AWSLC_PROV_ECDSA_MAX_SIGNATURE_LEN],
-    size_t *out_len);
-int awslc_prov_be_ecdsa_verify_final(void *sig, const unsigned char *in,
-                                     size_t in_len);
-
-// For the others. AWS-LC does not compare |tbs_len| with the digest.
-int awslc_prov_be_ecdsa_sign(
-    void *sig, unsigned char out[AWSLC_PROV_ECDSA_MAX_SIGNATURE_LEN],
-    size_t *out_len, const unsigned char *tbs, size_t tbs_len);
-int awslc_prov_be_ecdsa_verify(void *sig, const unsigned char *in,
-                               size_t in_len, const unsigned char *tbs,
-                               size_t tbs_len);
 
 // ECDH with |ec| as the own key, holding its own reference to it.
 void *awslc_prov_be_ecdh_new(void *ec);

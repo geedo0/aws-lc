@@ -12,6 +12,7 @@
 
 #include "boundary.h"
 #include "boundary/operations/ec.h"
+#include "boundary/operations/signature.h"
 #include "boundary/utils.h"
 #include "frontend/operations/ec.h"
 #include "frontend/operations/signature/signature.h"
@@ -26,7 +27,7 @@ typedef struct {
   void *ec;
   // Copied from the key at init.
   AWSLC_PROV_EC_CURVE curve;
-  // An AWSLC_PROV_ECDSA
+  // An AWS-LC signature.
   void *sig;
   AWSLC_PROV_SIGNATURE_VERDICT *verdict;
 } AWSLC_PROV_ECDSA_CTX;
@@ -73,8 +74,8 @@ static OSSL_FUNC_signature_settable_ctx_params_fn
 
 // Whether the digest is fixed: a digest operation names it at init.
 static int awslc_prov_ecdsa_digest_fixed(const AWSLC_PROV_ECDSA_CTX *ctx) {
-  return ctx->sig != NULL && awslc_prov_be_ecdsa_operation_is_digest(
-                                 awslc_prov_be_ecdsa_operation(ctx->sig));
+  return ctx->sig != NULL && awslc_prov_be_signature_operation_is_digest(
+                                 awslc_prov_be_signature_operation(ctx->sig));
 }
 
 static void *awslc_prov_ecdsa_newctx(void *provctx, const char *propq) {
@@ -98,7 +99,7 @@ static void awslc_prov_ecdsa_freectx(void *vctx) {
   if (ctx == NULL) {
     return;
   }
-  awslc_prov_be_ecdsa_free(ctx->sig);
+  awslc_prov_be_signature_free(ctx->sig);
   awslc_prov_be_ec_free(ctx->ec);
   awslc_prov_signature_verdict_free(ctx->verdict);
   awslc_prov_clear_free(ctx, sizeof(*ctx));
@@ -122,7 +123,7 @@ static void *awslc_prov_ecdsa_dupctx(void *vctx) {
     awslc_prov_signature_verdict_up_ref(copy->verdict);
     if (ctx->ec == NULL || awslc_prov_be_ec_up_ref(ctx->ec)) {
       copy->ec = ctx->ec;
-      copy->sig = awslc_prov_be_ecdsa_dup(ctx->sig);
+      copy->sig = awslc_prov_be_signature_dup(ctx->sig);
       ok = ctx->sig == NULL || copy->sig != NULL;
     }
   }
@@ -227,22 +228,22 @@ static int awslc_prov_ecdsa_set_ctx_params(void *vctx,
   }
   if (!awslc_prov_ecdsa_parse_params(
           ctx->provctx, params, awslc_prov_ecdsa_digest_fixed(ctx),
-          awslc_prov_be_ecdsa_digest(ctx->sig), &parsed)) {
+          awslc_prov_be_signature_digest(ctx->sig), &parsed)) {
     return 0;
   }
 
   awslc_prov_call_begin(&call, ctx->provctx);
-  staged = awslc_prov_be_ecdsa_dup(ctx->sig);
+  staged = awslc_prov_be_signature_dup(ctx->sig);
   verdict = awslc_prov_signature_verdict_new(
       awslc_prov_signature_verdict_approved(ctx->verdict));
   ok = staged != NULL && verdict != NULL &&
        awslc_prov_ecdsa_apply_params(staged, &parsed, &step);
   if (!AWSLC_PROV_CALL_END(&call, ok, step)) {
-    awslc_prov_be_ecdsa_free(staged);
+    awslc_prov_be_signature_free(staged);
     awslc_prov_signature_verdict_free(verdict);
     return 0;
   }
-  awslc_prov_be_ecdsa_free(ctx->sig);
+  awslc_prov_be_signature_free(ctx->sig);
   ctx->sig = staged;
   awslc_prov_signature_verdict_free(ctx->verdict);
   ctx->verdict = verdict;
@@ -291,7 +292,7 @@ static int awslc_prov_ecdsa_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
     ok = awslc_prov_param_set_octet_string(
         ctx->provctx, params, OSSL_SIGNATURE_PARAM_ALGORITHM_ID, aid, aid_len);
   }
-  digest = awslc_prov_be_ecdsa_digest(ctx->sig);
+  digest = awslc_prov_be_signature_digest(ctx->sig);
   ok = ok &&
        awslc_prov_param_set_utf8_string(ctx->provctx, params,
                                         OSSL_SIGNATURE_PARAM_DIGEST,
@@ -316,11 +317,11 @@ static const OSSL_PARAM *awslc_prov_ecdsa_gettable_ctx_params(void *vctx,
 // Starts |operation| over |provkey|, or over the key of the previous init when
 // |provkey| is NULL. On failure the context keeps its previous operation.
 static int awslc_prov_ecdsa_init(AWSLC_PROV_ECDSA_CTX *ctx, void *provkey,
-                                 AWSLC_PROV_ECDSA_OPERATION operation,
+                                 AWSLC_PROV_SIGNATURE_OPERATION operation,
                                  const char *digest,
                                  const OSSL_PARAM params[]) {
   const AWSLC_PROV_EC_KEY *key = (const AWSLC_PROV_EC_KEY *)provkey;
-  const int digest_op = awslc_prov_be_ecdsa_operation_is_digest(operation);
+  const int digest_op = awslc_prov_be_signature_operation_is_digest(operation);
   AWSLC_PROV_ECDSA_PARAMS parsed;
   void *ec = NULL;
   void *staged = NULL;
@@ -367,14 +368,14 @@ static int awslc_prov_ecdsa_init(AWSLC_PROV_ECDSA_CTX *ctx, void *provkey,
   ok = staged != NULL && verdict != NULL &&
        awslc_prov_ecdsa_apply_params(staged, &parsed, &step);
   if (!AWSLC_PROV_CALL_END(&call, ok, step)) {
-    awslc_prov_be_ecdsa_free(staged);
+    awslc_prov_be_signature_free(staged);
     awslc_prov_signature_verdict_free(verdict);
     if (key != NULL) {
       awslc_prov_be_ec_free(ec);
     }
     return 0;
   }
-  awslc_prov_be_ecdsa_free(ctx->sig);
+  awslc_prov_be_signature_free(ctx->sig);
   ctx->sig = staged;
   awslc_prov_signature_verdict_free(ctx->verdict);
   ctx->verdict = verdict;
@@ -389,27 +390,29 @@ static int awslc_prov_ecdsa_init(AWSLC_PROV_ECDSA_CTX *ctx, void *provkey,
 static int awslc_prov_ecdsa_sign_init(void *vctx, void *provkey,
                                       const OSSL_PARAM params[]) {
   return awslc_prov_ecdsa_init((AWSLC_PROV_ECDSA_CTX *)vctx, provkey,
-                               AWSLC_PROV_ECDSA_SIGN, NULL, params);
+                               AWSLC_PROV_SIGNATURE_SIGN, NULL, params);
 }
 
 static int awslc_prov_ecdsa_verify_init(void *vctx, void *provkey,
                                         const OSSL_PARAM params[]) {
   return awslc_prov_ecdsa_init((AWSLC_PROV_ECDSA_CTX *)vctx, provkey,
-                               AWSLC_PROV_ECDSA_VERIFY, NULL, params);
+                               AWSLC_PROV_SIGNATURE_VERIFY, NULL, params);
 }
 
 static int awslc_prov_ecdsa_digest_sign_init(void *vctx, const char *mdname,
                                              void *provkey,
                                              const OSSL_PARAM params[]) {
   return awslc_prov_ecdsa_init((AWSLC_PROV_ECDSA_CTX *)vctx, provkey,
-                               AWSLC_PROV_ECDSA_DIGEST_SIGN, mdname, params);
+                               AWSLC_PROV_SIGNATURE_DIGEST_SIGN, mdname,
+                               params);
 }
 
 static int awslc_prov_ecdsa_digest_verify_init(void *vctx, const char *mdname,
                                                void *provkey,
                                                const OSSL_PARAM params[]) {
   return awslc_prov_ecdsa_init((AWSLC_PROV_ECDSA_CTX *)vctx, provkey,
-                               AWSLC_PROV_ECDSA_DIGEST_VERIFY, mdname, params);
+                               AWSLC_PROV_SIGNATURE_DIGEST_VERIFY, mdname,
+                               params);
 }
 
 static int awslc_prov_ecdsa_ready(const AWSLC_PROV_ECDSA_CTX *ctx) {
@@ -462,12 +465,14 @@ static int awslc_prov_ecdsa_do_sign(AWSLC_PROV_ECDSA_CTX *ctx, int digest_op,
   }
   awslc_prov_call_begin(&call, ctx->provctx);
   if (digest_op) {
-    ok = awslc_prov_be_ecdsa_sign_final(ctx->sig, raw, &raw_len);
+    ok = awslc_prov_be_signature_sign_final(ctx->sig, raw, &raw_len,
+                                            sizeof(raw));
     ok = AWSLC_PROV_CALL_END_CHECK_APPROVED(
         &call, ok, AWSLC_PROV_ECDSA_NAME, AWSLC_PROV_SIGN_OPERATION_DESCRIPTION,
         &approved);
   } else {
-    ok = awslc_prov_be_ecdsa_sign(ctx->sig, raw, &raw_len, tbs, tbslen);
+    ok = awslc_prov_be_signature_sign(ctx->sig, raw, &raw_len, sizeof(raw), tbs,
+                                      tbslen);
     ok = AWSLC_PROV_CALL_END_UNAPPROVED(&call, ok, AWSLC_PROV_ECDSA_NAME,
                                         AWSLC_PROV_SIGN_OPERATION_DESCRIPTION,
                                         &approved);
@@ -506,7 +511,7 @@ static int awslc_prov_ecdsa_verify_op(void *vctx, const unsigned char *sig,
     return 0;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
-  ok = awslc_prov_be_ecdsa_verify(ctx->sig, sig, siglen, tbs, tbslen);
+  ok = awslc_prov_be_signature_verify(ctx->sig, sig, siglen, tbs, tbslen);
   ok = AWSLC_PROV_CALL_END_UNAPPROVED(&call, ok, AWSLC_PROV_ECDSA_NAME,
                                       AWSLC_PROV_VERIFY_OPERATION_DESCRIPTION,
                                       &approved);
@@ -527,7 +532,7 @@ static int awslc_prov_ecdsa_digest_update(void *vctx, const unsigned char *data,
   }
   awslc_prov_call_begin(&call, ctx->provctx);
   return AWSLC_PROV_CALL_END(
-      &call, awslc_prov_be_ecdsa_update(ctx->sig, data, datalen),
+      &call, awslc_prov_be_signature_update(ctx->sig, data, datalen),
       AWSLC_PROV_ECDSA_NAME);
 }
 
@@ -551,7 +556,7 @@ static int awslc_prov_ecdsa_digest_verify_final(void *vctx,
     return 0;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
-  ok = awslc_prov_be_ecdsa_verify_final(ctx->sig, sig, siglen);
+  ok = awslc_prov_be_signature_verify_final(ctx->sig, sig, siglen);
   ok = AWSLC_PROV_CALL_END_CHECK_APPROVED(
       &call, ok, AWSLC_PROV_ECDSA_NAME, AWSLC_PROV_VERIFY_OPERATION_DESCRIPTION,
       &approved);

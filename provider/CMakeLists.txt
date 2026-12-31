@@ -115,7 +115,8 @@ add_library(awslc_provider_back OBJECT
   backend/operations/signature/ecdsa.c
   backend/operations/signature/ed25519.c
   backend/operations/signature/mldsa.c
-  backend/operations/signature/rsa.c)
+  backend/operations/signature/rsa.c
+  backend/operations/signature/signature.c)
 set_target_properties(awslc_provider_back PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_add_awslc_include_paths(TARGET awslc_provider_back SCOPE PRIVATE)
 target_include_directories(awslc_provider_back PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

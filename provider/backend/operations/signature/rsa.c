@@ -4,45 +4,24 @@
 #include <openssl/bytestring.h>
 #include <openssl/digest.h>
 #include <openssl/evp.h>
-#include <openssl/mem.h>
 #include <openssl/nid.h>
 #include <openssl/obj.h>
 #include <openssl/rsa.h>
 
 #include "backend/operations/rsa.h"
+#include "backend/operations/signature/signature.h"
 #include "backend/utils.h"
 #include "boundary/operations/rsa.h"
 
-typedef struct {
-  // The key, shared by duplicates.
-  EVP_PKEY *pkey;
-  // Digest-sign/verify only: hashes the message and holds the EVP_PKEY_CTX.
-  // NULL otherwise.
-  EVP_MD_CTX *message_digest_ctx;
-  // The operation over |pkey|, for plain sign/verify/recover only. NULL
-  // otherwise.
-  EVP_PKEY_CTX *pkey_ctx;
-  AWSLC_PROV_RSA_SIG_OPERATION operation;
-  int saltlen;
-} AWSLC_PROV_RSA_SIG;
-
-// The EVP_PKEY_CTX carrying padding, digests, and salt length.
-static EVP_PKEY_CTX *awslc_prov_rsa_sig_pkey_ctx(
-    const AWSLC_PROV_RSA_SIG *sig) {
-  return sig->message_digest_ctx != NULL
-             ? EVP_MD_CTX_get_pkey_ctx(sig->message_digest_ctx)
-             : sig->pkey_ctx;
+static int awslc_prov_rsa_sig_is_verify(const AWSLC_PROV_SIGNATURE *sig) {
+  return sig->operation == AWSLC_PROV_SIGNATURE_VERIFY ||
+         sig->operation == AWSLC_PROV_SIGNATURE_DIGEST_VERIFY;
 }
 
-static int awslc_prov_rsa_sig_is_verify(const AWSLC_PROV_RSA_SIG *sig) {
-  return sig->operation == AWSLC_PROV_RSA_SIG_VERIFY ||
-         sig->operation == AWSLC_PROV_RSA_SIG_DIGEST_VERIFY;
-}
-
-static int awslc_prov_rsa_sig_is_pss(const AWSLC_PROV_RSA_SIG *sig) {
+static int awslc_prov_rsa_sig_is_pss(const AWSLC_PROV_SIGNATURE *sig) {
   int padding = 0;
 
-  return EVP_PKEY_CTX_get_rsa_padding(awslc_prov_rsa_sig_pkey_ctx(sig),
+  return EVP_PKEY_CTX_get_rsa_padding(awslc_prov_signature_pkey_ctx(sig),
                                       &padding) &&
          padding == RSA_PKCS1_PSS_PADDING;
 }
@@ -56,7 +35,7 @@ static int awslc_prov_rsa_sig_is_pss(const AWSLC_PROV_RSA_SIG *sig) {
 //   EM = maskedDB || H || 0xbc,  DB = PS || 0x01 || salt
 //
 // so the salt gets emLen - hLen - 2, the 2 being the 0x01 and 0xbc bytes.
-static int awslc_prov_rsa_sig_max_saltlen(const AWSLC_PROV_RSA_SIG *sig,
+static int awslc_prov_rsa_sig_max_saltlen(const AWSLC_PROV_SIGNATURE *sig,
                                           const EVP_MD *md) {
   int max = EVP_PKEY_size(sig->pkey) - (int)EVP_MD_size(md) - 2;
 
@@ -69,7 +48,7 @@ static int awslc_prov_rsa_sig_max_saltlen(const AWSLC_PROV_RSA_SIG *sig,
 }
 
 // |sig->saltlen| in AWS-LC's terms, where only DIGEST and AUTO are special.
-static int awslc_prov_rsa_sig_awslc_saltlen(const AWSLC_PROV_RSA_SIG *sig,
+static int awslc_prov_rsa_sig_awslc_saltlen(const AWSLC_PROV_SIGNATURE *sig,
                                             const EVP_MD *md) {
   const int verify = awslc_prov_rsa_sig_is_verify(sig);
 
@@ -99,138 +78,44 @@ static int awslc_prov_rsa_sig_awslc_saltlen(const AWSLC_PROV_RSA_SIG *sig,
 // Resolves |sig->saltlen| against the current digest, which MAX and
 // AUTO_DIGEST_MAX depend on, so it reruns whenever padding or digest change.
 // With no digest yet it does nothing, and setting one resolves it.
-static int awslc_prov_rsa_sig_apply_saltlen(AWSLC_PROV_RSA_SIG *sig) {
+static int awslc_prov_rsa_sig_apply_saltlen(AWSLC_PROV_SIGNATURE *sig) {
   const EVP_MD *md = NULL;
 
   if (!awslc_prov_rsa_sig_is_pss(sig)) {
     return 1;
   }
-  if (!EVP_PKEY_CTX_get_signature_md(awslc_prov_rsa_sig_pkey_ctx(sig), &md)) {
+  if (!EVP_PKEY_CTX_get_signature_md(awslc_prov_signature_pkey_ctx(sig), &md)) {
     return 0;
   }
   return md == NULL || EVP_PKEY_CTX_set_rsa_pss_saltlen(
-                           awslc_prov_rsa_sig_pkey_ctx(sig),
+                           awslc_prov_signature_pkey_ctx(sig),
                            awslc_prov_rsa_sig_awslc_saltlen(sig, md));
 }
 
-void awslc_prov_rsa_sig_free(void *sig_ptr) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
-
-  if (sig == NULL) {
-    return;
-  }
-  EVP_MD_CTX_free(sig->message_digest_ctx);
-  EVP_PKEY_CTX_free(sig->pkey_ctx);
-  EVP_PKEY_free(sig->pkey);
-  OPENSSL_free(sig);
-}
-
-int awslc_prov_rsa_sig_operation_is_digest(
-    AWSLC_PROV_RSA_SIG_OPERATION operation) {
-  return operation == AWSLC_PROV_RSA_SIG_DIGEST_SIGN ||
-         operation == AWSLC_PROV_RSA_SIG_DIGEST_VERIFY;
-}
-
-static int awslc_prov_rsa_sig_init(AWSLC_PROV_RSA_SIG *sig, const EVP_MD *md) {
-  int ok = 0;
-
-  if (awslc_prov_rsa_sig_operation_is_digest(sig->operation)) {
-    sig->message_digest_ctx = EVP_MD_CTX_new();
-    if (sig->message_digest_ctx == NULL) {
-      return 0;
-    }
-    return sig->operation == AWSLC_PROV_RSA_SIG_DIGEST_SIGN
-               ? EVP_DigestSignInit(sig->message_digest_ctx, NULL, md, NULL,
-                                    sig->pkey)
-               : EVP_DigestVerifyInit(sig->message_digest_ctx, NULL, md, NULL,
-                                      sig->pkey);
-  }
-  sig->pkey_ctx = EVP_PKEY_CTX_new(sig->pkey, NULL);
-  if (sig->pkey_ctx == NULL) {
-    return 0;
-  }
-  switch (sig->operation) {
-    case AWSLC_PROV_RSA_SIG_SIGN:
-      ok = EVP_PKEY_sign_init(sig->pkey_ctx);
-      break;
-    case AWSLC_PROV_RSA_SIG_VERIFY:
-      ok = EVP_PKEY_verify_init(sig->pkey_ctx);
-      break;
-    case AWSLC_PROV_RSA_SIG_VERIFY_RECOVER:
-      ok = EVP_PKEY_verify_recover_init(sig->pkey_ctx);
-      break;
-    default:
-      return 0;
-  }
-  return ok && (md == NULL || EVP_PKEY_CTX_set_signature_md(sig->pkey_ctx, md));
-}
-
 void *awslc_prov_rsa_sig_new(void *rsa, int pss_key, int restricted,
-                             AWSLC_PROV_RSA_SIG_OPERATION operation,
+                             AWSLC_PROV_SIGNATURE_OPERATION operation,
                              const char *digest) {
-  AWSLC_PROV_RSA_SIG *sig = NULL;
-  const EVP_MD *md = NULL;
+  EVP_PKEY *pkey =
+      rsa == NULL ? NULL : awslc_prov_rsa_pkey_new((RSA *)rsa, pss_key);
+  AWSLC_PROV_SIGNATURE *sig = awslc_prov_signature_new(pkey, operation, digest);
 
-  if (rsa == NULL ||
-      (digest != NULL && (md = awslc_prov_digest_md(digest)) == NULL)) {
-    return NULL;
-  }
-  sig = OPENSSL_zalloc(sizeof(*sig));
+  EVP_PKEY_free(pkey);
   if (sig == NULL) {
     return NULL;
   }
-  sig->operation = operation;
   sig->saltlen = AWSLC_PROV_RSA_PSS_SALTLEN_AUTO_DIGEST_MAX;
-  sig->pkey = awslc_prov_rsa_pkey_new((RSA *)rsa, pss_key);
-  if (sig->pkey == NULL || !awslc_prov_rsa_sig_init(sig, md) ||
-      (restricted && !EVP_PKEY_CTX_get_rsa_pss_saltlen(
-                         awslc_prov_rsa_sig_pkey_ctx(sig), &sig->saltlen)) ||
+  if ((restricted && !EVP_PKEY_CTX_get_rsa_pss_saltlen(
+                         awslc_prov_signature_pkey_ctx(sig), &sig->saltlen)) ||
       !awslc_prov_rsa_sig_apply_saltlen(sig)) {
-    awslc_prov_rsa_sig_free(sig);
+    awslc_prov_be_signature_free(sig);
     return NULL;
   }
   return sig;
 }
 
-void *awslc_prov_rsa_sig_dup(const void *sig_ptr) {
-  const AWSLC_PROV_RSA_SIG *sig = (const AWSLC_PROV_RSA_SIG *)sig_ptr;
-  AWSLC_PROV_RSA_SIG *copy = NULL;
-
-  if (sig == NULL) {
-    return NULL;
-  }
-  copy = OPENSSL_zalloc(sizeof(*copy));
-  if (copy == NULL) {
-    return NULL;
-  }
-  copy->operation = sig->operation;
-  copy->saltlen = sig->saltlen;
-  if (!EVP_PKEY_up_ref(sig->pkey)) {
-    OPENSSL_free(copy);
-    return NULL;
-  }
-  copy->pkey = sig->pkey;
-  if (sig->message_digest_ctx != NULL) {
-    copy->message_digest_ctx = EVP_MD_CTX_new();
-    if (copy->message_digest_ctx == NULL ||
-        !EVP_MD_CTX_copy_ex(copy->message_digest_ctx,
-                            sig->message_digest_ctx)) {
-      awslc_prov_rsa_sig_free(copy);
-      return NULL;
-    }
-  } else {
-    copy->pkey_ctx = EVP_PKEY_CTX_dup(sig->pkey_ctx);
-    if (copy->pkey_ctx == NULL) {
-      awslc_prov_rsa_sig_free(copy);
-      return NULL;
-    }
-  }
-  return copy;
-}
-
 int awslc_prov_rsa_sig_set_padding(void *sig_ptr,
                                    AWSLC_PROV_RSA_PADDING padding) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
+  AWSLC_PROV_SIGNATURE *sig = (AWSLC_PROV_SIGNATURE *)sig_ptr;
   int mode = 0;
 
   switch (padding) {
@@ -247,36 +132,35 @@ int awslc_prov_rsa_sig_set_padding(void *sig_ptr,
       return 0;
   }
   return sig != NULL &&
-         EVP_PKEY_CTX_set_rsa_padding(awslc_prov_rsa_sig_pkey_ctx(sig), mode) &&
+         EVP_PKEY_CTX_set_rsa_padding(awslc_prov_signature_pkey_ctx(sig),
+                                      mode) &&
          awslc_prov_rsa_sig_apply_saltlen(sig);
 }
 
 int awslc_prov_rsa_sig_set_digest(void *sig_ptr, const char *digest) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
-  const EVP_MD *md = awslc_prov_digest_md(digest);
+  AWSLC_PROV_SIGNATURE *sig = (AWSLC_PROV_SIGNATURE *)sig_ptr;
 
-  return sig != NULL && sig->message_digest_ctx == NULL && md != NULL &&
-         EVP_PKEY_CTX_set_signature_md(awslc_prov_rsa_sig_pkey_ctx(sig), md) &&
+  return awslc_prov_signature_set_digest(sig, digest) &&
          awslc_prov_rsa_sig_apply_saltlen(sig);
 }
 
 int awslc_prov_rsa_sig_set_mgf1_digest(void *sig_ptr, const char *digest) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
+  AWSLC_PROV_SIGNATURE *sig = (AWSLC_PROV_SIGNATURE *)sig_ptr;
   const EVP_MD *md = awslc_prov_digest_md(digest);
 
   return sig != NULL && md != NULL &&
-         EVP_PKEY_CTX_set_rsa_mgf1_md(awslc_prov_rsa_sig_pkey_ctx(sig), md);
+         EVP_PKEY_CTX_set_rsa_mgf1_md(awslc_prov_signature_pkey_ctx(sig), md);
 }
 
 int awslc_prov_rsa_sig_set_pss_saltlen(void *sig_ptr, int saltlen) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
+  AWSLC_PROV_SIGNATURE *sig = (AWSLC_PROV_SIGNATURE *)sig_ptr;
 
   if (sig == NULL || saltlen < AWSLC_PROV_RSA_PSS_SALTLEN_AUTO_DIGEST_MAX) {
     return 0;
   }
   // Without PSS padding AWS-LC refuses any salt length; it raises the error.
   if (!awslc_prov_rsa_sig_is_pss(sig)) {
-    return EVP_PKEY_CTX_set_rsa_pss_saltlen(awslc_prov_rsa_sig_pkey_ctx(sig),
+    return EVP_PKEY_CTX_set_rsa_pss_saltlen(awslc_prov_signature_pkey_ctx(sig),
                                             RSA_PSS_SALTLEN_DIGEST);
   }
   sig->saltlen = saltlen;
@@ -284,11 +168,11 @@ int awslc_prov_rsa_sig_set_pss_saltlen(void *sig_ptr, int saltlen) {
 }
 
 int awslc_prov_rsa_sig_padding(const void *sig_ptr) {
-  const AWSLC_PROV_RSA_SIG *sig = (const AWSLC_PROV_RSA_SIG *)sig_ptr;
+  const AWSLC_PROV_SIGNATURE *sig = (const AWSLC_PROV_SIGNATURE *)sig_ptr;
   int mode = 0;
 
-  if (sig == NULL ||
-      !EVP_PKEY_CTX_get_rsa_padding(awslc_prov_rsa_sig_pkey_ctx(sig), &mode)) {
+  if (sig == NULL || !EVP_PKEY_CTX_get_rsa_padding(
+                         awslc_prov_signature_pkey_ctx(sig), &mode)) {
     return 0;
   }
   switch (mode) {
@@ -303,49 +187,31 @@ int awslc_prov_rsa_sig_padding(const void *sig_ptr) {
   }
 }
 
-static const EVP_MD *awslc_prov_rsa_sig_md(const AWSLC_PROV_RSA_SIG *sig) {
-  const EVP_MD *md = NULL;
-
-  if (sig == NULL ||
-      !EVP_PKEY_CTX_get_signature_md(awslc_prov_rsa_sig_pkey_ctx(sig), &md)) {
-    return NULL;
-  }
-  return md;
-}
-
 // The MGF1 digest under PSS padding, or NULL for any other padding.
-static const EVP_MD *awslc_prov_rsa_sig_mgf1_md(const AWSLC_PROV_RSA_SIG *sig) {
+static const EVP_MD *awslc_prov_rsa_sig_mgf1_md(
+    const AWSLC_PROV_SIGNATURE *sig) {
   const EVP_MD *md = NULL;
 
   if (sig == NULL || !awslc_prov_rsa_sig_is_pss(sig)) {
     return NULL;
   }
-  return EVP_PKEY_CTX_get_rsa_mgf1_md(awslc_prov_rsa_sig_pkey_ctx(sig), &md)
+  return EVP_PKEY_CTX_get_rsa_mgf1_md(awslc_prov_signature_pkey_ctx(sig), &md)
              ? md
              : NULL;
 }
 
-const char *awslc_prov_rsa_sig_digest(const void *sig) {
-  return awslc_prov_digest_md_name(
-      awslc_prov_rsa_sig_md((const AWSLC_PROV_RSA_SIG *)sig));
-}
-
 const char *awslc_prov_rsa_sig_mgf1_digest(const void *sig) {
   return awslc_prov_digest_md_name(
-      awslc_prov_rsa_sig_mgf1_md((const AWSLC_PROV_RSA_SIG *)sig));
-}
-
-AWSLC_PROV_RSA_SIG_OPERATION awslc_prov_rsa_sig_operation(const void *sig) {
-  return ((const AWSLC_PROV_RSA_SIG *)sig)->operation;
+      awslc_prov_rsa_sig_mgf1_md((const AWSLC_PROV_SIGNATURE *)sig));
 }
 
 int awslc_prov_rsa_sig_pss_saltlen(const void *sig) {
-  return sig == NULL ? 0 : ((const AWSLC_PROV_RSA_SIG *)sig)->saltlen;
+  return sig == NULL ? 0 : ((const AWSLC_PROV_SIGNATURE *)sig)->saltlen;
 }
 
 // |sig->saltlen| as OpenSSL resolves it for the AlgorithmIdentifier, the same
 // on sign and verify.
-static int awslc_prov_rsa_sig_aid_saltlen(const AWSLC_PROV_RSA_SIG *sig,
+static int awslc_prov_rsa_sig_aid_saltlen(const AWSLC_PROV_SIGNATURE *sig,
                                           const EVP_MD *md) {
   const int digest_len = (int)EVP_MD_size(md);
   const int max = awslc_prov_rsa_sig_max_saltlen(sig, md);
@@ -379,8 +245,8 @@ static int awslc_prov_rsa_sig_aid_saltlen(const AWSLC_PROV_RSA_SIG *sig,
 // No padding, or no digest, names no signature, so it fails.
 int awslc_prov_rsa_sig_algorithm_id(const void *sig_ptr, unsigned char *out,
                                     size_t out_size, size_t *out_len) {
-  const AWSLC_PROV_RSA_SIG *sig = (const AWSLC_PROV_RSA_SIG *)sig_ptr;
-  const EVP_MD *md = awslc_prov_rsa_sig_md(sig);
+  const AWSLC_PROV_SIGNATURE *sig = (const AWSLC_PROV_SIGNATURE *)sig_ptr;
+  const EVP_MD *md = awslc_prov_signature_md(sig);
   const int padding = awslc_prov_rsa_sig_padding(sig);
   CBB cbb, algorithm, null;
   int ok = 0;
@@ -410,80 +276,4 @@ int awslc_prov_rsa_sig_algorithm_id(const void *sig_ptr, unsigned char *out,
     CBB_cleanup(&cbb);
   }
   return ok;
-}
-
-int awslc_prov_rsa_sig_update(void *sig_ptr, const unsigned char *data,
-                              size_t len) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
-
-  if (sig == NULL || sig->message_digest_ctx == NULL) {
-    return 0;
-  }
-  return sig->operation == AWSLC_PROV_RSA_SIG_DIGEST_SIGN
-             ? EVP_DigestSignUpdate(sig->message_digest_ctx, data, len)
-             : EVP_DigestVerifyUpdate(sig->message_digest_ctx, data, len);
-}
-
-int awslc_prov_rsa_sig_sign_final(void *sig_ptr, unsigned char *out,
-                                  size_t *out_len, size_t out_size) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
-  size_t len = out_size;
-
-  if (sig == NULL || out_len == NULL ||
-      sig->operation != AWSLC_PROV_RSA_SIG_DIGEST_SIGN ||
-      !EVP_DigestSignFinal(sig->message_digest_ctx, out, &len)) {
-    return 0;
-  }
-  *out_len = len;
-  return 1;
-}
-
-int awslc_prov_rsa_sig_verify_final(void *sig_ptr, const unsigned char *in,
-                                    size_t in_len) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
-
-  return sig != NULL && sig->operation == AWSLC_PROV_RSA_SIG_DIGEST_VERIFY &&
-         EVP_DigestVerifyFinal(sig->message_digest_ctx, in, in_len) == 1;
-}
-
-int awslc_prov_rsa_sig_sign(void *sig_ptr, unsigned char *out, size_t *out_len,
-                            size_t out_size, const unsigned char *tbs,
-                            size_t tbs_len) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
-  size_t len = out_size;
-
-  if (sig == NULL || out_len == NULL ||
-      sig->operation != AWSLC_PROV_RSA_SIG_SIGN ||
-      !EVP_PKEY_sign(awslc_prov_rsa_sig_pkey_ctx(sig), out, &len, tbs,
-                     tbs_len)) {
-    return 0;
-  }
-  *out_len = len;
-  return 1;
-}
-
-int awslc_prov_rsa_sig_verify(void *sig_ptr, const unsigned char *in,
-                              size_t in_len, const unsigned char *tbs,
-                              size_t tbs_len) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
-
-  return sig != NULL && sig->operation == AWSLC_PROV_RSA_SIG_VERIFY &&
-         EVP_PKEY_verify(awslc_prov_rsa_sig_pkey_ctx(sig), in, in_len, tbs,
-                         tbs_len) == 1;
-}
-
-int awslc_prov_rsa_sig_verify_recover(void *sig_ptr, unsigned char *out,
-                                      size_t *out_len, size_t out_size,
-                                      const unsigned char *in, size_t in_len) {
-  AWSLC_PROV_RSA_SIG *sig = (AWSLC_PROV_RSA_SIG *)sig_ptr;
-  size_t len = out_size;
-
-  if (sig == NULL || out_len == NULL ||
-      sig->operation != AWSLC_PROV_RSA_SIG_VERIFY_RECOVER ||
-      !EVP_PKEY_verify_recover(awslc_prov_rsa_sig_pkey_ctx(sig), out, &len, in,
-                               in_len)) {
-    return 0;
-  }
-  *out_len = len;
-  return 1;
 }

@@ -17,6 +17,7 @@
 
 #include "boundary.h"
 #include "boundary/operations/rsa.h"
+#include "boundary/operations/signature.h"
 #include "boundary/utils.h"
 #include "frontend/operations/rsa.h"
 #include "frontend/operations/signature/signature.h"
@@ -34,7 +35,7 @@ typedef struct {
   // Copied from the key at init.
   int pss;
   int restricted;
-  // An AWSLC_PROV_RSA_SIG
+  // An AWS-LC signature.
   void *rsa_ctx;
   AWSLC_PROV_SIGNATURE_VERDICT *verdict;
 } AWSLC_PROV_RSA_SIG_CTX;
@@ -119,8 +120,8 @@ static OSSL_FUNC_signature_settable_ctx_params_fn
 // Whether the digest is fixed: a digest operation names it at init.
 static int awslc_prov_rsa_sig_digest_fixed(const AWSLC_PROV_RSA_SIG_CTX *ctx) {
   return ctx->rsa_ctx != NULL &&
-         awslc_prov_rsa_sig_operation_is_digest(
-             awslc_prov_rsa_sig_operation(ctx->rsa_ctx));
+         awslc_prov_be_signature_operation_is_digest(
+             awslc_prov_be_signature_operation(ctx->rsa_ctx));
 }
 
 static void *awslc_prov_rsa_sig_newctx(void *provctx, const char *propq) {
@@ -144,7 +145,7 @@ static void awslc_prov_rsa_sig_freectx(void *vctx) {
   if (ctx == NULL) {
     return;
   }
-  awslc_prov_rsa_sig_free(ctx->rsa_ctx);
+  awslc_prov_be_signature_free(ctx->rsa_ctx);
   awslc_prov_rsa_free(ctx->rsa_key);
   awslc_prov_signature_verdict_free(ctx->verdict);
   awslc_prov_clear_free(ctx, sizeof(*ctx));
@@ -168,7 +169,7 @@ static void *awslc_prov_rsa_sig_dupctx(void *vctx) {
     awslc_prov_signature_verdict_up_ref(copy->verdict);
     if (ctx->rsa_key == NULL || awslc_prov_rsa_up_ref(ctx->rsa_key)) {
       copy->rsa_key = ctx->rsa_key;
-      copy->rsa_ctx = awslc_prov_rsa_sig_dup(ctx->rsa_ctx);
+      copy->rsa_ctx = awslc_prov_be_signature_dup(ctx->rsa_ctx);
       ok = ctx->rsa_ctx == NULL || copy->rsa_ctx != NULL;
     }
   }
@@ -341,22 +342,22 @@ static int awslc_prov_rsa_sig_set_ctx_params(void *vctx,
   }
   if (!awslc_prov_rsa_sig_parse_params(
           ctx->provctx, params, awslc_prov_rsa_sig_digest_fixed(ctx),
-          awslc_prov_rsa_sig_digest(ctx->rsa_ctx), &parsed)) {
+          awslc_prov_be_signature_digest(ctx->rsa_ctx), &parsed)) {
     return 0;
   }
 
   awslc_prov_call_begin(&call, ctx->provctx);
-  staged = awslc_prov_rsa_sig_dup(ctx->rsa_ctx);
+  staged = awslc_prov_be_signature_dup(ctx->rsa_ctx);
   verdict = awslc_prov_signature_verdict_new(
       awslc_prov_signature_verdict_approved(ctx->verdict));
   ok = staged != NULL && verdict != NULL &&
        awslc_prov_rsa_sig_apply_params(staged, &parsed, &step);
   if (!AWSLC_PROV_CALL_END(&call, ok, step)) {
-    awslc_prov_rsa_sig_free(staged);
+    awslc_prov_be_signature_free(staged);
     awslc_prov_signature_verdict_free(verdict);
     return 0;
   }
-  awslc_prov_rsa_sig_free(ctx->rsa_ctx);
+  awslc_prov_be_signature_free(ctx->rsa_ctx);
   ctx->rsa_ctx = staged;
   awslc_prov_signature_verdict_free(ctx->verdict);
   ctx->verdict = verdict;
@@ -445,7 +446,7 @@ static int awslc_prov_rsa_sig_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
         awslc_prov_rsa_sig_padding(ctx->rsa_ctx));
   }
   if (ok) {
-    const char *digest = awslc_prov_rsa_sig_digest(ctx->rsa_ctx);
+    const char *digest = awslc_prov_be_signature_digest(ctx->rsa_ctx);
 
     ok = awslc_prov_param_set_utf8_string(ctx->provctx, params,
                                           OSSL_SIGNATURE_PARAM_DIGEST,
@@ -479,11 +480,11 @@ static const OSSL_PARAM *awslc_prov_rsa_sig_gettable_ctx_params(void *vctx,
 // Starts |operation| over |provkey|, or over the key of the previous init when
 // |provkey| is NULL. On failure the context keeps its previous operation.
 static int awslc_prov_rsa_sig_init(AWSLC_PROV_RSA_SIG_CTX *ctx, void *provkey,
-                                   AWSLC_PROV_RSA_SIG_OPERATION operation,
+                                   AWSLC_PROV_SIGNATURE_OPERATION operation,
                                    const char *digest,
                                    const OSSL_PARAM params[]) {
   const AWSLC_PROV_RSA_KEY *key = (const AWSLC_PROV_RSA_KEY *)provkey;
-  const int digest_op = awslc_prov_rsa_sig_operation_is_digest(operation);
+  const int digest_op = awslc_prov_be_signature_operation_is_digest(operation);
   AWSLC_PROV_RSA_SIG_PARAMS parsed;
   void *rsa_key = NULL;
   void *staged = NULL;
@@ -532,14 +533,14 @@ static int awslc_prov_rsa_sig_init(AWSLC_PROV_RSA_SIG_CTX *ctx, void *provkey,
   ok = staged != NULL && verdict != NULL &&
        awslc_prov_rsa_sig_apply_params(staged, &parsed, &step);
   if (!AWSLC_PROV_CALL_END(&call, ok, step)) {
-    awslc_prov_rsa_sig_free(staged);
+    awslc_prov_be_signature_free(staged);
     awslc_prov_signature_verdict_free(verdict);
     if (key != NULL) {
       awslc_prov_rsa_free(rsa_key);
     }
     return 0;
   }
-  awslc_prov_rsa_sig_free(ctx->rsa_ctx);
+  awslc_prov_be_signature_free(ctx->rsa_ctx);
   ctx->rsa_ctx = staged;
   awslc_prov_signature_verdict_free(ctx->verdict);
   ctx->verdict = verdict;
@@ -555,19 +556,19 @@ static int awslc_prov_rsa_sig_init(AWSLC_PROV_RSA_SIG_CTX *ctx, void *provkey,
 static int awslc_prov_rsa_sig_sign_init(void *vctx, void *provkey,
                                         const OSSL_PARAM params[]) {
   return awslc_prov_rsa_sig_init((AWSLC_PROV_RSA_SIG_CTX *)vctx, provkey,
-                                 AWSLC_PROV_RSA_SIG_SIGN, NULL, params);
+                                 AWSLC_PROV_SIGNATURE_SIGN, NULL, params);
 }
 
 static int awslc_prov_rsa_sig_verify_init(void *vctx, void *provkey,
                                           const OSSL_PARAM params[]) {
   return awslc_prov_rsa_sig_init((AWSLC_PROV_RSA_SIG_CTX *)vctx, provkey,
-                                 AWSLC_PROV_RSA_SIG_VERIFY, NULL, params);
+                                 AWSLC_PROV_SIGNATURE_VERIFY, NULL, params);
 }
 
 static int awslc_prov_rsa_sig_verify_recover_init(void *vctx, void *provkey,
                                                   const OSSL_PARAM params[]) {
   return awslc_prov_rsa_sig_init((AWSLC_PROV_RSA_SIG_CTX *)vctx, provkey,
-                                 AWSLC_PROV_RSA_SIG_VERIFY_RECOVER, NULL,
+                                 AWSLC_PROV_SIGNATURE_VERIFY_RECOVER, NULL,
                                  params);
 }
 
@@ -575,7 +576,7 @@ static int awslc_prov_rsa_sig_digest_sign_init(void *vctx, const char *mdname,
                                                void *provkey,
                                                const OSSL_PARAM params[]) {
   return awslc_prov_rsa_sig_init((AWSLC_PROV_RSA_SIG_CTX *)vctx, provkey,
-                                 AWSLC_PROV_RSA_SIG_DIGEST_SIGN, mdname,
+                                 AWSLC_PROV_SIGNATURE_DIGEST_SIGN, mdname,
                                  params);
 }
 
@@ -583,7 +584,7 @@ static int awslc_prov_rsa_sig_digest_verify_init(void *vctx, const char *mdname,
                                                  void *provkey,
                                                  const OSSL_PARAM params[]) {
   return awslc_prov_rsa_sig_init((AWSLC_PROV_RSA_SIG_CTX *)vctx, provkey,
-                                 AWSLC_PROV_RSA_SIG_DIGEST_VERIFY, mdname,
+                                 AWSLC_PROV_SIGNATURE_DIGEST_VERIFY, mdname,
                                  params);
 }
 
@@ -633,8 +634,8 @@ static int awslc_prov_rsa_sig_sign_op(void *vctx, unsigned char *sig,
     return 0;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
-  int ok = awslc_prov_rsa_sig_sign(ctx->rsa_ctx, sig, siglen, sigsize,
-                                   tbs, tbslen);
+  int ok = awslc_prov_be_signature_sign(ctx->rsa_ctx, sig, siglen, sigsize, tbs,
+                                        tbslen);
   if (sig == NULL) {
     return AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_RSA_SIG_NAME);
   }
@@ -653,7 +654,7 @@ static int awslc_prov_rsa_sig_verify_op(void *vctx, const unsigned char *sig,
   }
   awslc_prov_call_begin(&call, ctx->provctx);
   int ok =
-      awslc_prov_rsa_sig_verify(ctx->rsa_ctx, sig, siglen, tbs, tbslen);
+      awslc_prov_be_signature_verify(ctx->rsa_ctx, sig, siglen, tbs, tbslen);
   ok = AWSLC_PROV_CALL_END_UNAPPROVED(&call, ok, AWSLC_PROV_RSA_SIG_NAME,
                                       AWSLC_PROV_VERIFY_OPERATION_DESCRIPTION,
                                       &approved);
@@ -674,8 +675,8 @@ static int awslc_prov_rsa_sig_verify_recover_op(void *vctx, unsigned char *rout,
     return 0;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
-  int ok = awslc_prov_rsa_sig_verify_recover(ctx->rsa_ctx, rout, routlen,
-                                             routsize, sig, siglen);
+  int ok = awslc_prov_be_signature_verify_recover(ctx->rsa_ctx, rout, routlen,
+                                                  routsize, sig, siglen);
   if (rout == NULL) {
     return AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_RSA_SIG_NAME);
   }
@@ -702,7 +703,7 @@ static int awslc_prov_rsa_sig_digest_update(void *vctx,
     return 1;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
-  int ok = awslc_prov_rsa_sig_update(ctx->rsa_ctx, data, datalen);
+  int ok = awslc_prov_be_signature_update(ctx->rsa_ctx, data, datalen);
   return AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_RSA_SIG_NAME);
 }
 
@@ -717,7 +718,7 @@ static int awslc_prov_rsa_sig_digest_sign_final(void *vctx, unsigned char *sig,
   }
   awslc_prov_call_begin(&call, ctx->provctx);
   int ok =
-      awslc_prov_rsa_sig_sign_final(ctx->rsa_ctx, sig, siglen, sigsize);
+      awslc_prov_be_signature_sign_final(ctx->rsa_ctx, sig, siglen, sigsize);
   if (sig == NULL) {
     return AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_RSA_SIG_NAME);
   }
@@ -735,7 +736,7 @@ static int awslc_prov_rsa_sig_digest_verify_final(void *vctx,
     return 0;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
-  int ok = awslc_prov_rsa_sig_verify_final(ctx->rsa_ctx, sig, siglen);
+  int ok = awslc_prov_be_signature_verify_final(ctx->rsa_ctx, sig, siglen);
   ok = AWSLC_PROV_CALL_END_CHECK_APPROVED(
       &call, ok, AWSLC_PROV_RSA_SIG_NAME,
       AWSLC_PROV_VERIFY_OPERATION_DESCRIPTION, &approved);
