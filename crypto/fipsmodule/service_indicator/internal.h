@@ -32,6 +32,15 @@ void FIPS_service_indicator_update_state(void);
 void FIPS_service_indicator_lock_state(void);
 void FIPS_service_indicator_unlock_state(void);
 
+// FIPS_service_indicator_begin_callback saves the state to |*out_lock_state| and
+// |*out_counter| and unlocks it, so that an application callback sees the status
+// of the services it uses. |FIPS_service_indicator_end_callback| restores the
+// saved state, so that the function that ran the callback is not credited with
+// them.
+void FIPS_service_indicator_begin_callback(uint64_t *out_lock_state,
+                                           uint64_t *out_counter);
+void FIPS_service_indicator_end_callback(uint64_t lock_state, uint64_t counter);
+
 // The following functions may call |FIPS_service_indicator_update_state| if
 // their parameter specifies an approved operation.
 
@@ -67,6 +76,11 @@ void EVP_PKEY_decapsulate_verify_service_indicator(const EVP_PKEY_CTX* ctx);
 OPENSSL_INLINE void FIPS_service_indicator_update_state(void) { }
 OPENSSL_INLINE void FIPS_service_indicator_lock_state(void) { }
 OPENSSL_INLINE void FIPS_service_indicator_unlock_state(void) { }
+OPENSSL_INLINE void FIPS_service_indicator_begin_callback(
+    OPENSSL_UNUSED uint64_t *out_lock_state,
+    OPENSSL_UNUSED uint64_t *out_counter) {}
+OPENSSL_INLINE void FIPS_service_indicator_end_callback(
+    OPENSSL_UNUSED uint64_t lock_state, OPENSSL_UNUSED uint64_t counter) {}
 
 // Service indicator check functions listed below are optimized to not do extra
 // checks, when not in FIPS mode. Arguments are cast with |OPENSSL_UNUSED| in an
