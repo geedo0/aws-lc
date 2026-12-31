@@ -176,3 +176,13 @@ TEST(PBKDFTest, IterationsAboveIntMax) {
   ASSERT_FALSE(PKCS5_PBKDF2_HMAC(kPassword, password_len, kSalt, salt_len,
                                  UINT32_MAX, digest, sizeof(key), key));
 }
+
+#if defined(OPENSSL_64_BIT)
+// The block counter is 32 bits, so one block more than it can count is refused.
+TEST(PBKDFTest, KeyLengthAboveBlockLimit) {
+  uint8_t key[32];
+  // |key| is far shorter than |key_len|, so this crashes if it is not refused.
+  EXPECT_FALSE(PKCS5_PBKDF2_HMAC("password", 8, nullptr, 0, 1, EVP_sha256(),
+                                 sizeof(key) * size_t{UINT32_MAX} + 1, key));
+}
+#endif

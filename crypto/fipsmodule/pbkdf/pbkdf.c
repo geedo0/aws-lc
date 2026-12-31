@@ -42,6 +42,12 @@ int PKCS5_PBKDF2_HMAC(const char *password, size_t password_len,
     goto err;
   }
 
+  // The output is limited to 2^32 - 1 blocks. Past that, |i| would wrap and
+  // repeat earlier output.
+  if (key_len > 0 && (key_len - 1) / md_len >= UINT32_MAX) {
+    goto err;
+  }
+
   while (key_len > 0) {
     size_t todo = md_len;
     if (todo > key_len) {

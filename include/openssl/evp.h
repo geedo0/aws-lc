@@ -493,9 +493,9 @@ OPENSSL_EXPORT int EVP_PKEY_print_params(BIO *out, const EVP_PKEY *pkey,
 // PKCS5_PBKDF2_HMAC computes |iterations| iterations of PBKDF2 of |password|
 // and |salt|, using |digest|, and outputs |key_len| bytes to |out_key|. It
 // returns one on success and zero on allocation failure, if |iterations| is 0,
-// or if |iterations| is greater than |INT_MAX|. It's recommended that
-// |iterations| be set to a much higher number (at least hundreds of
-// thousands).
+// if |iterations| is greater than |INT_MAX|, or if |key_len| is greater than
+// 2^32 - 1 blocks of |digest| output. It's recommended that |iterations| be set
+// to a much higher number (at least hundreds of thousands).
 OPENSSL_EXPORT int PKCS5_PBKDF2_HMAC(const char *password, size_t password_len,
                                      const uint8_t *salt, size_t salt_len,
                                      uint32_t iterations, const EVP_MD *digest,
@@ -520,6 +520,7 @@ OPENSSL_EXPORT int PKCS5_PBKDF2_HMAC_SHA1(const char *password,
 // used.
 //
 // The parameters are considered invalid under any of the following conditions:
+// - |key_len| > (2^32 - 1) * 32
 // - |r| or |p| are zero
 // - |p| > (2^30 - 1) / |r|
 // - |N| is not a power of two
