@@ -175,6 +175,11 @@ int EVP_PBE_scrypt(const char *password, size_t password_len,
     return 0;
   }
 
+  // As in OpenSSL, a NULL |out_key| only checks the parameters.
+  if (out_key == NULL) {
+    return 1;
+  }
+
   // Allocate and divide up the scratch space. |max_mem| fits in a size_t, which
   // is no bigger than uint64_t, so none of these operations may overflow.
   OPENSSL_STATIC_ASSERT(UINT64_MAX >= SIZE_MAX, size_t_exceeds_uint64_t)

@@ -525,6 +525,9 @@ OPENSSL_EXPORT int PKCS5_PBKDF2_HMAC_SHA1(const char *password,
 // - |N| is not a power of two
 // - |N| > 2^32
 // - |N| > 2^(128 * |r| / 8)
+//
+// If |out_key| is NULL, the parameters and |max_mem| are checked as above, but
+// no key is derived and |key_len| is ignored.
 OPENSSL_EXPORT int EVP_PBE_scrypt(const char *password, size_t password_len,
                                   const uint8_t *salt, size_t salt_len,
                                   uint64_t N, uint64_t r, uint64_t p,

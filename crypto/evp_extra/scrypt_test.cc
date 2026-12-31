@@ -89,3 +89,25 @@ TEST(ScryptTest, InvalidParameters) {
   EXPECT_TRUE(EVP_PBE_scrypt(nullptr, 0, nullptr, 0, 32768 /* N */, 1 /* r */,
                              1 /* p */, 0 /* max_mem */, key, sizeof(key)));
 }
+
+// A NULL |out_key| checks the parameters without deriving a key.
+TEST(ScryptTest, NullOutputOnlyChecksParameters) {
+  EXPECT_TRUE(EVP_PBE_scrypt(nullptr, 0, nullptr, 0, 1024 /* N */, 8 /* r */,
+                             1 /* p */, 0 /* max_mem */, nullptr, 64));
+#if defined(OPENSSL_64_BIT)
+  // Deriving with these costs would need 2^55 bytes.
+  EXPECT_TRUE(EVP_PBE_scrypt(nullptr, 0, nullptr, 0, UINT64_C(1) << 32 /* N */,
+                             1 << 16 /* r */, 1 /* p */, SIZE_MAX /* max_mem */,
+                             nullptr, 0));
+#endif
+
+  EXPECT_FALSE(EVP_PBE_scrypt(nullptr, 0, nullptr, 0, 1023 /* N */, 8 /* r */,
+                              1 /* p */, 0 /* max_mem */, nullptr, 0));
+  EXPECT_TRUE(
+      ErrorEquals(ERR_get_error(), ERR_LIB_EVP, EVP_R_INVALID_PARAMETERS));
+  EXPECT_FALSE(EVP_PBE_scrypt(nullptr, 0, nullptr, 0, 1048576 /* N */,
+                              8 /* r */, 1 /* p */, 0 /* max_mem */, nullptr,
+                              0));
+  EXPECT_TRUE(
+      ErrorEquals(ERR_get_error(), ERR_LIB_EVP, EVP_R_MEMORY_LIMIT_EXCEEDED));
+}
