@@ -5566,6 +5566,125 @@ TEST(ServiceIndicatorTest, MLDSASigGenVerify) {
   }
 }
 
+// Some toolchains define |GTEST_HAS_DEATH_TEST| to 0. On Android, death tests do
+// not work from an APK. See https://github.com/google/googletest/issues/1496.
+#if GTEST_HAS_DEATH_TEST && !defined(OPENSSL_ANDROID)
+
+static bool VerifyRSARaw() {
+  bssl::UniquePtr<BIGNUM> n(BN_new()), e(BN_new());
+  if (!n || !e || !BN_set_bit(n.get(), 2047) || !BN_set_bit(n.get(), 0) ||
+      !BN_set_word(e.get(), RSA_F4)) {
+    return false;
+  }
+  bssl::UniquePtr<RSA> rsa(RSA_new_public_key(n.get(), e.get()));
+  uint8_t in[256] = {0}, out[256];
+  size_t out_len;
+  return rsa && RSA_verify_raw(rsa.get(), &out_len, out, sizeof(out), in,
+                               sizeof(in), RSA_NO_PADDING);
+}
+
+static bssl::UniquePtr<EC_KEY> GetSecp256k1Key() {
+  bssl::UniquePtr<EC_KEY> key(EC_KEY_new_by_curve_name(NID_secp256k1));
+  bssl::UniquePtr<BIGNUM> priv(BN_new());
+  if (!key || !priv || !BN_set_word(priv.get(), 7) ||
+      !EC_KEY_set_private_key(key.get(), priv.get())) {
+    return nullptr;
+  }
+  return key;
+}
+
+static bool DeriveECDH() {
+  bssl::UniquePtr<EC_KEY> key = GetSecp256k1Key();
+  uint8_t secret[32];
+  return key && ECDH_compute_key(
+                    secret, sizeof(secret),
+                    EC_GROUP_get0_generator(EC_KEY_get0_group(key.get())),
+                    key.get(), nullptr) == static_cast<int>(sizeof(secret));
+}
+
+static bool SignECDSA() {
+  bssl::UniquePtr<EC_KEY> key = GetSecp256k1Key();
+  uint8_t digest[32] = {0}, sig[80];
+  unsigned sig_len;
+  return key && ECDSA_size(key.get()) <= sizeof(sig) &&
+         ECDSA_sign(0, digest, sizeof(digest), sig, &sig_len, key.get());
+}
+
+static bool DeriveFFDH() {
+  bssl::UniquePtr<DH> dh = GetDH();
+  bssl::UniquePtr<BIGNUM> peer(BN_new());
+  uint8_t secret[256];
+  return dh && peer && BN_set_word(peer.get(), 4) &&
+         DH_compute_key_padded(secret, peer.get(), dh.get()) ==
+             static_cast<int>(sizeof(secret));
+}
+
+static bool GenerateMLKEM() {
+  bssl::UniquePtr<EVP_PKEY_CTX> ctx(EVP_PKEY_CTX_new_id(EVP_PKEY_KEM, nullptr));
+  EVP_PKEY *raw = nullptr;
+  bool ok = ctx && EVP_PKEY_CTX_kem_set_params(ctx.get(), NID_MLKEM512) &&
+            EVP_PKEY_keygen_init(ctx.get()) && EVP_PKEY_keygen(ctx.get(), &raw);
+  bssl::UniquePtr<EVP_PKEY> pkey(raw);
+  return ok;
+}
+
+static bool LoadMLDSASeed() {
+  uint8_t seed[32] = {0};
+  bssl::UniquePtr<EVP_PKEY> pkey(
+      EVP_PKEY_pqdsa_new_raw_private_key(NID_MLDSA44, seed, sizeof(seed)));
+  return pkey != nullptr;
+}
+
+static bool LoadEd25519Seed() {
+  uint8_t seed[32] = {0}, public_key[32], private_key[64];
+  ED25519_keypair_from_seed(public_key, private_key, seed);
+  return true;
+}
+
+static bool SignEd25519ph() {
+  uint8_t private_key[64] = {0}, sig[64], message[1] = {0};
+  return ED25519ph_sign(sig, message, sizeof(message), private_key, nullptr, 0);
+}
+
+static const struct FirstUseTestVector {
+  const char *name;
+  bool (*service)();
+} kFirstUseTestVectors[] = {
+    {"RSA", VerifyRSARaw},        {"ECDH", DeriveECDH},
+    {"ECDSA", SignECDSA},         {"FFDH", DeriveFFDH},
+    {"MLKEM", GenerateMLKEM},     {"MLDSA", LoadMLDSASeed},
+    {"Ed25519", LoadEd25519Seed}, {"Ed25519ph", SignEd25519ph},
+};
+
+class FirstUseTest : public testing::TestWithParam<FirstUseTestVector> {};
+
+INSTANTIATE_TEST_SUITE_P(
+    ServiceIndicatorTest, FirstUseTest, testing::ValuesIn(kFirstUseTestVectors),
+    [](const testing::TestParamInfo<FirstUseTestVector> &info) {
+      return info.param.name;
+    });
+
+// The first use of an algorithm in a process also runs its self-test, which
+// must not change what the indicator reports for the call that triggered it.
+TEST_P(FirstUseTest, SelfTestDoesNotMoveIndicator) {
+  // Execute the binary again so that no earlier test has run the self-test.
+  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  EXPECT_EXIT(
+      {
+        uint64_t start = FIPS_service_indicator_before_call();
+        bool ok = GetParam().service();
+        uint64_t first = FIPS_service_indicator_after_call() - start;
+        ok = ok && GetParam().service();
+        uint64_t second = FIPS_service_indicator_after_call() - start - first;
+        fprintf(stderr, "ok: %d, first call: %d, second call: %d\n", ok,
+                static_cast<int>(first), static_cast<int>(second));
+        exit(ok && first == second ? 0 : 1);
+      },
+      testing::ExitedWithCode(0), "");
+}
+
+#endif  // GTEST_HAS_DEATH_TEST && !OPENSSL_ANDROID
+
 // Verifies that the awslc_version_string is as expected.
 // Since this is running in FIPS mode it should end in FIPS
 // Update this when the AWS-LC version number is modified
