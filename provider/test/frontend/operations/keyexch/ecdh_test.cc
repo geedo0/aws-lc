@@ -354,16 +354,21 @@ TEST_F(EcdhTest, VetoWithholdsOutput) {
 TEST_F(EcdhTest, FailedDeriveLeavesTheBuffer) {
   PkeyPtr ours = Generate(kRequireAwslc);
   ASSERT_TRUE(ours);
-  PkeyCtxPtr ctx(
-      EVP_PKEY_CTX_new_from_pkey(libctx(), ours.get(), kRequireAwslc));
-  ASSERT_TRUE(ctx);
-  ASSERT_GT(EVP_PKEY_derive_init(ctx.get()), 0);
+  for (const bool kdf : {true, false}) {
+    SCOPED_TRACE(kdf ? "KDF" : "no KDF");
+    PkeyCtxPtr ctx(
+        EVP_PKEY_CTX_new_from_pkey(libctx(), ours.get(), kRequireAwslc));
+    ASSERT_TRUE(ctx);
+    ASSERT_GT(EVP_PKEY_derive_init(ctx.get()), 0);
+    ASSERT_TRUE(!kdf || SetKdf(ctx.get(), {EVP_sha256(), 32, {}}));
 
-  Bytes out(64, kCanary);
-  size_t len = out.size();
-  EXPECT_LE(EVP_PKEY_derive(ctx.get(), out.data(), &len), 0);
-  EXPECT_EQ(Bytes(64, kCanary), out);
-  EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
+    // No peer is set.
+    Bytes out(64, kCanary);
+    size_t len = out.size();
+    EXPECT_LE(EVP_PKEY_derive(ctx.get(), out.data(), &len), 0);
+    EXPECT_EQ(Bytes(64, kCanary), out);
+    EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
+  }
 }
 
 // A CMS message to an EC recipient always asks the exchange for the X9.63 KDF.

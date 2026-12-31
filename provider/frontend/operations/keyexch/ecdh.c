@@ -284,7 +284,6 @@ static int awslc_prov_ecdh_derive_x963(AWSLC_PROV_ECDH_CTX *ctx,
                                        unsigned char *out, size_t *out_len,
                                        size_t out_size) {
   AWSLC_PROV_CALL call;
-  int ok = 0;
 
   if (out == NULL) {
     *out_len = ctx->kdf_outlen;
@@ -301,16 +300,17 @@ static int awslc_prov_ecdh_derive_x963(AWSLC_PROV_ECDH_CTX *ctx,
     return 0;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
-  ok = awslc_prov_be_ecdh_derive_x963(ctx->ecdh, ctx->kdf_digest,
-                                      ctx->kdf_ukm.data, ctx->kdf_ukm.len, out,
-                                      ctx->kdf_outlen);
+  const int ok = awslc_prov_be_ecdh_derive_x963(
+      ctx->ecdh, ctx->kdf_digest, ctx->kdf_ukm.data, ctx->kdf_ukm.len, out,
+      ctx->kdf_outlen);
   // The ECDH inside moves AWS-LC's indicator, so asking it would answer for
   // the exchange and not for the KDF, which is never approved.
-  ok = AWSLC_PROV_CALL_END_UNAPPROVED(&call, ok, AWSLC_PROV_ECDH_NAME,
+  if (!AWSLC_PROV_CALL_END_UNAPPROVED(&call, ok, AWSLC_PROV_ECDH_NAME,
                                       AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION,
-                                      &ctx->fips_approved);
-  if (!ok) {
-    awslc_prov_cleanse(out, ctx->kdf_outlen);
+                                      &ctx->fips_approved)) {
+    if (ok) {
+      awslc_prov_cleanse(out, ctx->kdf_outlen);
+    }
     return 0;
   }
   *out_len = ctx->kdf_outlen;
