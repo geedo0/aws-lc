@@ -6,6 +6,7 @@
 
 #include <openssl/core_dispatch.h>
 #include <openssl/core_names.h>
+#include <openssl/evp.h>
 #include <openssl/params.h>
 
 #include "boundary.h"
@@ -46,6 +47,26 @@ static const OSSL_PARAM awslc_prov_gcm_settable_ctx[] = {
     OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_AEAD_TLS1_SET_IV_INV, NULL, 0),
     OSSL_PARAM_END};
 
+// CCM counts no IVs of its own, so it has neither the generator's parameters
+// nor the peer's. OpenSSL's own CCM declares them and then ignores them.
+static const OSSL_PARAM awslc_prov_ccm_gettable_ctx[] = {
+    OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_KEYLEN, NULL),
+    OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_IVLEN, NULL),
+    OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_AEAD_TAGLEN, NULL),
+    OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_IV, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_UPDATED_IV, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_AEAD_TAG, NULL, 0),
+    OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_AEAD_TLS1_AAD_PAD, NULL),
+    OSSL_PARAM_int(OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR, NULL),
+    OSSL_PARAM_END};
+
+static const OSSL_PARAM awslc_prov_ccm_settable_ctx[] = {
+    OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_AEAD_IVLEN, NULL),
+    OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_AEAD_TAG, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_AEAD_TLS1_AAD, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_AEAD_TLS1_IV_FIXED, NULL, 0),
+    OSSL_PARAM_END};
+
 const OSSL_PARAM *awslc_prov_gcm_gettable_ctx_params(void *vctx,
                                                      void *provctx) {
   (void)vctx;
@@ -58,6 +79,20 @@ const OSSL_PARAM *awslc_prov_gcm_settable_ctx_params(void *vctx,
   (void)vctx;
   (void)provctx;
   return awslc_prov_gcm_settable_ctx;
+}
+
+const OSSL_PARAM *awslc_prov_ccm_gettable_ctx_params(void *vctx,
+                                                     void *provctx) {
+  (void)vctx;
+  (void)provctx;
+  return awslc_prov_ccm_gettable_ctx;
+}
+
+const OSSL_PARAM *awslc_prov_ccm_settable_ctx_params(void *vctx,
+                                                     void *provctx) {
+  (void)vctx;
+  (void)provctx;
+  return awslc_prov_ccm_settable_ctx;
 }
 
 void *awslc_prov_aead_newctx(void *provctx, const AWSLC_PROV_CIPHER *cipher) {
@@ -268,11 +303,14 @@ static int awslc_prov_aead_init_op(AWSLC_PROV_AEAD_CTX *ctx,
                                    const unsigned char *key, size_t keylen,
                                    const unsigned char *iv, size_t ivlen,
                                    const OSSL_PARAM params[], int encrypt) {
+  int starting = 0;
   AWSLC_PROV_CALL call;
 
   if (ctx == NULL) {
     return 0;
   }
+  starting = key != NULL || iv != NULL ||
+             encrypt != awslc_prov_be_aead_encrypting(ctx->state);
   // AWS-LC reads its own lengths from these pointers.
   if (key != NULL &&
       keylen != awslc_prov_be_cipher_key_length(ctx->cipher->evp_cipher())) {
@@ -292,7 +330,10 @@ static int awslc_prov_aead_init_op(AWSLC_PROV_AEAD_CTX *ctx,
           ctx->cipher->name)) {
     return 0;
   }
-  ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
+  // Any other init leaves the last message's tag readable, and so its verdict.
+  if (starting) {
+    ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
+  }
   return awslc_prov_aead_set_ctx_params(ctx, params);
 }
 
@@ -372,6 +413,8 @@ int awslc_prov_aead_update_op(void *vctx, unsigned char *out, size_t *outl,
 int awslc_prov_aead_final_op(void *vctx, unsigned char *out, size_t *outl,
                              size_t outsize) {
   AWSLC_PROV_AEAD_CTX *ctx = (AWSLC_PROV_AEAD_CTX *)vctx;
+  int finished = 0;
+  int ok = 0;
   AWSLC_PROV_CALL call;
 
   (void)out;
@@ -385,19 +428,27 @@ int awslc_prov_aead_final_op(void *vctx, unsigned char *out, size_t *outl,
     return 0;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
-  if (!awslc_prov_aead_call_end(ctx, &call,
-                                awslc_prov_be_aead_final(ctx->state), 1)) {
+  // An update that completed the message took the application's verdict on it.
+  ok = awslc_prov_be_aead_final(ctx->state, &finished) &&
+       (finished || !ctx->vetoed);
+  if (!awslc_prov_aead_call_end(ctx, &call, ok, finished)) {
     return 0;
   }
   *outl = 0;
   return 1;
 }
 
-// EVP_Cipher, which finishes the message when it is given no input.
+// EVP_Cipher, which finishes the message when it is given no input. Two NULLs
+// are a CCM text length rather than a final, as they are for OpenSSL's own CCM.
 int awslc_prov_aead_cipher_op(void *vctx, unsigned char *out, size_t *outl,
                               size_t outsize, const unsigned char *in,
                               size_t inl) {
-  if (in == NULL) {
+  const AWSLC_PROV_AEAD_CTX *ctx = (const AWSLC_PROV_AEAD_CTX *)vctx;
+
+  if (ctx == NULL) {
+    return 0;
+  }
+  if (in == NULL && (out != NULL || ctx->cipher->mode != EVP_CIPH_CCM_MODE)) {
     return awslc_prov_aead_final_op(vctx, out, outl, outsize);
   }
   return awslc_prov_aead_update_op(vctx, out, outl, outsize, in, inl);

@@ -126,7 +126,9 @@ int awslc_prov_cipher_get_params(OSSL_PARAM params[],
              awslc_prov_be_cipher_key_length(evp_cipher)) &&
          awslc_prov_param_set_size_t(
              NULL, params, OSSL_CIPHER_PARAM_IVLEN,
-             awslc_prov_be_cipher_iv_length(evp_cipher)) &&
+             cipher->iv_len != 0
+                 ? cipher->iv_len
+                 : awslc_prov_be_cipher_iv_length(evp_cipher)) &&
          awslc_prov_param_set_size_t(
              NULL, params, OSSL_CIPHER_PARAM_BLOCK_SIZE,
              awslc_prov_be_cipher_block_size(evp_cipher)) &&
