@@ -158,6 +158,24 @@ TEST_F(EcdsaTest, SignsAndVerifiesPrehash) {
   }
 }
 
+// Naming no key on a used context keeps its key, under the new digest.
+TEST_F(EcdsaTest, ReinitWithoutKeyStartsAgainOnSameKey) {
+  PkeyPtr key = Generate(kRequireDefault);
+  MdCtxPtr ctx(EVP_MD_CTX_new());
+  ASSERT_TRUE(key);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(EVP_DigestSignInit_ex(ctx.get(), nullptr, kDigest, libctx(),
+                                    kRequireAwslc, key.get(), nullptr));
+  ASSERT_TRUE(EVP_DigestSignInit_ex(ctx.get(), nullptr, "SHA2-384", libctx(),
+                                    kRequireAwslc, nullptr, nullptr));
+  Bytes sig(EVP_PKEY_get_size(key.get()));
+  size_t len = sig.size();
+  ASSERT_TRUE(
+      EVP_DigestSign(ctx.get(), sig.data(), &len, kMessage, sizeof(kMessage)));
+  sig.resize(len);
+  EXPECT_EQ(1, Verify(key.get(), kRequireDefault, sig, "SHA2-384"));
+}
+
 // The parameters read back as default reports them, including the DER
 // AlgorithmIdentifier that X.509 and CMS sign under.
 TEST_F(EcdsaTest, ReportsParametersLikeDefault) {

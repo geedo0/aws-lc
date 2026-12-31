@@ -719,5 +719,39 @@ TEST_F(RsaSignatureTest, AwslcEnforcesPssRestrictions) {
   EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
 }
 
+// Naming no key on a used context keeps its key and nothing else, so the salt
+// length returns to a restricted key's minimum, which is where it starts.
+TEST_F(RsaSignatureTest, ReinitWithoutKeyStartsAgainOnSameKey) {
+  PkeyPtr rsa = Decode();
+  ASSERT_TRUE(rsa);
+  PkeyPtr theirs =
+      CopyIntoType(rsa.get(), "RSA-PSS", kRequireDefault,
+                   {{OSSL_PKEY_PARAM_RSA_DIGEST, kSignatureDigest},
+                    {OSSL_PKEY_PARAM_RSA_MGF1_DIGEST, kSignatureDigest}},
+                   40);
+  ASSERT_TRUE(theirs);
+
+  for (const char *propq : {kRequireAwslc, kRequireDefault}) {
+    SCOPED_TRACE(propq);
+    MdCtxPtr ctx(EVP_MD_CTX_new());
+    EVP_PKEY_CTX *pctx = nullptr;
+    ASSERT_TRUE(ctx);
+    for (EVP_PKEY *key : {theirs.get(), static_cast<EVP_PKEY *>(nullptr)}) {
+      ASSERT_TRUE(EVP_DigestSignInit_ex(ctx.get(), &pctx, kSignatureDigest,
+                                        libctx(), propq, key, nullptr));
+      int saltlen = 0;
+      ASSERT_GT(EVP_PKEY_CTX_get_rsa_pss_saltlen(pctx, &saltlen), 0);
+      EXPECT_EQ(40, saltlen);
+      ASSERT_GT(EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx, 50), 0);
+    }
+    std::vector<unsigned char> sig(256);
+    size_t len = sig.size();
+    ASSERT_TRUE(EVP_DigestSign(ctx.get(), sig.data(), &len, Message(),
+                               sizeof(kMessage) - 1));
+    EXPECT_EQ(1, Verify(rsa.get(), kRequireDefault, kSignatureDigest, Pss("50"),
+                        sig));
+  }
+}
+
 }  // namespace
 }  // namespace awslc_provider_test
