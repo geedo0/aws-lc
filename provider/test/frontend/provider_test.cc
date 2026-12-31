@@ -7,6 +7,8 @@
 
 #include "test/test_fixture.h"
 
+#include <dlfcn.h>
+
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
 #include <openssl/params.h>
@@ -92,6 +94,28 @@ TEST_F(ProviderTest, RaisesErrorsUnderItsOwnErrorLibrary) {
       << ours[0].file;
   EXPECT_GT(ours[0].line, 0);
   EXPECT_EQ(OSSL_PROV_PARAM_NAME, ours[0].data);
+}
+
+// An application can use AWS-LC directly in the same thread and leave errors on
+// the queue the provider reads.
+TEST_F(ProviderTest, DoesNotReportErrorsAlreadyOnAwslcsQueue) {
+  void *crypto = dlopen(AWSLC_CRYPTO_LIBRARY_FILE, RTLD_NOW | RTLD_NOLOAD);
+  ASSERT_NE(nullptr, crypto) << dlerror();
+  const auto put_error =
+      reinterpret_cast<void (*)(int, int, int, const char *, unsigned)>(
+          dlsym(crypto, "ERR_put_error"));
+  ASSERT_NE(nullptr, put_error);
+  put_error(/*library=*/4, /*unused=*/0, /*reason=*/100, "stale.c", 1);
+
+  // AWS-LC refuses the size.
+  PkeyPtr key(EVP_PKEY_Q_keygen(libctx(), kRequireAwslc, "RSA", size_t{1024}));
+  EXPECT_FALSE(key);
+  const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+  EXPECT_EQ(1u, ours.size());
+  for (const ErrorRecord &record : ours) {
+    EXPECT_NE("stale.c", record.file);
+  }
+  dlclose(crypto);
 }
 
 TEST_F(ProviderTest, DeclaresGettableParams) {

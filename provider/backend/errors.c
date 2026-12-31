@@ -10,7 +10,11 @@
 #include "boundary.h"
 
 void awslc_prov_error_clear(void) {
-  ERR_clear_error();
+  // On an empty queue ERR_clear_error still frees every entry, which costs more
+  // than a small digest.
+  if (ERR_peek_error() != 0) {
+    ERR_clear_error();
+  }
 }
 
 int awslc_prov_error_shift(AWSLC_PROV_ERROR *out) {
