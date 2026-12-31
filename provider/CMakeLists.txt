@@ -121,6 +121,16 @@ set_target_properties(awslc_provider_back PROPERTIES POSITION_INDEPENDENT_CODE O
 target_add_awslc_include_paths(TARGET awslc_provider_back SCOPE PRIVATE)
 target_include_directories(awslc_provider_back PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
+option(AWSLC_PROVIDER_COVERAGE
+  "Instrument the provider, and not AWS-LC, for Clang source-based coverage." OFF)
+if(AWSLC_PROVIDER_COVERAGE)
+  foreach(side awslc_provider_front awslc_provider_back)
+    target_compile_options(${side} PRIVATE
+      -fprofile-instr-generate -fcoverage-mapping)
+  endforeach()
+  add_link_options(-fprofile-instr-generate)
+endif()
+
 # The loadable module. OpenSSL resolves a provider by bare name against
 # MODULESDIR, so the artifact must be named awslc with the platform's module
 # suffix and no "lib" prefix.

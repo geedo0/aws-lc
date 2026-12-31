@@ -92,6 +92,28 @@ records and the hybrid groups, which need key types that only the default provid
 provider/test/consumer_test.sh /path/to/openssl-prefix build/provider
 ```
 
+### Measuring coverage
+
+Configuring with Clang and `-DAWSLC_PROVIDER_COVERAGE=ON` instruments the provider for
+[source-based coverage](https://clang.llvm.org/docs/SourceBasedCodeCoverage.html), and leaves AWS-LC
+as it was. The counts come from the module and the backend test together. On macOS, run the LLVM tools
+through `xcrun` and name `awslc.dylib`.
+
+```bash
+# Run both suites, each writing its own profile
+export LLVM_PROFILE_FILE="$PWD/build/coverage/%m.profraw"
+./build/provider/awslc_provider_test
+./build/provider/awslc_provider_backend_test
+llvm-profdata merge -o build/coverage/provider.profdata build/coverage/*.profraw
+
+# Summarize by file. To print the source of each function not fully covered, with a count on every
+# line and branch, replace `report` with `show -show-branches=count -region-coverage-lt=100`.
+llvm-cov report build/provider/awslc.so \
+  -object build/provider/awslc_provider_backend_test \
+  -instr-profile build/coverage/provider.profdata \
+  provider/
+```
+
 ## Using the provider
 
 ### Installing the module
