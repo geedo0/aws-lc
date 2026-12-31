@@ -1,0 +1,17 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0 OR ISC
+
+# Suppressions for the AWS-LC OpenSSL provider's suites, run by
+# run_aws_lc_provider_tests.sh.
+
+# glibc 2.35's dlopen allocates a zero-length table when it loads a module, and
+# loses it at the next load. The provider is a module, so its suites reach this.
+{
+   glibc_dlopen_find_object
+   Memcheck:Leak
+   match-leak-kinds: definite
+   fun:malloc
+   ...
+   fun:_dl_find_object_update
+   fun:dl_open_worker_begin
+}

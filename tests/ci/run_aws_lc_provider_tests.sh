@@ -3,11 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0 OR ISC
 
 # Build the AWS-LC OpenSSL provider in its shipping configuration, run its two
-# unit suites, and drive the openssl CLI with it. Linux only, deliberately:
-# ENABLE_DIST_PKG and ENABLE_SYMBOL_VERSIONING are a FATAL_ERROR on macOS and
-# Windows, the linkage checks below use Linux tooling, and without both a green
-# run elsewhere would claim more than it proved. Other platforms are for
-# development; see provider/README.md.
+# unit suites, drive the openssl CLI with it, and run the suites again under a
+# memory checker. Linux only, deliberately: ENABLE_DIST_PKG and
+# ENABLE_SYMBOL_VERSIONING are a FATAL_ERROR on macOS and Windows, the linkage
+# checks below use Linux tooling, and without both a green run elsewhere would
+# claim more than it proved. Other platforms are for development; see
+# provider/README.md.
 #
 # The provider is off by default and needs OpenSSL's provider headers, which
 # AWS-LC's own tree does not carry, so this script builds the pinned OpenSSL from
@@ -203,10 +204,50 @@ done
 banner "consumer_test.sh"
 provider/test/consumer_test.sh "${OPENSSL_ROOT}" "${PROVIDER_DIR}"
 
+# --------------------------------------------------------------------------
+# 7. The suites under a memory checker
+# --------------------------------------------------------------------------
+#
+# Each axis takes one. AWS-LC turns FIPS mode off when built with ASAN, so ASAN
+# checks the non-FIPS build. Valgrind checks the FIPS build made above, including
+# the assembly that ASAN does not instrument.
+
+if [[ "${FIPS}" == "1" ]]; then
+  CHECKER="Valgrind"
+  command -v valgrind > /dev/null 2>&1 || fail "valgrind is required"
+  # AWS-LC's allocator returns interior pointers, so Valgrind calls a block still
+  # in use at exit possibly lost.
+  #
+  # The AVX GHASH of both libraries zeroes registers by XOR with a copy, which
+  # Valgrind takes for a use of what they held before. Without MOVBE, the bit
+  # cleared here, both take their SSE GHASH.
+  run_checked=(env OPENSSL_ia32cap=~0x40000000000000
+    valgrind --quiet --error-exitcode=99 --track-origins=yes
+    --leak-check=full --errors-for-leak-kinds=definite
+    --suppressions=tests/ci/valgrind_suppressions_provider.supp)
+else
+  CHECKER="ASAN and UBSAN"
+  command -v clang++ > /dev/null 2>&1 || fail "clang is required"
+  banner "Building with ${CHECKER}"
+  configure_build "${cmake_args[@]}" -DCMAKE_C_COMPILER=clang \
+    -DCMAKE_CXX_COMPILER=clang++ -DASAN=1 -DUBSAN=1
+  run_cmake_custom_target awslc_provider awslc_provider_test awslc_provider_backend_test
+  export UBSAN_OPTIONS=print_stacktrace=1
+  # Older ASAN runtimes cannot place their shadow memory under a kernel's
+  # strongest address randomization.
+  run_checked=(setarch "$(uname -m)" -R)
+fi
+
+for binary in "${TEST_BINARIES[@]}"; do
+  banner "$(basename "${binary}") under ${CHECKER}"
+  "${run_checked[@]}" "${binary}" \
+    || fail "$(basename "${binary}") reported failures under ${CHECKER}"
+done
+
 banner "Provider build and tests passed"
 
 # Say plainly what a green run here covers, so it is not mistaken for more.
-echo "Covered: the provider builds, loads, and its two unit suites pass, its"
-echo "         AWS-LC references match their registered version nodes, and the"
-echo "         openssl CLI completes TLS handshakes with it."
+echo "Covered: the provider builds, loads, and its two unit suites pass, also under"
+echo "         ${CHECKER}, its AWS-LC references match their registered version"
+echo "         nodes, and the openssl CLI completes TLS handshakes with it."
 echo ""

@@ -83,6 +83,9 @@ testable through EVP belongs in the frontend binary instead.
 ./build/provider/awslc_provider_backend_test
 ```
 
+CI runs both again under ASAN with UBSAN, and under Valgrind. It does not run them under TSAN. To look
+for races, configure with clang and `-DTSAN=1`, then run the frontend with `--gtest_filter='*Thread*'`.
+
 `provider/test/consumer_test.sh` drives the `openssl` CLI with the provider preferred, including a TLS
 handshake for each key exchange, signature family, and TLS 1.2 record cipher. It fails if one of them
 fell back to the default provider, with two exceptions that it only checks for working: TLS 1.2 CBC

@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update -o Acquire::Languages=none -o Acquire::Translation=none
           sudo apt-get -y --no-install-recommends install \
-            cmake ninja-build make perl binutils
+            cmake ninja-build make perl binutils clang valgrind libc6-dbg
       - name: Build the provider and run its unit tests
         run: |
           if [[ "${{ matrix.fips }}" == "1" ]]; then
