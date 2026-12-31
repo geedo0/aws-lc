@@ -43,6 +43,13 @@ void *awslc_prov_be_ecdsa_new(void *ec,
   return sig;
 }
 
+void *awslc_prov_be_ecdsa_renew(const void *sig,
+                                AWSLC_PROV_SIGNATURE_OPERATION operation,
+                                const char *digest) {
+  return awslc_prov_signature_new(((const AWSLC_PROV_SIGNATURE *)sig)->pkey,
+                                  operation, digest);
+}
+
 int awslc_prov_be_ecdsa_set_digest(void *sig, const char *digest) {
   return awslc_prov_signature_set_digest((AWSLC_PROV_SIGNATURE *)sig, digest);
 }

@@ -112,6 +112,10 @@ int awslc_prov_be_ec_encode_point(
 void *awslc_prov_be_ecdsa_new(void *ec,
                               AWSLC_PROV_SIGNATURE_OPERATION operation,
                               const char *digest);
+// As above, over the key of the ECDSA signature |sig|, and nothing else of it.
+void *awslc_prov_be_ecdsa_renew(const void *sig,
+                                AWSLC_PROV_SIGNATURE_OPERATION operation,
+                                const char *digest);
 
 // Fails in a digest operation, whose digest is fixed at creation.
 int awslc_prov_be_ecdsa_set_digest(void *sig, const char *digest);

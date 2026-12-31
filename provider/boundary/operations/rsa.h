@@ -112,13 +112,16 @@ typedef enum {
 
 // An RSA signature, for boundary/operations/signature.h: a new |operation| over
 // |rsa|, holding its own reference to it. |pss_key| gives the key RSA-PSS
-// semantics: PSS padding only, and, when |restricted|, the restrictions AWS-LC
-// attached to |rsa|. |digest| is required for the digest operations and ignored
-// by the others. Salt length starts at AUTO_DIGEST_MAX, or at the key's minimum
-// when |restricted|.
-void *awslc_prov_rsa_sig_new(void *rsa, int pss_key, int restricted,
+// semantics: PSS padding only, under any restrictions AWS-LC attached to |rsa|.
+// |digest| is required for the digest operations and ignored by the others.
+// Salt length starts at AUTO_DIGEST_MAX, or at a restricted key's minimum.
+void *awslc_prov_rsa_sig_new(void *rsa, int pss_key,
                              AWSLC_PROV_SIGNATURE_OPERATION operation,
                              const char *digest);
+// As above, over the key of the RSA signature |sig|, and nothing else of it.
+void *awslc_prov_rsa_sig_renew(const void *sig,
+                               AWSLC_PROV_SIGNATURE_OPERATION operation,
+                               const char *digest);
 
 int awslc_prov_rsa_sig_set_padding(void *sig, AWSLC_PROV_RSA_PADDING padding);
 // Fails in a digest operation, whose digest is fixed at creation.

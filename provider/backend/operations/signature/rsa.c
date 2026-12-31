@@ -92,25 +92,46 @@ static int awslc_prov_rsa_sig_apply_saltlen(AWSLC_PROV_SIGNATURE *sig) {
                            awslc_prov_rsa_sig_awslc_saltlen(sig, md));
 }
 
-void *awslc_prov_rsa_sig_new(void *rsa, int pss_key, int restricted,
-                             AWSLC_PROV_SIGNATURE_OPERATION operation,
-                             const char *digest) {
-  EVP_PKEY *pkey =
-      rsa == NULL ? NULL : awslc_prov_rsa_pkey_new((RSA *)rsa, pss_key);
+static AWSLC_PROV_SIGNATURE *awslc_prov_rsa_sig_start(
+    EVP_PKEY *pkey, AWSLC_PROV_SIGNATURE_OPERATION operation,
+    const char *digest) {
   AWSLC_PROV_SIGNATURE *sig = awslc_prov_signature_new(pkey, operation, digest);
+  int saltlen = 0;
 
-  EVP_PKEY_free(pkey);
   if (sig == NULL) {
     return NULL;
   }
+  // AWS-LC starts a restricted key at its minimum salt length, and any other at
+  // a special value, which is negative.
   sig->saltlen = AWSLC_PROV_RSA_PSS_SALTLEN_AUTO_DIGEST_MAX;
-  if ((restricted && !EVP_PKEY_CTX_get_rsa_pss_saltlen(
-                         awslc_prov_signature_pkey_ctx(sig), &sig->saltlen)) ||
-      !awslc_prov_rsa_sig_apply_saltlen(sig)) {
+  if (awslc_prov_rsa_sig_is_pss(sig) &&
+      EVP_PKEY_CTX_get_rsa_pss_saltlen(awslc_prov_signature_pkey_ctx(sig),
+                                       &saltlen) &&
+      saltlen >= 0) {
+    sig->saltlen = saltlen;
+  }
+  if (!awslc_prov_rsa_sig_apply_saltlen(sig)) {
     awslc_prov_be_signature_free(sig);
     return NULL;
   }
   return sig;
+}
+
+void *awslc_prov_rsa_sig_new(void *rsa, int pss_key,
+                             AWSLC_PROV_SIGNATURE_OPERATION operation,
+                             const char *digest) {
+  EVP_PKEY *pkey = awslc_prov_rsa_pkey_new((RSA *)rsa, pss_key);
+  AWSLC_PROV_SIGNATURE *sig = awslc_prov_rsa_sig_start(pkey, operation, digest);
+
+  EVP_PKEY_free(pkey);
+  return sig;
+}
+
+void *awslc_prov_rsa_sig_renew(const void *sig,
+                               AWSLC_PROV_SIGNATURE_OPERATION operation,
+                               const char *digest) {
+  return awslc_prov_rsa_sig_start(((const AWSLC_PROV_SIGNATURE *)sig)->pkey,
+                                  operation, digest);
 }
 
 int awslc_prov_rsa_sig_set_padding(void *sig_ptr,
