@@ -28,7 +28,7 @@ static int awslc_prov_aes_128_ecb_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_128_ecb);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_128_ecb);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_128_ecb, cipher, cipher);
 
 // AES-192-ECB
 
@@ -48,7 +48,7 @@ static int awslc_prov_aes_192_ecb_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_192_ecb);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_192_ecb);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_192_ecb, cipher, cipher);
 
 // AES-256-ECB
 
@@ -68,7 +68,7 @@ static int awslc_prov_aes_256_ecb_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_ecb);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_ecb);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_ecb, cipher, cipher);
 
 // AES-128-CBC
 
@@ -88,7 +88,7 @@ static int awslc_prov_aes_128_cbc_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_128_cbc);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_128_cbc);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_128_cbc, cipher, cipher);
 
 // AES-192-CBC
 
@@ -108,7 +108,7 @@ static int awslc_prov_aes_192_cbc_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_192_cbc);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_192_cbc);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_192_cbc, cipher, cipher);
 
 // AES-256-CBC
 
@@ -128,7 +128,7 @@ static int awslc_prov_aes_256_cbc_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_cbc);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_cbc);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_cbc, cipher, cipher);
 
 // AES-128-CFB
 
@@ -148,7 +148,7 @@ static int awslc_prov_aes_128_cfb_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_128_cfb);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_128_cfb);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_128_cfb, cipher, cipher);
 
 // AES-192-CFB
 
@@ -168,7 +168,7 @@ static int awslc_prov_aes_192_cfb_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_192_cfb);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_192_cfb);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_192_cfb, cipher, cipher);
 
 // AES-256-CFB
 
@@ -188,7 +188,7 @@ static int awslc_prov_aes_256_cfb_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_cfb);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_cfb);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_cfb, cipher, cipher);
 
 // AES-128-CTR
 
@@ -208,7 +208,7 @@ static int awslc_prov_aes_128_ctr_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_128_ctr);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_128_ctr);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_128_ctr, cipher, cipher);
 
 // AES-192-CTR
 
@@ -228,7 +228,7 @@ static int awslc_prov_aes_192_ctr_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_192_ctr);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_192_ctr);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_192_ctr, cipher, cipher);
 
 // AES-256-CTR
 
@@ -248,7 +248,7 @@ static int awslc_prov_aes_256_ctr_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_ctr);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_ctr);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_ctr, cipher, cipher);
 
 // AES-256-XTS
 
@@ -269,7 +269,7 @@ static int awslc_prov_aes_256_xts_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_xts);
 }
 
-AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_xts);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_xts, cipher, cipher);
 
 // AES-128-GCM
 
@@ -290,7 +290,7 @@ static int awslc_prov_aes_128_gcm_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_128_gcm);
 }
 
-AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_128_gcm, gcm);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_128_gcm, aead, gcm);
 
 // AES-192-GCM
 
@@ -311,7 +311,7 @@ static int awslc_prov_aes_192_gcm_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_192_gcm);
 }
 
-AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_192_gcm, gcm);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_192_gcm, aead, gcm);
 
 // AES-256-GCM
 
@@ -332,7 +332,7 @@ static int awslc_prov_aes_256_gcm_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_gcm);
 }
 
-AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_256_gcm, gcm);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_gcm, aead, gcm);
 
 // AES-128-CCM
 
@@ -356,7 +356,7 @@ static int awslc_prov_aes_128_ccm_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_128_ccm);
 }
 
-AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_128_ccm, aead);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_128_ccm, aead, aead);
 
 // AES-192-CCM
 
@@ -380,7 +380,7 @@ static int awslc_prov_aes_192_ccm_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_192_ccm);
 }
 
-AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_192_ccm, aead);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_192_ccm, aead, aead);
 
 // AES-256-CCM
 
@@ -404,4 +404,4 @@ static int awslc_prov_aes_256_ccm_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_ccm);
 }
 
-AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_256_ccm, aead);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(aes_256_ccm, aead, aead);

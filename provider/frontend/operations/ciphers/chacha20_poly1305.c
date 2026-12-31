@@ -26,4 +26,4 @@ static int awslc_prov_chacha20_poly1305_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_chacha20_poly1305);
 }
 
-AWSLC_PROV_AEAD_DISPATCH_TABLE(chacha20_poly1305, aead);
+AWSLC_PROV_CIPHER_DISPATCH_TABLE(chacha20_poly1305, aead, aead);

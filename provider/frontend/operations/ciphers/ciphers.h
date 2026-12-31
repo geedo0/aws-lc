@@ -74,32 +74,37 @@ int awslc_prov_cipher_check_keylen(const AWSLC_PROV_CTX *provctx,
   static OSSL_FUNC_cipher_newctx_fn awslc_prov_##algorithm##_newctx; \
   static OSSL_FUNC_cipher_get_params_fn awslc_prov_##algorithm##_get_params
 
-// Emit the table only after the row's slot bodies above it are defined.
-#define AWSLC_PROV_CIPHER_DISPATCH_TABLE(algorithm)                           \
-  const OSSL_DISPATCH awslc_prov_##algorithm##_functions[] = {                \
-      {OSSL_FUNC_CIPHER_NEWCTX,                                               \
-       (void (*)(void))awslc_prov_##algorithm##_newctx},                      \
-      {OSSL_FUNC_CIPHER_FREECTX, (void (*)(void))awslc_prov_cipher_freectx},  \
-      {OSSL_FUNC_CIPHER_DUPCTX, (void (*)(void))awslc_prov_cipher_dupctx},    \
-      {OSSL_FUNC_CIPHER_ENCRYPT_INIT,                                         \
-       (void (*)(void))awslc_prov_cipher_encrypt_init},                       \
-      {OSSL_FUNC_CIPHER_DECRYPT_INIT,                                         \
-       (void (*)(void))awslc_prov_cipher_decrypt_init},                       \
-      {OSSL_FUNC_CIPHER_UPDATE, (void (*)(void))awslc_prov_cipher_update_op}, \
-      {OSSL_FUNC_CIPHER_FINAL, (void (*)(void))awslc_prov_cipher_final_op},   \
-      {OSSL_FUNC_CIPHER_CIPHER, (void (*)(void))awslc_prov_cipher_cipher_op}, \
-      {OSSL_FUNC_CIPHER_GET_PARAMS,                                           \
-       (void (*)(void))awslc_prov_##algorithm##_get_params},                  \
-      {OSSL_FUNC_CIPHER_GETTABLE_PARAMS,                                      \
-       (void (*)(void))awslc_prov_cipher_gettable_params},                    \
-      {OSSL_FUNC_CIPHER_GET_CTX_PARAMS,                                       \
-       (void (*)(void))awslc_prov_cipher_get_ctx_params},                     \
-      {OSSL_FUNC_CIPHER_GETTABLE_CTX_PARAMS,                                  \
-       (void (*)(void))awslc_prov_cipher_gettable_ctx_params},                \
-      {OSSL_FUNC_CIPHER_SET_CTX_PARAMS,                                       \
-       (void (*)(void))awslc_prov_cipher_set_ctx_params},                     \
-      {OSSL_FUNC_CIPHER_SETTABLE_CTX_PARAMS,                                  \
-       (void (*)(void))awslc_prov_cipher_settable_ctx_params},                \
+// Emit the table only after the row's slot bodies above it are defined. |slots|
+// names the family whose slots serve the row, cipher or aead, and |params| the
+// context parameter lists it declares.
+#define AWSLC_PROV_CIPHER_DISPATCH_TABLE(algorithm, slots, params)             \
+  const OSSL_DISPATCH awslc_prov_##algorithm##_functions[] = {                 \
+      {OSSL_FUNC_CIPHER_NEWCTX,                                                \
+       (void (*)(void))awslc_prov_##algorithm##_newctx},                       \
+      {OSSL_FUNC_CIPHER_FREECTX,                                               \
+       (void (*)(void))awslc_prov_##slots##_freectx},                          \
+      {OSSL_FUNC_CIPHER_DUPCTX, (void (*)(void))awslc_prov_##slots##_dupctx},  \
+      {OSSL_FUNC_CIPHER_ENCRYPT_INIT,                                          \
+       (void (*)(void))awslc_prov_##slots##_encrypt_init},                     \
+      {OSSL_FUNC_CIPHER_DECRYPT_INIT,                                          \
+       (void (*)(void))awslc_prov_##slots##_decrypt_init},                     \
+      {OSSL_FUNC_CIPHER_UPDATE,                                                \
+       (void (*)(void))awslc_prov_##slots##_update_op},                        \
+      {OSSL_FUNC_CIPHER_FINAL, (void (*)(void))awslc_prov_##slots##_final_op}, \
+      {OSSL_FUNC_CIPHER_CIPHER,                                                \
+       (void (*)(void))awslc_prov_##slots##_cipher_op},                        \
+      {OSSL_FUNC_CIPHER_GET_PARAMS,                                            \
+       (void (*)(void))awslc_prov_##algorithm##_get_params},                   \
+      {OSSL_FUNC_CIPHER_GETTABLE_PARAMS,                                       \
+       (void (*)(void))awslc_prov_cipher_gettable_params},                     \
+      {OSSL_FUNC_CIPHER_GET_CTX_PARAMS,                                        \
+       (void (*)(void))awslc_prov_##slots##_get_ctx_params},                   \
+      {OSSL_FUNC_CIPHER_GETTABLE_CTX_PARAMS,                                   \
+       (void (*)(void))awslc_prov_##params##_gettable_ctx_params},             \
+      {OSSL_FUNC_CIPHER_SET_CTX_PARAMS,                                        \
+       (void (*)(void))awslc_prov_##slots##_set_ctx_params},                   \
+      {OSSL_FUNC_CIPHER_SETTABLE_CTX_PARAMS,                                   \
+       (void (*)(void))awslc_prov_##params##_settable_ctx_params},             \
       OSSL_DISPATCH_END}
 
 #define AWSLC_PROV_DECLARE_CIPHER_TABLE(algorithm) \
