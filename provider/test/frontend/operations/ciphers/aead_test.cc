@@ -50,6 +50,12 @@ constexpr AeadCase kAeadCases[] = {
      "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa"
      "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",
      "76fc6ece0f4e1768cddf8853bb2d551b"},
+    // The same inputs through OpenSSL's default provider.
+    {"ChaCha20-Poly1305",
+     "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+     "6834e787fe25a598328b7ac40c469ea40659e712826ba404c453a1559c1eedae"
+     "8468004da4b2616a9198e9a6f91b7bea87ce25ff0d9b4bafa2de6df7",
+     "bdb102e78896bad3810acd501d8ccf1e"},
 };
 
 // How the provider tags AWS-LC's reasons.
@@ -434,18 +440,23 @@ TEST_F(CcmTest, ReportsLengthsLikeDefault) {
 }
 
 TEST_F(CcmTest, DeclaresParams) {
-  EXPECT_EQ((std::set<std::string>{
-                OSSL_CIPHER_PARAM_KEYLEN, OSSL_CIPHER_PARAM_IVLEN,
-                OSSL_CIPHER_PARAM_AEAD_TAGLEN, OSSL_CIPHER_PARAM_IV,
-                OSSL_CIPHER_PARAM_UPDATED_IV, OSSL_CIPHER_PARAM_AEAD_TAG,
-                OSSL_CIPHER_PARAM_AEAD_TLS1_AAD_PAD,
-                OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR}),
-            Names(EVP_CIPHER_gettable_ctx_params(ours_.get())));
-  EXPECT_EQ((std::set<std::string>{OSSL_CIPHER_PARAM_AEAD_IVLEN,
-                                   OSSL_CIPHER_PARAM_AEAD_TAG,
-                                   OSSL_CIPHER_PARAM_AEAD_TLS1_AAD,
-                                   OSSL_CIPHER_PARAM_AEAD_TLS1_IV_FIXED}),
-            Names(EVP_CIPHER_settable_ctx_params(ours_.get())));
+  for (const char *name : {"AES-128-CCM", "ChaCha20-Poly1305"}) {
+    SCOPED_TRACE(name);
+    CipherPtr cipher = Fetch(name, kRequireAwslc);
+    ASSERT_TRUE(cipher);
+    EXPECT_EQ((std::set<std::string>{
+                  OSSL_CIPHER_PARAM_KEYLEN, OSSL_CIPHER_PARAM_IVLEN,
+                  OSSL_CIPHER_PARAM_AEAD_TAGLEN, OSSL_CIPHER_PARAM_IV,
+                  OSSL_CIPHER_PARAM_UPDATED_IV, OSSL_CIPHER_PARAM_AEAD_TAG,
+                  OSSL_CIPHER_PARAM_AEAD_TLS1_AAD_PAD,
+                  OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR}),
+              Names(EVP_CIPHER_gettable_ctx_params(cipher.get())));
+    EXPECT_EQ((std::set<std::string>{OSSL_CIPHER_PARAM_AEAD_IVLEN,
+                                     OSSL_CIPHER_PARAM_AEAD_TAG,
+                                     OSSL_CIPHER_PARAM_AEAD_TLS1_AAD,
+                                     OSSL_CIPHER_PARAM_AEAD_TLS1_IV_FIXED}),
+              Names(EVP_CIPHER_settable_ctx_params(cipher.get())));
+  }
 }
 
 // A text settles its message, so nothing may follow it under the same IV, and
@@ -647,6 +658,28 @@ TEST_F(AeadTest, RefusesToReuseAnIv) {
   }
 }
 
+// AWS-LC refuses everything after a failed update until an init, which need not
+// bring a key or an IV when it counts the IVs itself.
+TEST_F(AeadTest, RecoversFromFailedUpdate) {
+  CipherCtxPtr ctx = Start(ours_.get(), 1, key_, {});
+  ASSERT_TRUE(ctx);
+  Bytes iv = iv_, out;
+  ASSERT_GT(
+      EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_IV_FIXED, -1, iv.data()),
+      0);
+  int len = 0;
+  out.resize(plaintext_.size());
+  ASSERT_TRUE(EVP_EncryptUpdate(ctx.get(), out.data(), &len, plaintext_.data(),
+                                static_cast<int>(plaintext_.size())));
+  ASSERT_FALSE(AddAad(ctx.get(), aad_)) << "additional data after the text";
+  ASSERT_TRUE(
+      EVP_EncryptInit_ex2(ctx.get(), nullptr, nullptr, nullptr, nullptr));
+  ASSERT_GT(EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_IV_GEN, -1, iv.data()),
+            0);
+  ERR_clear_error();
+  EXPECT_TRUE(Stream(ctx.get(), plaintext_, {}, &out));
+}
+
 // AWS-LC alone would run the second key under the first IV, which it saved
 // because no key had arrived yet.
 TEST_F(AeadTest, RekeysUnderTheLatestIv) {
@@ -764,15 +797,20 @@ TEST_F(AeadTest, DecryptsUnderInvocationFieldFromPeer) {
 // The TLS 1.2 record interface as libssl drives it.
 class TlsRecords {
  public:
-  // |taglen| and |ivlen| of 0 leave the cipher's own, as TLS 1.2 GCM does.
+  // |taglen| and |ivlen| of 0 leave the cipher's own, as TLS 1.2 GCM does. An
+  // |iv| is the whole fixed IV of a cipher whose records carry none.
   TlsRecords(EVP_CIPHER *cipher, int encrypt, const Bytes &key,
-             size_t taglen = 0, size_t ivlen = 0)
+             size_t taglen = 0, size_t ivlen = 0, const Bytes &iv = {})
       : encrypt_(encrypt),
         tag_len_(taglen == 0 ? 16 : taglen),
+        explicit_len_(iv.empty() ? 8 : 0),
         ctx_(EVP_CIPHER_CTX_new()) {
     unsigned int version = 0x0303;
     size_t mac_size = 0;
-    unsigned char fixed[4] = {1, 2, 3, 4};
+    Bytes fixed = iv.empty() ? Bytes({1, 2, 3, 4}) : iv;
+    // libssl gives a whole IV with the key. The parameter takes one too, so
+    // opening uses that.
+    const bool iv_with_key = encrypt && !iv.empty();
     // libssl sends these to every record cipher.
     const OSSL_PARAM params[] = {
         OSSL_PARAM_construct_uint(OSSL_CIPHER_PARAM_TLS_VERSION, &version),
@@ -787,10 +825,13 @@ class TlsRecords {
              (taglen == 0 ||
               EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_AEAD_SET_TAG,
                                   static_cast<int>(taglen), nullptr) > 0) &&
-             EVP_CipherInit_ex2(ctx_.get(), nullptr, key.data(), nullptr,
-                                encrypt, nullptr) &&
-             EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_AEAD_SET_IV_FIXED,
-                                 sizeof(fixed), fixed) > 0 &&
+             EVP_CipherInit_ex2(ctx_.get(), nullptr, key.data(),
+                                iv_with_key ? iv.data() : nullptr, encrypt,
+                                nullptr) &&
+             (iv_with_key ||
+              EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_AEAD_SET_IV_FIXED,
+                                  static_cast<int>(fixed.size()),
+                                  fixed.data()) > 0) &&
              EVP_CIPHER_CTX_set_params(ctx_.get(), params);
   }
 
@@ -799,7 +840,7 @@ class TlsRecords {
   bool Run(const Bytes &in, Bytes *out) {
     Bytes record = in;
     if (encrypt_) {
-      record.insert(record.begin(), 8, 0);
+      record.insert(record.begin(), explicit_len_, 0);
     }
     unsigned char aad[EVP_AEAD_TLS1_AAD_LEN] = {0, 0,           0,  0, 0, 0,
                                                 0, sequence_++, 23, 3, 3};
@@ -819,8 +860,8 @@ class TlsRecords {
       *out = record;
       return false;
     }
-    *out =
-        encrypt_ ? record : Bytes(record.begin() + 8, record.begin() + 8 + len);
+    const auto payload = record.begin() + explicit_len_;
+    *out = encrypt_ ? record : Bytes(payload, payload + len);
     return true;
   }
 
@@ -829,6 +870,7 @@ class TlsRecords {
  private:
   int encrypt_;
   size_t tag_len_;
+  size_t explicit_len_;
   CipherCtxPtr ctx_;
   bool ready_ = false;
   unsigned char sequence_ = 0;
@@ -968,6 +1010,127 @@ TEST_F(CcmTest, Tls12RecordReadsPeerIv) {
   EXPECT_EQ(plaintext_, out);
 }
 
+// The AEAD whose TLS 1.2 records carry no IV, RFC 7905, and whose nonce AWS-LC
+// takes only whole.
+class ChaChaTest : public AeadTest {
+ protected:
+  void SetUp() override {
+    AeadTest::SetUp();
+    ours_ = Fetch("ChaCha20-Poly1305", kRequireAwslc);
+    theirs_ = Fetch("ChaCha20-Poly1305", kRequireDefault);
+    ASSERT_TRUE(ours_);
+    ASSERT_TRUE(theirs_);
+  }
+};
+
+TEST_F(ChaChaTest, Tls12RecordsInteroperateWithDefault) {
+  struct {
+    EVP_CIPHER *seal;
+    EVP_CIPHER *open;
+  } const kLegs[] = {{ours_.get(), theirs_.get()},
+                     {theirs_.get(), ours_.get()}};
+  for (const auto &leg : kLegs) {
+    SCOPED_TRACE(leg.seal == ours_.get() ? "awslc seals" : "default seals");
+    TlsRecords seal(leg.seal, 1, key_, 0, 0, iv_);
+    TlsRecords open(leg.open, 0, key_, 0, 0, iv_);
+    Bytes record, out;
+    // The first record runs under the fixed IV itself, so it takes two to show
+    // the sequence number.
+    for (int i = 0; i < 2; i++) {
+      ASSERT_TRUE(seal.Run(plaintext_, &record));
+      ASSERT_EQ(plaintext_.size() + 16, record.size());
+      ASSERT_TRUE(open.Run(record, &out));
+      EXPECT_EQ(plaintext_, out);
+    }
+  }
+  EXPECT_EQ(0ul, ERR_peek_error());
+}
+
+// The first record runs under the fixed IV itself, so a message may not.
+TEST_F(ChaChaTest, KeepsRecordAndMessageIvsApart) {
+  Bytes out;
+  EXPECT_FALSE(
+      Stream(Start(ours_.get(), 1, key_, {}).get(), plaintext_, {}, &out))
+      << "default runs under a zero IV";
+
+  TlsRecords record_first(ours_.get(), 1, key_, 0, 0, iv_);
+  ASSERT_TRUE(record_first.Run(plaintext_, &out));
+  EXPECT_FALSE(Stream(record_first.ctx(), plaintext_, {}, &out));
+
+  TlsRecords message_first(ours_.get(), 1, key_, 0, 0, iv_);
+  ASSERT_TRUE(Stream(message_first.ctx(), plaintext_, {}, &out));
+  EXPECT_FALSE(message_first.Run(plaintext_, &out));
+  ERR_clear_error();
+}
+
+// AWS-LC drops the message, or its tag, on an init that brings nothing, takes
+// no input for the end of the message, and refuses a tag length while
+// encrypting. OpenSSL carries on through all three.
+TEST_F(ChaChaTest, CarriesOnWhereOpenSslDoes) {
+  const auto init = [](EVP_CIPHER_CTX *ctx) {
+    return EVP_EncryptInit_ex2(ctx, nullptr, nullptr, nullptr, nullptr);
+  };
+  const AeadCase &want = kAeadCases[3];
+  Bytes out, tag;
+  CipherCtxPtr ctx = Start(ours_.get(), 1, FromHex(want.key), iv_, 12);
+  ASSERT_TRUE(ctx);
+  EXPECT_EQ(12, EVP_CIPHER_CTX_get_tag_length(ctx.get()));
+  ASSERT_TRUE(AddAad(ctx.get(), aad_));
+  ASSERT_TRUE(init(ctx.get()));
+  ASSERT_EQ(0, EVP_Cipher(ctx.get(), nullptr, nullptr, 0));
+  ASSERT_TRUE(Stream(ctx.get(), plaintext_, {}, &out));
+  ASSERT_TRUE(init(ctx.get()));
+  ASSERT_TRUE(GetTag(ctx.get(), &tag));
+  EXPECT_EQ(FromHex(want.ciphertext), out);
+  EXPECT_EQ(FromHex(want.tag), tag);
+}
+
+// A record's IV comes from the caller's sequence number, so turning the context
+// round repeats none.
+TEST_F(ChaChaTest, OpensRecordsAfterTurningRound) {
+  TlsRecords seal(theirs_.get(), 1, key_, 0, 0, iv_);
+  Bytes record;
+  ASSERT_TRUE(seal.Run(plaintext_, &record));
+
+  CipherCtxPtr ctx = Start(ours_.get(), 1, key_, iv_);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(
+      EVP_DecryptInit_ex2(ctx.get(), nullptr, nullptr, nullptr, nullptr));
+  unsigned char aad[EVP_AEAD_TLS1_AAD_LEN] = {
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      23,
+      3,
+      3,
+      0,
+      static_cast<unsigned char>(record.size())};
+  ASSERT_GT(
+      EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_AEAD_TLS1_AAD, sizeof(aad), aad),
+      0);
+  int len = 0;
+  ASSERT_TRUE(EVP_DecryptUpdate(ctx.get(), record.data(), &len, record.data(),
+                                static_cast<int>(record.size())));
+  record.resize(len);
+  EXPECT_EQ(plaintext_, record);
+}
+
+// A record's additional data goes into a buffer of exactly this size.
+TEST_F(ChaChaTest, RefusesRecordAadOfAnotherLength) {
+  CipherCtxPtr ctx = Start(ours_.get(), 1, key_, iv_);
+  ASSERT_TRUE(ctx);
+  Bytes aad(EVP_AEAD_TLS1_AAD_LEN + 1, 0);
+  EXPECT_LE(EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_AEAD_TLS1_AAD,
+                                static_cast<int>(aad.size()), aad.data()),
+            0);
+  EXPECT_EQ(1u, ProviderErrors(DrainErrors()).size());
+}
+
 // AWS-LC's service indicator never moves here, so each verdict is the one its
 // EVP_AEAD path would give for the same key and IV.
 TEST_F(AeadTest, ReportsFipsIndicatorByEntryPoint) {
@@ -984,6 +1147,7 @@ TEST_F(AeadTest, ReportsFipsIndicatorByEntryPoint) {
       {"encrypt under a generated IV", "AES-256-GCM", 1, 12, false, 1},
       {"generated IV of another length", "AES-256-GCM", 1, 16, false, 0},
       {"192-bit key", "AES-192-GCM", 1, 12, false, 0},
+      {"not a FIPS algorithm", "ChaCha20-Poly1305", 0, 12, true, 0},
   };
   for (const auto &c : kCases) {
     SCOPED_TRACE(c.name);

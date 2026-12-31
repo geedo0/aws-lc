@@ -135,6 +135,9 @@ AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_128_ccm);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_192_ccm);
 AWSLC_PROV_DECLARE_CIPHER_TABLE(aes_256_ccm);
 
+// frontend/operations/ciphers/chacha20_poly1305.c
+AWSLC_PROV_DECLARE_CIPHER_TABLE(chacha20_poly1305);
+
 #if defined(__cplusplus)
 }  // extern "C"
 #endif

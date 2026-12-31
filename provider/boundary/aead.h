@@ -52,7 +52,8 @@ int awslc_prov_be_aead_iv_generated(const void *ctx);
 // The deterministic IV construction of SP 800-38D section 8.2.1: a fixed field
 // from the caller, then an invocation field that AWS-LC counts up. SIZE_MAX as
 // |len| gives the whole first IV instead, and |in| holds the IV length. CCM
-// takes only a fixed field, because a TLS 1.2 record carries the rest.
+// takes only a fixed field, because a TLS 1.2 record carries the rest, and
+// ChaCha20-Poly1305 only a whole IV, because its records carry none.
 int awslc_prov_be_aead_set_iv_fixed(void *ctx, const unsigned char *in,
                                     size_t len);
 // Loads the next IV of that construction and writes its last |len| bytes, which
@@ -65,8 +66,8 @@ int awslc_prov_be_aead_set_iv_invocation(void *ctx, const unsigned char *in,
 // The tag length: the expected tag's when decrypting, otherwise the one this
 // message will produce.
 size_t awslc_prov_be_aead_tag_length(const void *ctx);
-// A NULL |in| sets the length alone, which only CCM accepts: its tag length is
-// part of the message rather than a choice the reader makes.
+// A NULL |in| sets the length alone, which GCM refuses. For CCM the length is
+// part of the message; for ChaCha20-Poly1305 it is only reported back.
 int awslc_prov_be_aead_set_tag(void *ctx, const unsigned char *in, size_t len);
 int awslc_prov_be_aead_get_tag(void *ctx, unsigned char *out, size_t len);
 

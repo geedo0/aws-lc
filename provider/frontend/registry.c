@@ -114,7 +114,9 @@ static const OSSL_ALGORITHM awslc_prov_digests[] = {
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_192_CCM, AWSLC_PROV_PROPERTIES,          \
                  aes_192_ccm, "AWS-LC AES-192-CCM implementation")             \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_AES_128_CCM, fips_property_definition,       \
-                 aes_128_ccm, "AWS-LC AES-128-CCM implementation")
+                 aes_128_ccm, "AWS-LC AES-128-CCM implementation")             \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_CHACHA20_POLY1305, AWSLC_PROV_PROPERTIES,    \
+                 chacha20_poly1305, "AWS-LC ChaCha20-Poly1305 implementation")
 
 static const OSSL_ALGORITHM awslc_prov_ciphers_fips[] = {
     AWSLC_PROV_CIPHERS(AWSLC_PROV_FIPS_PROPERTIES)

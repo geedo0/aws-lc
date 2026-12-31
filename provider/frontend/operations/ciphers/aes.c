@@ -356,7 +356,7 @@ static int awslc_prov_aes_128_ccm_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_128_ccm);
 }
 
-AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_128_ccm, ccm);
+AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_128_ccm, aead);
 
 // AES-192-CCM
 
@@ -380,7 +380,7 @@ static int awslc_prov_aes_192_ccm_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_192_ccm);
 }
 
-AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_192_ccm, ccm);
+AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_192_ccm, aead);
 
 // AES-256-CCM
 
@@ -404,4 +404,4 @@ static int awslc_prov_aes_256_ccm_get_params(OSSL_PARAM params[]) {
   return awslc_prov_cipher_get_params(params, &awslc_prov_aes_256_ccm);
 }
 
-AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_256_ccm, ccm);
+AWSLC_PROV_AEAD_DISPATCH_TABLE(aes_256_ccm, aead);

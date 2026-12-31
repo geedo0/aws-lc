@@ -47,9 +47,10 @@ static const OSSL_PARAM awslc_prov_gcm_settable_ctx[] = {
     OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_AEAD_TLS1_SET_IV_INV, NULL, 0),
     OSSL_PARAM_END};
 
-// CCM counts no IVs of its own, so it has neither the generator's parameters
-// nor the peer's. OpenSSL's own CCM declares them and then ignores them.
-static const OSSL_PARAM awslc_prov_ccm_gettable_ctx[] = {
+// CCM and ChaCha20-Poly1305 count no IVs of their own, so they have neither the
+// generator's parameters nor the peer's. OpenSSL's own CCM declares them and
+// then ignores them.
+static const OSSL_PARAM awslc_prov_aead_gettable_ctx[] = {
     OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_KEYLEN, NULL),
     OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_IVLEN, NULL),
     OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_AEAD_TAGLEN, NULL),
@@ -60,7 +61,7 @@ static const OSSL_PARAM awslc_prov_ccm_gettable_ctx[] = {
     OSSL_PARAM_int(OSSL_CIPHER_PARAM_FIPS_APPROVED_INDICATOR, NULL),
     OSSL_PARAM_END};
 
-static const OSSL_PARAM awslc_prov_ccm_settable_ctx[] = {
+static const OSSL_PARAM awslc_prov_aead_settable_ctx[] = {
     OSSL_PARAM_size_t(OSSL_CIPHER_PARAM_AEAD_IVLEN, NULL),
     OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_AEAD_TAG, NULL, 0),
     OSSL_PARAM_octet_string(OSSL_CIPHER_PARAM_AEAD_TLS1_AAD, NULL, 0),
@@ -81,18 +82,18 @@ const OSSL_PARAM *awslc_prov_gcm_settable_ctx_params(void *vctx,
   return awslc_prov_gcm_settable_ctx;
 }
 
-const OSSL_PARAM *awslc_prov_ccm_gettable_ctx_params(void *vctx,
-                                                     void *provctx) {
+const OSSL_PARAM *awslc_prov_aead_gettable_ctx_params(void *vctx,
+                                                      void *provctx) {
   (void)vctx;
   (void)provctx;
-  return awslc_prov_ccm_gettable_ctx;
+  return awslc_prov_aead_gettable_ctx;
 }
 
-const OSSL_PARAM *awslc_prov_ccm_settable_ctx_params(void *vctx,
-                                                     void *provctx) {
+const OSSL_PARAM *awslc_prov_aead_settable_ctx_params(void *vctx,
+                                                      void *provctx) {
   (void)vctx;
   (void)provctx;
-  return awslc_prov_ccm_settable_ctx;
+  return awslc_prov_aead_settable_ctx;
 }
 
 void *awslc_prov_aead_newctx(void *provctx, const AWSLC_PROV_CIPHER *cipher) {
@@ -438,8 +439,9 @@ int awslc_prov_aead_final_op(void *vctx, unsigned char *out, size_t *outl,
   return 1;
 }
 
-// EVP_Cipher, which finishes the message when it is given no input. Two NULLs
-// are a CCM text length rather than a final, as they are for OpenSSL's own CCM.
+// EVP_Cipher. Whether no input finishes the message is each OpenSSL cipher's
+// own rule: always for GCM, never for ChaCha20-Poly1305, and for CCM unless it
+// is a text length, which has no output either.
 int awslc_prov_aead_cipher_op(void *vctx, unsigned char *out, size_t *outl,
                               size_t outsize, const unsigned char *in,
                               size_t inl) {
@@ -448,7 +450,8 @@ int awslc_prov_aead_cipher_op(void *vctx, unsigned char *out, size_t *outl,
   if (ctx == NULL) {
     return 0;
   }
-  if (in == NULL && (out != NULL || ctx->cipher->mode != EVP_CIPH_CCM_MODE)) {
+  if (in == NULL && (ctx->cipher->mode == EVP_CIPH_GCM_MODE ||
+                     (ctx->cipher->mode == EVP_CIPH_CCM_MODE && out != NULL))) {
     return awslc_prov_aead_final_op(vctx, out, outl, outsize);
   }
   return awslc_prov_aead_update_op(vctx, out, outl, outsize, in, inl);

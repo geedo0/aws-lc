@@ -49,6 +49,7 @@ add_library(awslc_provider_front OBJECT
   frontend/operations/ciphers/aead.c
   frontend/operations/ciphers/aes.c
   frontend/operations/ciphers/aes_wrap.c
+  frontend/operations/ciphers/chacha20_poly1305.c
   frontend/operations/ciphers/ciphers.c
   frontend/operations/digests/digests.c
   frontend/operations/digests/md5.c
@@ -93,6 +94,7 @@ add_library(awslc_provider_back OBJECT
   backend/operations/ciphers/aead.c
   backend/operations/ciphers/aes.c
   backend/operations/ciphers/aes_wrap.c
+  backend/operations/ciphers/chacha20_poly1305.c
   backend/operations/ciphers/ciphers.c
   backend/operations/digests/digests.c
   backend/operations/digests/md5.c

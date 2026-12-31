@@ -27,15 +27,15 @@ OSSL_FUNC_cipher_cipher_fn awslc_prov_aead_cipher_op;
 OSSL_FUNC_cipher_get_ctx_params_fn awslc_prov_aead_get_ctx_params;
 OSSL_FUNC_cipher_set_ctx_params_fn awslc_prov_aead_set_ctx_params;
 
-// The context parameters each mode honors.
+// The context parameters GCM honors, and those the other AEADs do.
 OSSL_FUNC_cipher_gettable_ctx_params_fn awslc_prov_gcm_gettable_ctx_params;
 OSSL_FUNC_cipher_settable_ctx_params_fn awslc_prov_gcm_settable_ctx_params;
-OSSL_FUNC_cipher_gettable_ctx_params_fn awslc_prov_ccm_gettable_ctx_params;
-OSSL_FUNC_cipher_settable_ctx_params_fn awslc_prov_ccm_settable_ctx_params;
+OSSL_FUNC_cipher_gettable_ctx_params_fn awslc_prov_aead_gettable_ctx_params;
+OSSL_FUNC_cipher_settable_ctx_params_fn awslc_prov_aead_settable_ctx_params;
 
 // Emit the table only after the slot bodies AWSLC_PROV_DECLARE_CIPHER_SLOTS
-// declares are defined. |mode| names the context parameter lists.
-#define AWSLC_PROV_AEAD_DISPATCH_TABLE(algorithm, mode)                     \
+// declares are defined. |params| names the context parameter lists.
+#define AWSLC_PROV_AEAD_DISPATCH_TABLE(algorithm, params)                   \
   const OSSL_DISPATCH awslc_prov_##algorithm##_functions[] = {              \
       {OSSL_FUNC_CIPHER_NEWCTX,                                             \
        (void (*)(void))awslc_prov_##algorithm##_newctx},                    \
@@ -55,11 +55,11 @@ OSSL_FUNC_cipher_settable_ctx_params_fn awslc_prov_ccm_settable_ctx_params;
       {OSSL_FUNC_CIPHER_GET_CTX_PARAMS,                                     \
        (void (*)(void))awslc_prov_aead_get_ctx_params},                     \
       {OSSL_FUNC_CIPHER_GETTABLE_CTX_PARAMS,                                \
-       (void (*)(void))awslc_prov_##mode##_gettable_ctx_params},            \
+       (void (*)(void))awslc_prov_##params##_gettable_ctx_params},          \
       {OSSL_FUNC_CIPHER_SET_CTX_PARAMS,                                     \
        (void (*)(void))awslc_prov_aead_set_ctx_params},                     \
       {OSSL_FUNC_CIPHER_SETTABLE_CTX_PARAMS,                                \
-       (void (*)(void))awslc_prov_##mode##_settable_ctx_params},            \
+       (void (*)(void))awslc_prov_##params##_settable_ctx_params},          \
       OSSL_DISPATCH_END}
 
 #if defined(__cplusplus)

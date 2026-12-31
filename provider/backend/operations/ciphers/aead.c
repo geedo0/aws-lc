@@ -6,6 +6,7 @@
 #include <openssl/cipher.h>
 #include <openssl/err.h>
 #include <openssl/mem.h>
+#include <openssl/nid.h>
 #include <openssl/rand.h>
 
 #include <limits.h>
@@ -16,11 +17,12 @@
 
 // The shortest IV worth generating at random, SP 800-38D section 8.2.2.
 #define AWSLC_PROV_AEAD_MIN_RANDOM_IV 12
-#define AWSLC_PROV_AEAD_GCM_TAG_LEN 16
+// The longest tag of every cipher here, and the one outside CCM.
+#define AWSLC_PROV_AEAD_TAG_LEN 16
 // OpenSSL's CCM tag length until a caller sets another. AWS-LC's is 14.
 #define AWSLC_PROV_AEAD_CCM_TAG_LEN 12
-// A TLS 1.2 record's IV: a fixed field from the key block, then the field the
-// record carries ahead of its ciphertext.
+// A TLS 1.2 AES record's IV: a fixed field from the key block, then the field
+// the record carries ahead of its ciphertext.
 #define AWSLC_PROV_AEAD_TLS_FIXED_IV_LEN 4
 #define AWSLC_PROV_AEAD_TLS_EXPLICIT_IV_LEN 8
 
@@ -32,7 +34,9 @@ typedef enum {
   AWSLC_PROV_IV_SPENT,
 } AWSLC_PROV_IV_STATE;
 
-// Where AWS-LC's IV generator got the invocation field it counts up.
+// Where AWS-LC's IV generator got the invocation field it counts up. For the
+// ciphers it does not count for, CALLER lets TLS 1.2 records derive their IVs
+// from |iv|.
 typedef enum {
   AWSLC_PROV_IV_GENERATOR_NONE = 0,
   AWSLC_PROV_IV_GENERATOR_CALLER,
@@ -66,9 +70,17 @@ typedef struct {
   size_t tls_aad_pad;
 } AWSLC_PROV_AEAD_STATE;
 
-// CCM differs from the other AEADs in enough places to ask about by name.
+// The third family, ChaCha20-Poly1305, has no mode, so it is neither of these.
+static int awslc_prov_aead_is_gcm(const AWSLC_PROV_AEAD_STATE *state) {
+  return EVP_CIPHER_CTX_mode(&state->evp) == EVP_CIPH_GCM_MODE;
+}
+
 static int awslc_prov_aead_is_ccm(const AWSLC_PROV_AEAD_STATE *state) {
   return EVP_CIPHER_CTX_mode(&state->evp) == EVP_CIPH_CCM_MODE;
+}
+
+static int awslc_prov_aead_is_chacha(const AWSLC_PROV_AEAD_STATE *state) {
+  return EVP_CIPHER_CTX_nid(&state->evp) == NID_chacha20_poly1305;
 }
 
 void *awslc_prov_be_aead_new(const void *cipher) {
@@ -84,7 +96,7 @@ void *awslc_prov_be_aead_new(const void *cipher) {
     return NULL;
   }
   EVP_CIPHER_CTX_init(&state->evp);
-  state->tag_len = AWSLC_PROV_AEAD_GCM_TAG_LEN;
+  state->tag_len = AWSLC_PROV_AEAD_TAG_LEN;
   if (!EVP_CipherInit_ex(&state->evp, evp_cipher, NULL, NULL, NULL, 1)) {
     awslc_prov_be_aead_free(state);
     return NULL;
@@ -156,6 +168,12 @@ int awslc_prov_be_aead_init(void *ctx, const unsigned char *key, size_t key_len,
     return 0;
   }
   turning = (encrypt != 0) != awslc_prov_be_aead_encrypting(state);
+  // AWS-LC's ChaCha20-Poly1305 would drop the message under way, or its tag.
+  // For the others such an init clears a failed update and nothing else.
+  if (awslc_prov_aead_is_chacha(state) && key == NULL && iv == NULL &&
+      !turning) {
+    return 1;
+  }
   if (iv != NULL) {
     memmove(state->iv, iv, iv_len);
     state->iv_state = AWSLC_PROV_IV_LOADED;
@@ -166,9 +184,14 @@ int awslc_prov_be_aead_init(void *ctx, const unsigned char *key, size_t key_len,
              state->iv_state == AWSLC_PROV_IV_IN_USE) {
     state->iv_state = AWSLC_PROV_IV_SPENT;
   }
-  // The two directions of one key must not count through the same IVs.
-  if (iv != NULL || turning) {
+  // The two directions of one key must not count through the same IVs. Only GCM
+  // counts; the records of the others follow the caller's sequence number.
+  if (iv != NULL || (turning && awslc_prov_aead_is_gcm(state))) {
     state->generator = AWSLC_PROV_IV_GENERATOR_NONE;
+  }
+  // libssl gives a ChaCha20-Poly1305 record cipher its fixed IV here.
+  if (iv != NULL && awslc_prov_aead_is_chacha(state)) {
+    state->generator = AWSLC_PROV_IV_GENERATOR_CALLER;
   }
   if (key != NULL || iv != NULL || turning) {
     state->tls_aad_set = 0;
@@ -242,6 +265,15 @@ int awslc_prov_be_aead_set_iv_fixed(void *ctx, const unsigned char *in,
 
   if (state == NULL || in == NULL || (!whole && len > INT_MAX)) {
     return 0;
+  }
+  // A ChaCha20-Poly1305 record has no IV field, so its fixed IV is a whole one.
+  if (awslc_prov_aead_is_chacha(state)) {
+    if (len != state->iv_len) {
+      OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_INVALID_NONCE_SIZE);
+      return 0;
+    }
+    return awslc_prov_be_aead_init(state, NULL, 0, in, len,
+                                   awslc_prov_be_aead_encrypting(state));
   }
   // A CCM record's own IV field is its sequence number, so AWS-LC has nothing
   // to count here and offers no control for it.
@@ -327,20 +359,32 @@ size_t awslc_prov_be_aead_tag_length(const void *ctx) {
   if (state == NULL) {
     return 0;
   }
-  // A CCM tag is as long as the message says, in either direction.
-  if (awslc_prov_aead_is_ccm(state) || !awslc_prov_be_aead_encrypting(state)) {
-    return state->tag_len;
+  // Only GCM has no length to set ahead of an encryption.
+  if (awslc_prov_aead_is_gcm(state) && awslc_prov_be_aead_encrypting(state)) {
+    return AWSLC_PROV_AEAD_TAG_LEN;
   }
-  return AWSLC_PROV_AEAD_GCM_TAG_LEN;
+  return state->tag_len;
 }
 
 int awslc_prov_be_aead_set_tag(void *ctx, const unsigned char *in, size_t len) {
   AWSLC_PROV_AEAD_STATE *state = (AWSLC_PROV_AEAD_STATE *)ctx;
 
-  // Only AWS-LC's CCM reads the length without the tag; the others would copy
-  // from the NULL.
-  if (state == NULL || len > INT_MAX ||
-      (in == NULL && !awslc_prov_aead_is_ccm(state)) ||
+  if (state == NULL || len > INT_MAX) {
+    return 0;
+  }
+  // OpenSSL takes a length alone ahead of a ChaCha20-Poly1305 encryption, only
+  // to report it back. AWS-LC takes no tag at all there.
+  if (in == NULL && awslc_prov_aead_is_chacha(state) &&
+      awslc_prov_be_aead_encrypting(state)) {
+    if (len == 0 || len > AWSLC_PROV_AEAD_TAG_LEN) {
+      OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_UNSUPPORTED_TAG_SIZE);
+      return 0;
+    }
+    state->tag_len = len;
+    return 1;
+  }
+  // AWS-LC's GCM would copy from the NULL.
+  if ((in == NULL && awslc_prov_aead_is_gcm(state)) ||
       !EVP_CIPHER_CTX_ctrl(&state->evp, EVP_CTRL_AEAD_SET_TAG, (int)len,
                            (void *)in)) {
     return 0;
@@ -356,24 +400,37 @@ int awslc_prov_be_aead_get_tag(void *ctx, unsigned char *out, size_t len) {
          EVP_CIPHER_CTX_ctrl(&state->evp, EVP_CTRL_AEAD_GET_TAG, (int)len, out);
 }
 
+// The IV field a TLS 1.2 record carries. RFC 7905 has none.
+static size_t awslc_prov_aead_tls_explicit_len(
+    const AWSLC_PROV_AEAD_STATE *state) {
+  return awslc_prov_aead_is_chacha(state) ? 0
+                                          : AWSLC_PROV_AEAD_TLS_EXPLICIT_IV_LEN;
+}
+
 int awslc_prov_be_aead_set_tls_aad(void *ctx, const unsigned char *in,
                                    size_t len) {
   AWSLC_PROV_AEAD_STATE *state = (AWSLC_PROV_AEAD_STATE *)ctx;
   uint8_t *length_field = NULL;
-  size_t overhead = AWSLC_PROV_AEAD_TLS_EXPLICIT_IV_LEN;
+  size_t tag_len = AWSLC_PROV_AEAD_TAG_LEN;
+  size_t overhead = 0;
   size_t payload = 0;
 
   if (state == NULL || in == NULL) {
     return 0;
   }
+  // Not the length of whatever tag was last set, which only CCM shortens.
+  if (awslc_prov_aead_is_ccm(state)) {
+    tag_len = state->tag_len;
+  }
   state->tls_aad_set = 0;
+  overhead = awslc_prov_aead_tls_explicit_len(state);
   if (!awslc_prov_be_aead_encrypting(state)) {
-    overhead += awslc_prov_be_aead_tag_length(state);
+    overhead += tag_len;
   }
   if (len == sizeof(state->tls_aad)) {
     payload = (size_t)in[len - 2] << 8 | in[len - 1];
   }
-  if (payload < overhead) {
+  if (len != sizeof(state->tls_aad) || payload < overhead) {
     OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_INVALID_AD_SIZE);
     return 0;
   }
@@ -383,7 +440,7 @@ int awslc_prov_be_aead_set_tls_aad(void *ctx, const unsigned char *in,
   length_field[0] = (uint8_t)(payload >> 8);
   length_field[1] = (uint8_t)payload;
   state->tls_payload_len = payload;
-  state->tls_aad_pad = awslc_prov_be_aead_tag_length(state);
+  state->tls_aad_pad = tag_len;
   state->tls_aad_set = 1;
   return 1;
 }
@@ -410,15 +467,19 @@ static int awslc_prov_aead_start(AWSLC_PROV_AEAD_STATE *state) {
         return 0;
       }
       state->iv_state = AWSLC_PROV_IV_IN_USE;
+      // The first TLS 1.2 record would derive this very IV.
+      if (awslc_prov_aead_is_chacha(state)) {
+        state->generator = AWSLC_PROV_IV_GENERATOR_NONE;
+      }
       return 1;
     }
-    // CCM never makes up an IV: a record brings its own, and OpenSSL documents
-    // generating one only for GCM.
-    if (unset && !awslc_prov_aead_is_ccm(state) &&
+    // Only GCM makes up an IV: OpenSSL documents it for no other cipher, and
+    // the records of the others derive their own.
+    if (unset && awslc_prov_aead_is_gcm(state) &&
         state->generator != AWSLC_PROV_IV_GENERATOR_NONE) {
       return awslc_prov_be_aead_next_iv(state, NULL, 0);
     }
-    if (unset && !awslc_prov_aead_is_ccm(state) &&
+    if (unset && awslc_prov_aead_is_gcm(state) &&
         awslc_prov_be_aead_encrypting(state) &&
         state->iv_len >= AWSLC_PROV_AEAD_MIN_RANDOM_IV) {
       if (!RAND_bytes(state->iv, state->iv_len) ||
@@ -542,45 +603,62 @@ static int awslc_prov_aead_finish(AWSLC_PROV_AEAD_STATE *state) {
   return 0;
 }
 
-// One TLS 1.2 record, RFC 5288: explicit IV, payload, and tag.
+// Loads the IV of a TLS 1.2 record, writing or reading the field that carries
+// part of it.
+static int awslc_prov_aead_load_record_iv(AWSLC_PROV_AEAD_STATE *state,
+                                          uint8_t *out, const uint8_t *in) {
+  const size_t explicit_len = awslc_prov_aead_tls_explicit_len(state);
+  const int encrypting = awslc_prov_be_aead_encrypting(state);
+  uint8_t iv[EVP_MAX_IV_LENGTH];
+
+  // For GCM the field is a counter AWS-LC keeps.
+  if (awslc_prov_aead_is_gcm(state)) {
+    return encrypting
+               ? awslc_prov_be_aead_next_iv(state, out, explicit_len)
+               : awslc_prov_be_aead_set_iv_invocation(state, in, explicit_len);
+  }
+  if (state->generator == AWSLC_PROV_IV_GENERATOR_NONE ||
+      state->iv_len != AWSLC_PROV_AEAD_TLS_FIXED_IV_LEN +
+                           AWSLC_PROV_AEAD_TLS_EXPLICIT_IV_LEN) {
+    OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_INVALID_NONCE_SIZE);
+    return 0;
+  }
+  // The other two derive it from the sequence number, which opens the
+  // additional data. RFC 7905 folds that into the end of the fixed IV, which
+  // stays as it is for the next record.
+  if (awslc_prov_aead_is_chacha(state)) {
+    memcpy(iv, state->iv, state->iv_len);
+    for (size_t i = 0; i < AWSLC_PROV_AEAD_TLS_EXPLICIT_IV_LEN; i++) {
+      iv[AWSLC_PROV_AEAD_TLS_FIXED_IV_LEN + i] ^= state->tls_aad[i];
+    }
+    return EVP_CipherInit_ex(&state->evp, NULL, NULL, NULL, iv, -1);
+  }
+  memcpy(state->iv + AWSLC_PROV_AEAD_TLS_FIXED_IV_LEN,
+         encrypting ? state->tls_aad : in, explicit_len);
+  state->iv_state = AWSLC_PROV_IV_LOADED;
+  if (encrypting) {
+    memcpy(out, state->tls_aad, explicit_len);
+  }
+  return awslc_prov_aead_start(state) &&
+         awslc_prov_aead_declare_text(state, state->tls_payload_len);
+}
+
+// One TLS 1.2 record: the explicit IV, if it has one, the payload, and the tag.
 static int awslc_prov_aead_tls_record(AWSLC_PROV_AEAD_STATE *state,
                                       uint8_t *out, size_t *out_len,
                                       const uint8_t *in, size_t in_len) {
-  const size_t explicit_len = AWSLC_PROV_AEAD_TLS_EXPLICIT_IV_LEN;
+  const size_t explicit_len = awslc_prov_aead_tls_explicit_len(state);
   const size_t payload_len = state->tls_payload_len;
   const size_t tag_len = state->tls_aad_pad;
   const size_t tag_at = explicit_len + payload_len;
   const int encrypting = awslc_prov_be_aead_encrypting(state);
-  const int ccm = awslc_prov_aead_is_ccm(state);
 
   state->tls_aad_set = 0;
   if (in == NULL || out == NULL || in_len != tag_at + tag_len) {
     OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_UNSUPPORTED_INPUT_SIZE);
     return 0;
   }
-  // The record's own IV field: for GCM a counter AWS-LC keeps, for CCM the
-  // sequence number that opens the additional data.
-  if (ccm) {
-    if (state->generator == AWSLC_PROV_IV_GENERATOR_NONE ||
-        state->iv_len != AWSLC_PROV_AEAD_TLS_FIXED_IV_LEN + explicit_len) {
-      OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_INVALID_NONCE_SIZE);
-      return 0;
-    }
-    memcpy(state->iv + AWSLC_PROV_AEAD_TLS_FIXED_IV_LEN,
-           encrypting ? state->tls_aad : in, explicit_len);
-    state->iv_state = AWSLC_PROV_IV_LOADED;
-    if (encrypting) {
-      memcpy(out, state->tls_aad, explicit_len);
-    }
-    if (!awslc_prov_aead_start(state) ||
-        !awslc_prov_aead_declare_text(state, payload_len)) {
-      return 0;
-    }
-  } else if (encrypting) {
-    if (!awslc_prov_be_aead_next_iv(state, out, explicit_len)) {
-      return 0;
-    }
-  } else if (!awslc_prov_be_aead_set_iv_invocation(state, in, explicit_len)) {
+  if (!awslc_prov_aead_load_record_iv(state, out, in)) {
     return 0;
   }
   if ((!encrypting &&
@@ -589,7 +667,7 @@ static int awslc_prov_aead_tls_record(AWSLC_PROV_AEAD_STATE *state,
                            sizeof(state->tls_aad)) ||
       !awslc_prov_aead_run(state, out + explicit_len, in + explicit_len,
                            payload_len) ||
-      (!ccm && !awslc_prov_aead_finish(state)) ||
+      (!awslc_prov_aead_is_ccm(state) && !awslc_prov_aead_finish(state)) ||
       (encrypting &&
        !awslc_prov_be_aead_get_tag(state, out + tag_at, tag_len))) {
     OPENSSL_cleanse(out, in_len);
@@ -676,7 +754,8 @@ int awslc_prov_be_aead_approved(const void *ctx) {
   const AWSLC_PROV_AEAD_STATE *state = (const AWSLC_PROV_AEAD_STATE *)ctx;
   unsigned key_len = 0;
 
-  if (state == NULL) {
+  // ChaCha20-Poly1305 is not a FIPS algorithm.
+  if (state == NULL || awslc_prov_aead_is_chacha(state)) {
     return 0;
   }
   key_len = EVP_CIPHER_CTX_key_length(&state->evp);
