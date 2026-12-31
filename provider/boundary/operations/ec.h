@@ -152,6 +152,18 @@ int awslc_prov_be_ecdsa_verify(void *sig, const unsigned char *in,
                                size_t in_len, const unsigned char *tbs,
                                size_t tbs_len);
 
+// ECDH with |ec| as the own key, holding its own reference to it.
+void *awslc_prov_be_ecdh_new(void *ec);
+void *awslc_prov_be_ecdh_dup(void *ecdh);
+void awslc_prov_be_ecdh_free(void *ecdh);
+
+// AWS-LC refuses a peer on another curve, and |ecdh| keeps any peer it had.
+int awslc_prov_be_ecdh_set_peer(void *ecdh, void *ec);
+
+// The shared secret, truncated to |*out_len| when it is shorter. A NULL |out|
+// sets |*out_len| to the whole length.
+int awslc_prov_be_ecdh_derive(void *ecdh, unsigned char *out, size_t *out_len);
+
 #if defined(__cplusplus)
 }  // extern "C"
 #endif

@@ -46,6 +46,7 @@ $ openssl list -digest-algorithms -provider awslc
 
 | Family | Variants |
 |---|---|
+| EC | `ECDH` |
 | X25519 | `X25519` |
 
 ## Key Managements (`OSSL_OP_KEYMGMT`)
