@@ -855,7 +855,6 @@ static void *awslc_prov_rsa_gen(void *genctx, OSSL_CALLBACK *callback,
   key->restrictions = gctx->restrictions;
 
   awslc_prov_call_begin(&call, gctx->provctx);
-  // |callback| runs inside this bracket, so it must not re-enter the provider.
   key->rsa = awslc_prov_rsa_generate(
       gctx->bits, awslc_prov_rsa_key_restrictions(key),
       callback == NULL ? NULL : awslc_prov_rsa_gen_progress, &cb);

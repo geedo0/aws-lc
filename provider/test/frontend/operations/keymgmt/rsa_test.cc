@@ -1077,6 +1077,49 @@ TEST_F(RsaKeymgmtTest, ForwardsKeygenProgressCallback) {
   }
 }
 
+struct DigestCalls {
+  EVP_MD *approved;
+  EVP_MD *unapproved;
+  // The indicator each digest reported in every callback.
+  std::set<int> approved_indicators;
+  std::set<int> unapproved_indicators;
+};
+
+int DigestInProgress(EVP_PKEY_CTX *ctx) {
+  DigestCalls *calls =
+      static_cast<DigestCalls *>(EVP_PKEY_CTX_get_app_data(ctx));
+  const auto indicator = [](EVP_MD *md) {
+    MdCtxPtr md_ctx(EVP_MD_CTX_new());
+    unsigned char out[EVP_MAX_MD_SIZE];
+    return md_ctx && EVP_DigestInit_ex2(md_ctx.get(), md, nullptr) &&
+                   EVP_DigestFinal_ex(md_ctx.get(), out, nullptr)
+               ? FipsIndicator(md_ctx.get())
+               : -1;
+  };
+  calls->approved_indicators.insert(indicator(calls->approved));
+  calls->unapproved_indicators.insert(indicator(calls->unapproved));
+  return 1;
+}
+
+// AWS-LC locks its indicator for the whole generation, except in the callback.
+TEST_F(RsaKeymgmtTest, KeygenProgressCallbackMayUseTheProvider) {
+  MdPtr sha256(EVP_MD_fetch(libctx(), "SHA2-256", kRequireAwslc));
+  MdPtr md5(EVP_MD_fetch(libctx(), "MD5", kRequireAwslc));
+  ASSERT_TRUE(sha256);
+  ASSERT_TRUE(md5);
+  DigestCalls calls{sha256.get(), md5.get(), {}, {}};
+  PkeyCtxPtr ctx = KeygenCtx(kRequireAwslc, 2048);
+  ASSERT_TRUE(ctx);
+  EVP_PKEY_CTX_set_app_data(ctx.get(), &calls);
+  EVP_PKEY_CTX_set_cb(ctx.get(), DigestInProgress);
+  EVP_PKEY *key = nullptr;
+  ASSERT_GT(EVP_PKEY_generate(ctx.get(), &key), 0);
+  EVP_PKEY_free(key);
+  EXPECT_EQ(std::set<int>{kFipsBuild}, calls.approved_indicators);
+  EXPECT_EQ(std::set<int>{0}, calls.unapproved_indicators);
+  EXPECT_EQ(kFipsBuild, FipsIndicator(ctx.get()));
+}
+
 // The slots called the way libcrypto calls them, for selections no public EVP
 // path passes.
 class RsaKeymgmtSlotsTest : public RsaKeymgmtTest {
