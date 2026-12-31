@@ -239,8 +239,18 @@ static int awslc_prov_aes_wrap_update(void *vctx, unsigned char *out,
                            ctx->wrap->name);
     return 0;
   }
-  // A NULL |out| asks for the size, as CMS does before allocating.
+  // A NULL |out| asks for the size, as CMS does before allocating. AWS-LC never
+  // sees that call, so the lengths it refuses are refused here.
   if (out == NULL) {
+    const size_t blocks = ctx->encrypting || ctx->wrap->padded ? 2 : 3;
+
+    if (!(ctx->encrypting && ctx->wrap->padded) &&
+        (inl % AWSLC_PROV_AES_WRAP_BLOCK_LEN != 0 ||
+         inl / AWSLC_PROV_AES_WRAP_BLOCK_LEN < blocks)) {
+      AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                             ctx->wrap->name);
+      return 0;
+    }
     *outl = required;
     return 1;
   }

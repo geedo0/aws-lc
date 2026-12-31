@@ -185,6 +185,38 @@ INSTANTIATE_TEST_SUITE_P(Aes, AesWrapVariantTest,
                                          "AES-256-WRAP-PAD"),
                          CaseName);
 
+// A size query never reaches AWS-LC, and must not promise output for a length
+// that the call after it refuses.
+TEST_F(AesWrapTest, SizeQueryRefusesWhatAwslcRefuses) {
+  const struct {
+    const char *name;
+    int encrypt;
+    int len;
+    bool accepted;
+  } kCases[] = {
+      {"AES-128-WRAP", 1, 8, false},     {"AES-128-WRAP", 1, 16, true},
+      {"AES-128-WRAP", 1, 20, false},    {"AES-128-WRAP", 0, 16, false},
+      {"AES-128-WRAP", 0, 24, true},     {"AES-128-WRAP-PAD", 1, 1, true},
+      {"AES-128-WRAP-PAD", 0, 8, false}, {"AES-128-WRAP-PAD", 0, 16, true},
+      {"AES-128-WRAP-PAD", 0, 20, false}};
+  for (const auto &c : kCases) {
+    SCOPED_TRACE(std::string(c.name) + (c.encrypt ? " wraps " : " unwraps ") +
+                 std::to_string(c.len));
+    ASSERT_NO_FATAL_FAILURE(Fetch(c.name));
+    CipherCtxPtr ctx = Init(ours_.get(), c.encrypt);
+    ASSERT_TRUE(ctx);
+    const Bytes in(c.len, 0x5c);
+    Bytes out(c.len + 16);
+    int len = 0;
+    EXPECT_EQ(c.accepted,
+              EVP_CipherUpdate(ctx.get(), nullptr, &len, in.data(), c.len));
+    // What is unwrapped here was never wrapped, so AWS-LC refuses that anyway.
+    EXPECT_EQ(c.accepted && c.encrypt,
+              EVP_CipherUpdate(ctx.get(), out.data(), &len, in.data(), c.len));
+  }
+  ERR_clear_error();
+}
+
 // A caller's IV reaches AWS-LC, survives a key set after it and a copy, and
 // reads back.
 TEST_F(AesWrapTest, HonorsCustomIv) {
