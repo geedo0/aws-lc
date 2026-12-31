@@ -74,12 +74,10 @@ void *awslc_prov_cipher_newctx(void *provctx, const AWSLC_PROV_CIPHER *cipher) {
   ctx = awslc_prov_zalloc(sizeof(*ctx));
   if (ctx != NULL) {
     ctx->state = awslc_prov_be_cipher_new(cipher->evp_cipher());
-    if (ctx->state == NULL) {
-      awslc_prov_clear_free(ctx, sizeof(*ctx));
-      ctx = NULL;
-    }
   }
-  if (!AWSLC_PROV_CALL_END(&call, ctx != NULL, cipher->name)) {
+  if (!AWSLC_PROV_CALL_END(&call, ctx != NULL && ctx->state != NULL,
+                           cipher->name)) {
+    awslc_prov_cipher_freectx(ctx);
     return NULL;
   }
   ctx->provctx = (AWSLC_PROV_CTX *)provctx;
