@@ -411,7 +411,7 @@ static int awslc_prov_mlkem_set_params(void *keydata,
                                        const OSSL_PARAM params[]) {
   AWSLC_PROV_MLKEM_KEY *key = (AWSLC_PROV_MLKEM_KEY *)keydata;
   const OSSL_PARAM *p = NULL;
-  const void *pub = NULL;
+  const unsigned char *pub = NULL;
   size_t pub_len = 0;
   AWSLC_PROV_CALL call;
 
@@ -422,9 +422,9 @@ static int awslc_prov_mlkem_set_params(void *keydata,
   if (p == NULL) {
     return 1;
   }
-  if (!OSSL_PARAM_get_octet_string_ptr(p, &pub, &pub_len)) {
-    AWSLC_PROV_ERROR_RAISE(key->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY);
+  if (!awslc_prov_param_get_octets(key->provctx, params,
+                                   OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, &pub,
+                                   &pub_len)) {
     return 0;
   }
   if (key->pkey != NULL) {
@@ -433,8 +433,7 @@ static int awslc_prov_mlkem_set_params(void *keydata,
     return 0;
   }
   awslc_prov_call_begin(&call, key->provctx);
-  key->pkey = awslc_prov_be_mlkem_new_public(
-      key->variant, (const unsigned char *)pub, pub_len);
+  key->pkey = awslc_prov_be_mlkem_new_public(key->variant, pub, pub_len);
   return AWSLC_PROV_CALL_END(&call, key->pkey != NULL,
                              awslc_prov_mlkem_key_name(key));
 }
@@ -490,7 +489,7 @@ static int awslc_prov_mlkem_gen_set_params(void *genctx,
                                            const OSSL_PARAM params[]) {
   AWSLC_PROV_MLKEM_GEN_CTX *gctx = (AWSLC_PROV_MLKEM_GEN_CTX *)genctx;
   const OSSL_PARAM *p = NULL;
-  const void *seed = NULL;
+  const unsigned char *seed = NULL;
   size_t seed_len = 0;
 
   if (gctx == NULL) {
@@ -501,8 +500,12 @@ static int awslc_prov_mlkem_gen_set_params(void *genctx,
     return 1;
   }
   awslc_prov_mlkem_gen_clear_seed(gctx);
-  if (!OSSL_PARAM_get_octet_string_ptr(p, &seed, &seed_len) ||
-      seed_len != sizeof(gctx->seed)) {
+  if (!awslc_prov_param_get_octets(gctx->provctx, params,
+                                   OSSL_PKEY_PARAM_ML_KEM_SEED, &seed,
+                                   &seed_len)) {
+    return 0;
+  }
+  if (seed_len != sizeof(gctx->seed)) {
     AWSLC_PROV_ERROR_RAISE(gctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            OSSL_PKEY_PARAM_ML_KEM_SEED);
     return 0;

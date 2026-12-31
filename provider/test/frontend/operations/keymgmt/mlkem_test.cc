@@ -53,6 +53,17 @@ class MlKemKeymgmtTest : public MlKemTest {
     return PkeyPtr(pkey);
   }
 
+  // An empty key from the group's parameters, as libssl's TLS server makes.
+  PkeyPtr ParamGen() {
+    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), kMlKem, kRequireAwslc));
+    EVP_PKEY *pkey = nullptr;
+    if (!ctx || EVP_PKEY_paramgen_init(ctx.get()) <= 0 ||
+        EVP_PKEY_paramgen(ctx.get(), &pkey) <= 0) {
+      return nullptr;
+    }
+    return PkeyPtr(pkey);
+  }
+
   static std::set<std::string> ExportedNames(const EVP_PKEY *pkey,
                                              int selection) {
     OSSL_PARAM *params = nullptr;
@@ -376,24 +387,54 @@ TEST_F(MlKemKeymgmtTest, SeededKeygenMatchesDefaultAndIsUnapproved) {
   EXPECT_EQ(kFipsBuild, unapproved.count());
 }
 
-// FIPS 203 fixes the seed at 64 bytes, so another length is refused when it is
-// set, not when the key is generated.
-TEST_F(MlKemKeymgmtTest, RefusesSeedOfWrongLength) {
+// FIPS 203 fixes the seed at 64 bytes, so a missing seed or another length is
+// refused when it is set, not when the key is generated.
+TEST_F(MlKemKeymgmtTest, RefusesMissingSeedAndWrongLength) {
   PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), kMlKem, kRequireAwslc));
   ASSERT_TRUE(ctx);
   ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
-  for (size_t len : {size_t{0}, size_t{63}, size_t{65}}) {
-    SCOPED_TRACE(len);
-    Bytes seed(len, 0x5a);
-    OSSL_PARAM params[] = {
-        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED,
-                                          seed.data(), seed.size()),
-        OSSL_PARAM_construct_end()};
+  Bytes bytes(65, 0x5a);
+  void *pointer = bytes.data();
+  const OSSL_PARAM kSeeds[] = {
+      // A pointer-typed param is refused too: OpenSSL's own getter reads the
+      // pointer it holds without checking for NULL.
+      OSSL_PARAM_construct_octet_ptr(OSSL_PKEY_PARAM_ML_KEM_SEED, nullptr, 64),
+      OSSL_PARAM_construct_octet_ptr(OSSL_PKEY_PARAM_ML_KEM_SEED, &pointer, 64),
+      OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED, nullptr,
+                                        64),
+      OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED,
+                                        bytes.data(), 0),
+      OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED,
+                                        bytes.data(), 63),
+      OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED,
+                                        bytes.data(), 65)};
+  for (const auto &seed : kSeeds) {
+    SCOPED_TRACE(seed.data_size);
+    SCOPED_TRACE(seed.data_type);
+    OSSL_PARAM params[] = {seed, OSSL_PARAM_construct_end()};
     ERR_clear_error();
     EXPECT_FALSE(EVP_PKEY_CTX_set_params(ctx.get(), params));
     const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
     ASSERT_EQ(1u, ours.size());
     EXPECT_EQ(OSSL_PKEY_PARAM_ML_KEM_SEED, ours[0].data);
+  }
+}
+
+TEST_F(MlKemKeymgmtTest, RefusesEncodedPublicKeyWithoutData) {
+  PkeyPtr key = ParamGen();
+  ASSERT_TRUE(key);
+  for (const OSSL_PARAM &pub :
+       {OSSL_PARAM_construct_octet_ptr(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY,
+                                       nullptr, 1184),
+        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY,
+                                          nullptr, 1184)}) {
+    SCOPED_TRACE(pub.data_type);
+    OSSL_PARAM params[] = {pub, OSSL_PARAM_construct_end()};
+    ERR_clear_error();
+    EXPECT_FALSE(EVP_PKEY_set_params(key.get(), params));
+    const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+    ASSERT_EQ(1u, ours.size());
+    EXPECT_EQ(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, ours[0].data);
   }
 }
 
