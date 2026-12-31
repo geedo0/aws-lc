@@ -13,6 +13,7 @@
 #include "boundary.h"
 #include "boundary/ciphers.h"
 #include "frontend/operations/ciphers/ciphers.h"
+#include "frontend/param_names.h"
 #include "frontend/provider.h"
 #include "frontend/utils.h"
 
@@ -43,6 +44,7 @@ static const OSSL_PARAM awslc_prov_cipher_gettable[] = {
     OSSL_PARAM_int(OSSL_CIPHER_PARAM_CTS, NULL),
     OSSL_PARAM_int(OSSL_CIPHER_PARAM_TLS1_MULTIBLOCK, NULL),
     OSSL_PARAM_int(OSSL_CIPHER_PARAM_HAS_RAND_KEY, NULL),
+    OSSL_PARAM_int(OSSL_CIPHER_PARAM_ENCRYPT_THEN_MAC, NULL),
     OSSL_PARAM_END};
 
 static const OSSL_PARAM awslc_prov_cipher_gettable_ctx[] = {
@@ -146,7 +148,9 @@ int awslc_prov_cipher_report_params(OSSL_PARAM params[], unsigned int mode,
          awslc_prov_param_set_int(NULL, params,
                                   OSSL_CIPHER_PARAM_TLS1_MULTIBLOCK, 0) &&
          awslc_prov_param_set_int(NULL, params, OSSL_CIPHER_PARAM_HAS_RAND_KEY,
-                                  0);
+                                  0) &&
+         awslc_prov_param_set_int(NULL, params,
+                                  OSSL_CIPHER_PARAM_ENCRYPT_THEN_MAC, 0);
 }
 
 const OSSL_PARAM *awslc_prov_cipher_gettable_params(void *provctx) {

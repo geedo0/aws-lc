@@ -234,6 +234,7 @@ TEST_F(EcxKeymgmtTest, ReportsParamsLikeDefault) {
     EXPECT_EQ(EVP_PKEY_get_security_bits(theirs.get()),
               EVP_PKEY_get_security_bits(ours.get()));
     EXPECT_EQ(EVP_PKEY_get_size(theirs.get()), EVP_PKEY_get_size(ours.get()));
+    EXPECT_EQ(0, SecurityCategory(ours.get()));
     for (const char *param : {OSSL_PKEY_PARAM_PRIV_KEY, OSSL_PKEY_PARAM_PUB_KEY,
                               OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY}) {
       SCOPED_TRACE(param);
@@ -272,8 +273,10 @@ TEST_F(EcxKeymgmtTest, DeclaresParams) {
     PkeyPtr theirs = Generate(kRequireDefault, nullptr, expect.type);
     ASSERT_TRUE(ours);
     ASSERT_TRUE(theirs);
-    EXPECT_EQ(Names(EVP_PKEY_gettable_params(theirs.get())),
-              Names(EVP_PKEY_gettable_params(ours.get())));
+    std::set<std::string> gettable =
+        Names(EVP_PKEY_gettable_params(theirs.get()));
+    gettable.insert(kSecurityCategory);
+    EXPECT_EQ(gettable, Names(EVP_PKEY_gettable_params(ours.get())));
     EXPECT_EQ(expect.settable, Names(EVP_PKEY_settable_params(ours.get())));
 
     PkeyCtxPtr ctx(

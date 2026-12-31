@@ -10,6 +10,7 @@
 #include "boundary.h"
 #include "boundary/evp_pkey.h"
 #include "frontend/evp_pkey.h"
+#include "frontend/param_names.h"
 #include "frontend/provider.h"
 #include "frontend/utils.h"
 
@@ -263,6 +264,9 @@ static int awslc_prov_pkey_get_params(const AWSLC_PROV_PKEY *key,
       !awslc_prov_param_set_int(key->provctx, params,
                                 OSSL_PKEY_PARAM_SECURITY_BITS,
                                 info->security_bits) ||
+      !awslc_prov_param_set_int(key->provctx, params,
+                                OSSL_PKEY_PARAM_SECURITY_CATEGORY,
+                                info->security_category) ||
       !awslc_prov_param_set_int(key->provctx, params, OSSL_PKEY_PARAM_MAX_SIZE,
                                 info->max_size)) {
     return 0;

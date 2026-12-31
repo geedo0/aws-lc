@@ -12,6 +12,7 @@
 #include "boundary/evp_pkey.h"
 #include "frontend/evp_pkey.h"
 #include "frontend/operations/mlkem.h"
+#include "frontend/param_names.h"
 #include "frontend/provider.h"
 
 static const OSSL_PARAM awslc_prov_mlkem_key_types[] = {
@@ -22,6 +23,7 @@ static const OSSL_PARAM awslc_prov_mlkem_key_types[] = {
 static const OSSL_PARAM awslc_prov_mlkem_gettable[] = {
     OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_CATEGORY, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED, NULL, 0),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0),
@@ -146,6 +148,7 @@ static const AWSLC_PROV_PKEY_INFO awslc_prov_mlkem_512 = {
     .name = "ML-KEM-512",
     .bits = 512,
     .security_bits = 128,
+    .security_category = 1,
     .max_size = 768,
     .approves_keygen = 1,
     .seed_param = OSSL_PKEY_PARAM_ML_KEM_SEED,
@@ -174,6 +177,7 @@ static const AWSLC_PROV_PKEY_INFO awslc_prov_mlkem_768 = {
     .name = "ML-KEM-768",
     .bits = 768,
     .security_bits = 192,
+    .security_category = 3,
     .max_size = 1088,
     .approves_keygen = 1,
     .seed_param = OSSL_PKEY_PARAM_ML_KEM_SEED,
@@ -202,6 +206,7 @@ static const AWSLC_PROV_PKEY_INFO awslc_prov_mlkem_1024 = {
     .name = "ML-KEM-1024",
     .bits = 1024,
     .security_bits = 256,
+    .security_category = 5,
     .max_size = 1568,
     .approves_keygen = 1,
     .seed_param = OSSL_PKEY_PARAM_ML_KEM_SEED,

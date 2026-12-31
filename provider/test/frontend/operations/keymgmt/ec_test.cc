@@ -193,8 +193,9 @@ TEST_F(EcKeymgmtTest, KeysMatchDefaultOnEachCurve) {
     EXPECT_EQ(kProviderName, ProviderOf(imported.get()));
 
     const OSSL_PARAM *gettable = EVP_PKEY_gettable_params(imported.get());
-    EXPECT_EQ(Answers(original.get(), gettable),
-              Answers(imported.get(), gettable));
+    Values expected = Answers(original.get(), gettable);
+    expected[kSecurityCategory] = "0";
+    EXPECT_EQ(expected, Answers(imported.get(), gettable));
 
     PkeyPtr returned = CopyTo(imported.get(), kRequireDefault);
     ASSERT_TRUE(returned);
@@ -266,7 +267,9 @@ TEST_F(EcKeymgmtTest, SettingsReachDefaultsEncoder) {
     ASSERT_TRUE(EVP_PKEY_set_params(ours.get(), params));
 
     const OSSL_PARAM *gettable = EVP_PKEY_gettable_params(ours.get());
-    EXPECT_EQ(Answers(theirs.get(), gettable), Answers(ours.get(), gettable));
+    Values expected = Answers(theirs.get(), gettable);
+    expected[kSecurityCategory] = "0";
+    EXPECT_EQ(expected, Answers(ours.get(), gettable));
     const Bytes encoded = EncodeWithDefault(ours.get());
     EXPECT_EQ(EncodeWithDefault(theirs.get()), encoded);
     EXPECT_NE(unset, encoded);

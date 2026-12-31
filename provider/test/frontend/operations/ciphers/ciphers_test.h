@@ -13,6 +13,8 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <set>
+#include <string>
 #include <vector>
 
 namespace awslc_provider_test {
@@ -69,6 +71,7 @@ inline void ExpectReportsLike(EVP_CIPHER *theirs, EVP_CIPHER *ours) {
     unsigned int mode = 0;
     size_t keylen = 0, ivlen = 0, blocksize = 0;
     int aead = -1, custom_iv = -1, cts = -1, multiblock = -1, rand_key = -1;
+    int etm = -1;
   };
   auto report = [](EVP_CIPHER *cipher, Report *out) {
     OSSL_PARAM params[] = {
@@ -84,6 +87,7 @@ inline void ExpectReportsLike(EVP_CIPHER *theirs, EVP_CIPHER *ours) {
                                  &out->multiblock),
         OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_HAS_RAND_KEY,
                                  &out->rand_key),
+        OSSL_PARAM_construct_int(kEncryptThenMac, &out->etm),
         OSSL_PARAM_construct_end()};
     return EVP_CIPHER_get_params(cipher, params);
   };
@@ -99,9 +103,11 @@ inline void ExpectReportsLike(EVP_CIPHER *theirs, EVP_CIPHER *ours) {
   EXPECT_EQ(default_report.cts, mine.cts);
   EXPECT_EQ(default_report.multiblock, mine.multiblock);
   EXPECT_EQ(default_report.rand_key, mine.rand_key);
+  EXPECT_EQ(0, mine.etm);
   EXPECT_EQ(EVP_CIPHER_get_flags(theirs), EVP_CIPHER_get_flags(ours));
-  EXPECT_EQ(Names(EVP_CIPHER_gettable_params(theirs)),
-            Names(EVP_CIPHER_gettable_params(ours)));
+  std::set<std::string> gettable = Names(EVP_CIPHER_gettable_params(theirs));
+  gettable.insert(kEncryptThenMac);
+  EXPECT_EQ(gettable, Names(EVP_CIPHER_gettable_params(ours)));
 }
 
 }  // namespace awslc_provider_test

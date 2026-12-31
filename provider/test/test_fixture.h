@@ -168,6 +168,18 @@ inline std::set<std::string> Names(const OSSL_PARAM *params) {
   return names;
 }
 
+// Params OpenSSL added in 3.6. The provider answers them under any version, so
+// a comparison with default adds them to what an older default reports.
+constexpr char kEncryptThenMac[] = "encrypt-then-mac";
+constexpr char kSecurityCategory[] = "security-category";
+
+// |pkey|'s security category, or -1 when it is not answered.
+inline int SecurityCategory(const EVP_PKEY *pkey) {
+  int category = -1;
+  EVP_PKEY_get_int_param(pkey, kSecurityCategory, &category);
+  return category;
+}
+
 using Bytes = std::vector<unsigned char>;
 
 inline Bytes FromHex(const std::string &hex) {

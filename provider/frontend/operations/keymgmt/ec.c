@@ -15,6 +15,7 @@
 #include "boundary/operations/ec.h"
 #include "boundary/utils.h"
 #include "frontend/operations/ec.h"
+#include "frontend/param_names.h"
 #include "frontend/provider.h"
 #include "frontend/utils.h"
 
@@ -95,6 +96,7 @@ static const OSSL_PARAM awslc_prov_ec_all_types[] = {
 static const OSSL_PARAM awslc_prov_ec_gettable[] = {
     OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_CATEGORY, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL),
     OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_DEFAULT_DIGEST, NULL, 0),
     AWSLC_PROV_EC_DOMAIN_TYPES,
@@ -631,6 +633,8 @@ static int awslc_prov_ec_set_sizes(const AWSLC_PROV_EC_KEY *key,
          awslc_prov_param_set_int(key->provctx, params,
                                   OSSL_PKEY_PARAM_SECURITY_BITS,
                                   awslc_prov_ec_security_bits(bits)) &&
+         awslc_prov_param_set_int(key->provctx, params,
+                                  OSSL_PKEY_PARAM_SECURITY_CATEGORY, 0) &&
          awslc_prov_param_set_int(key->provctx, params,
                                   OSSL_PKEY_PARAM_MAX_SIZE, (int)max_size);
 }

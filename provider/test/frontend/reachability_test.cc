@@ -213,6 +213,10 @@ TEST_F(ProviderTest, NamesMatchDefault) {
         theirs = SplitNames(names);
       }
     }
+    if (ours.front() == "RSA-PSS") {
+      // An alias OpenSSL added in 3.6.
+      theirs.push_back("rsassaPss");
+    }
     EXPECT_EQ(std::set<std::string>(theirs.begin(), theirs.end()),
               std::set<std::string>(ours.begin(), ours.end()))
         << OperationName(cell.operation) << " " << ours.front();

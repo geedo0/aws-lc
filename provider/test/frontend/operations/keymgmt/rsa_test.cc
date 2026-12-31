@@ -219,6 +219,7 @@ TEST_F(RsaKeymgmtTest, GeneratesAwslcKey) {
   EXPECT_EQ(2048, EVP_PKEY_get_bits(key.get()));
   EXPECT_EQ(256, EVP_PKEY_get_size(key.get()));
   EXPECT_EQ(112, EVP_PKEY_get_security_bits(key.get()));
+  EXPECT_EQ(0, SecurityCategory(key.get()));
   EXPECT_EQ(0ul, ERR_peek_error())
       << "a successful keygen left the queue dirty";
 }
@@ -536,7 +537,7 @@ TEST_F(RsaKeymgmtTest, DeclaresGettableParams) {
   KeymgmtPtr ours(EVP_KEYMGMT_fetch(libctx(), "RSA", kRequireAwslc));
   ASSERT_TRUE(ours);
   std::set<std::string> gettable = {
-      OSSL_PKEY_PARAM_BITS, OSSL_PKEY_PARAM_SECURITY_BITS,
+      OSSL_PKEY_PARAM_BITS, OSSL_PKEY_PARAM_SECURITY_BITS, kSecurityCategory,
       OSSL_PKEY_PARAM_MAX_SIZE, OSSL_PKEY_PARAM_DEFAULT_DIGEST};
   gettable.insert(std::begin(kComponents), std::end(kComponents));
   EXPECT_EQ(gettable, Names(EVP_KEYMGMT_gettable_params(ours.get())));

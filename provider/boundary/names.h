@@ -5,7 +5,7 @@
 #define AWSLC_PROVIDER_BOUNDARY_NAMES_H
 
 // Algorithm names as ':'-separated aliases, canonical name first. Each must
-// equal the same-named PROV_NAMES_* in OpenSSL's
+// equal the same-named PROV_NAMES_* in the newest OpenSSL's
 // providers/implementations/include/prov/names.h: the core matches fetches and
 // cross-provider operations against these exact spellings.
 
@@ -88,7 +88,8 @@
 #define AWSLC_PROV_NAMES_SCRYPT "SCRYPT:id-scrypt:1.3.6.1.4.1.11591.4.11"
 
 #define AWSLC_PROV_NAMES_RSA "RSA:rsaEncryption:1.2.840.113549.1.1.1"
-#define AWSLC_PROV_NAMES_RSA_PSS "RSA-PSS:RSASSA-PSS:1.2.840.113549.1.1.10"
+#define AWSLC_PROV_NAMES_RSA_PSS \
+  "RSA-PSS:RSASSA-PSS:rsassaPss:1.2.840.113549.1.1.10"
 
 #define AWSLC_PROV_NAMES_X25519 "X25519:1.3.101.110"
 #define AWSLC_PROV_NAMES_ED25519 "ED25519:1.3.101.112"

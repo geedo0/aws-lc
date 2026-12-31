@@ -12,6 +12,7 @@
 #include "boundary/evp_pkey.h"
 #include "frontend/evp_pkey.h"
 #include "frontend/operations/mldsa.h"
+#include "frontend/param_names.h"
 #include "frontend/provider.h"
 
 static const OSSL_PARAM awslc_prov_mldsa_key_types[] = {
@@ -22,6 +23,7 @@ static const OSSL_PARAM awslc_prov_mldsa_key_types[] = {
 static const OSSL_PARAM awslc_prov_mldsa_gettable[] = {
     OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_CATEGORY, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL),
     OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_MANDATORY_DIGEST, NULL, 0),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ML_DSA_SEED, NULL, 0),
@@ -112,6 +114,7 @@ static const AWSLC_PROV_PKEY_INFO awslc_prov_mldsa_44 = {
     .name = "ML-DSA-44",
     .bits = 10496,
     .security_bits = 128,
+    .security_category = 2,
     .max_size = 2420,
     .approves_keygen = 1,
     .seed_param = OSSL_PKEY_PARAM_ML_DSA_SEED,
@@ -141,6 +144,7 @@ static const AWSLC_PROV_PKEY_INFO awslc_prov_mldsa_65 = {
     .name = "ML-DSA-65",
     .bits = 15616,
     .security_bits = 192,
+    .security_category = 3,
     .max_size = 3309,
     .approves_keygen = 1,
     .seed_param = OSSL_PKEY_PARAM_ML_DSA_SEED,
@@ -170,6 +174,7 @@ static const AWSLC_PROV_PKEY_INFO awslc_prov_mldsa_87 = {
     .name = "ML-DSA-87",
     .bits = 20736,
     .security_bits = 256,
+    .security_category = 5,
     .max_size = 4627,
     .approves_keygen = 1,
     .seed_param = OSSL_PKEY_PARAM_ML_DSA_SEED,

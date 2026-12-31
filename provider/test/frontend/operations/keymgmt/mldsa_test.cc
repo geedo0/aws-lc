@@ -123,16 +123,21 @@ TEST_F(MlDsaKeymgmtTest, ReportsAwslcRejectionOfInconsistentPrivateKey) {
 }
 
 TEST_F(MlDsaKeymgmtTest, ReportsParamsLikeDefault) {
-  for (const char *name : {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}) {
-    SCOPED_TRACE(name);
-    PkeyPtr ours = Generate(kRequireAwslc, nullptr, name);
-    PkeyPtr theirs = Generate(kRequireDefault, nullptr, name);
+  const struct {
+    const char *name;
+    int security_category;
+  } kCases[] = {{"ML-DSA-44", 2}, {"ML-DSA-65", 3}, {"ML-DSA-87", 5}};
+  for (const auto &c : kCases) {
+    SCOPED_TRACE(c.name);
+    PkeyPtr ours = Generate(kRequireAwslc, nullptr, c.name);
+    PkeyPtr theirs = Generate(kRequireDefault, nullptr, c.name);
     ASSERT_TRUE(ours);
     ASSERT_TRUE(theirs);
     EXPECT_EQ(EVP_PKEY_get_bits(theirs.get()), EVP_PKEY_get_bits(ours.get()));
     EXPECT_EQ(EVP_PKEY_get_security_bits(theirs.get()),
               EVP_PKEY_get_security_bits(ours.get()));
     EXPECT_EQ(EVP_PKEY_get_size(theirs.get()), EVP_PKEY_get_size(ours.get()));
+    EXPECT_EQ(c.security_category, SecurityCategory(ours.get()));
 
     // The answer that makes X.509 and CMS sign without a digest.
     char digest[16] = "";
@@ -147,8 +152,10 @@ TEST_F(MlDsaKeymgmtTest, DeclaresParamsLikeDefault) {
   PkeyPtr theirs = Generate(kRequireDefault);
   ASSERT_TRUE(ours);
   ASSERT_TRUE(theirs);
-  EXPECT_EQ(Names(EVP_PKEY_gettable_params(theirs.get())),
-            Names(EVP_PKEY_gettable_params(ours.get())));
+  std::set<std::string> gettable =
+      Names(EVP_PKEY_gettable_params(theirs.get()));
+  gettable.insert(kSecurityCategory);
+  EXPECT_EQ(gettable, Names(EVP_PKEY_gettable_params(ours.get())));
   EXPECT_EQ(Names(EVP_PKEY_settable_params(theirs.get())),
             Names(EVP_PKEY_settable_params(ours.get())));
 

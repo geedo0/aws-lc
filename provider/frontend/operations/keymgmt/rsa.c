@@ -15,6 +15,7 @@
 #include "boundary/operations/rsa.h"
 #include "boundary/utils.h"
 #include "frontend/operations/rsa.h"
+#include "frontend/param_names.h"
 #include "frontend/provider.h"
 #include "frontend/utils.h"
 
@@ -108,6 +109,7 @@ static const OSSL_PARAM awslc_prov_rsa_pss_restrictions[] = {
 #define AWSLC_PROV_RSA_GETTABLE                                        \
   OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL),                          \
       OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),             \
+      OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_CATEGORY, NULL),         \
       OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL),                  \
       OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_DEFAULT_DIGEST, NULL, 0), \
       AWSLC_PROV_RSA_KEY_TYPES
@@ -600,6 +602,8 @@ static int awslc_prov_rsa_get_params(void *keydata, OSSL_PARAM params[]) {
       !awslc_prov_param_set_int(key->provctx, params,
                                 OSSL_PKEY_PARAM_SECURITY_BITS,
                                 (int)awslc_prov_rsa_security_bits(key->rsa)) ||
+      !awslc_prov_param_set_int(key->provctx, params,
+                                OSSL_PKEY_PARAM_SECURITY_CATEGORY, 0) ||
       !awslc_prov_param_set_int(key->provctx, params, OSSL_PKEY_PARAM_MAX_SIZE,
                                 (int)awslc_prov_rsa_size(key->rsa))) {
     return 0;

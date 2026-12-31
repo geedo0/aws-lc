@@ -26,9 +26,11 @@ typedef struct {
   AWSLC_PROV_PKEY_TYPE type;
   // The canonical fetch name.
   const char *name;
-  // What OpenSSL reports. |max_size| is the length of the operation's output.
+  // What OpenSSL reports. |security_category| is NIST's, 0 for a type that has
+  // none. |max_size| is the length of the operation's output.
   int bits;
   int security_bits;
+  int security_category;
   int max_size;
   // Whether AWS-LC's service indicator covers key generation.
   int approves_keygen;

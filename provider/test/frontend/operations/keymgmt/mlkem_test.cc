@@ -184,16 +184,21 @@ TEST_F(MlKemKeymgmtTest, EmptyKeyTakesEncodedPublicKeyOnce) {
 }
 
 TEST_F(MlKemKeymgmtTest, ReportsParamsLikeDefault) {
-  for (const char *name : {"ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"}) {
-    SCOPED_TRACE(name);
-    PkeyPtr ours = Generate(kRequireAwslc, nullptr, name);
-    PkeyPtr theirs = Generate(kRequireDefault, nullptr, name);
+  const struct {
+    const char *name;
+    int security_category;
+  } kCases[] = {{"ML-KEM-512", 1}, {"ML-KEM-768", 3}, {"ML-KEM-1024", 5}};
+  for (const auto &c : kCases) {
+    SCOPED_TRACE(c.name);
+    PkeyPtr ours = Generate(kRequireAwslc, nullptr, c.name);
+    PkeyPtr theirs = Generate(kRequireDefault, nullptr, c.name);
     ASSERT_TRUE(ours);
     ASSERT_TRUE(theirs);
     EXPECT_EQ(EVP_PKEY_get_bits(theirs.get()), EVP_PKEY_get_bits(ours.get()));
     EXPECT_EQ(EVP_PKEY_get_security_bits(theirs.get()),
               EVP_PKEY_get_security_bits(ours.get()));
     EXPECT_EQ(EVP_PKEY_get_size(theirs.get()), EVP_PKEY_get_size(ours.get()));
+    EXPECT_EQ(c.security_category, SecurityCategory(ours.get()));
     for (const char *param :
          {OSSL_PKEY_PARAM_ML_KEM_SEED, OSSL_PKEY_PARAM_PRIV_KEY,
           OSSL_PKEY_PARAM_PUB_KEY, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY}) {
@@ -213,8 +218,13 @@ TEST_F(MlKemKeymgmtTest, DeclaresParamsLikeDefault) {
   PkeyPtr theirs = Generate(kRequireDefault);
   ASSERT_TRUE(ours);
   ASSERT_TRUE(theirs);
-  EXPECT_EQ(Names(EVP_PKEY_gettable_params(theirs.get())),
-            Names(EVP_PKEY_gettable_params(ours.get())));
+  std::set<std::string> gettable =
+      Names(EVP_PKEY_gettable_params(theirs.get()));
+  gettable.insert(kSecurityCategory);
+  // libcrypto works out what a key can do in CMS when it does not answer these.
+  gettable.erase("ri-type");
+  gettable.erase("kemri-kdf-alg");
+  EXPECT_EQ(gettable, Names(EVP_PKEY_gettable_params(ours.get())));
   EXPECT_EQ(Names(EVP_PKEY_settable_params(theirs.get())),
             Names(EVP_PKEY_settable_params(ours.get())));
 

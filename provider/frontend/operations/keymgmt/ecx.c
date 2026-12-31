@@ -14,6 +14,7 @@
 #include "boundary/evp_pkey.h"
 #include "frontend/evp_pkey.h"
 #include "frontend/operations/ecx.h"
+#include "frontend/param_names.h"
 #include "frontend/provider.h"
 #include "frontend/utils.h"
 
@@ -24,6 +25,7 @@ static const OSSL_PARAM awslc_prov_ecx_key_types[] = {
 static const OSSL_PARAM awslc_prov_x25519_gettable[] = {
     OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_CATEGORY, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),
@@ -33,6 +35,7 @@ static const OSSL_PARAM awslc_prov_x25519_gettable[] = {
 static const OSSL_PARAM awslc_prov_ed25519_gettable[] = {
     OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_CATEGORY, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL),
     OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_MANDATORY_DIGEST, NULL, 0),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),
