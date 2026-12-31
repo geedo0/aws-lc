@@ -249,6 +249,12 @@ int SHA3_Update(KECCAK1600_CTX *ctx, const void *data, size_t len) {
     return 1;
   }
 
+  // |EVP_DigestFinal_ex| zeroes |ctx|, and |Keccak1600_Absorb| never returns
+  // when the block size is zero.
+  if (ctx->block_size == 0) {
+    return 0;
+  }
+
   return KeccakSponge_Absorb(ctx, data, len);
 }
 
