@@ -77,6 +77,10 @@ int awslc_prov_ctx_run_fips_callback(const AWSLC_PROV_CTX *ctx,
 const OSSL_ALGORITHM *awslc_prov_query_operation(void *provctx, int operation_id,
                                                  int *no_store);
 
+// What the provider advertises to libssl, implemented in capabilities.c and
+// published by provider.c in the top-level dispatch table.
+OSSL_FUNC_provider_get_capabilities_fn awslc_prov_get_capabilities;
+
 // Error reporting, implemented in errors.c. The reason namespace is in
 // boundary.h.
 

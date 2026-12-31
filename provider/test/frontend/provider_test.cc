@@ -12,7 +12,9 @@
 #include <openssl/params.h>
 #include <openssl/provider.h>
 
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "boundary.h"
@@ -146,6 +148,69 @@ TEST_F(ProviderTest, PublishesFipsPropertyOnlyInFipsMode) {
 #else
   EXPECT_FALSE(md) << "fips=yes was published by a non-FIPS AWS-LC";
 #endif
+}
+
+// One entry of a provider capability: the OSSL_PARAM type of each param and its
+// value as text.
+using CapabilityEntry =
+    std::map<std::string, std::pair<unsigned int, std::string>>;
+
+// Appends every entry |provider| reports for |capability| to |entries|, and
+// returns what the provider returned.
+int GetCapability(const OSSL_PROVIDER *provider, const char *capability,
+                  std::vector<CapabilityEntry> *entries) {
+  return OSSL_PROVIDER_get_capabilities(
+      provider, capability,
+      [](const OSSL_PARAM params[], void *arg) {
+        CapabilityEntry entry;
+        for (const OSSL_PARAM *p = params; p->key != nullptr; p++) {
+          const char *text = nullptr;
+          int64_t number = 0;
+          if (!OSSL_PARAM_get_utf8_string_ptr(p, &text) &&
+              !OSSL_PARAM_get_int64(p, &number)) {
+            return 0;
+          }
+          entry[p->key] = {p->data_type,
+                           text != nullptr ? text : std::to_string(number)};
+        }
+        static_cast<std::vector<CapabilityEntry> *>(arg)->push_back(entry);
+        return 1;
+      },
+      entries);
+}
+
+// libssl drops a TLS-SIGALG entry whose key type is fetched from a different
+// provider, so TLS loses every scheme default advertises for keys awslc serves
+// unless awslc advertises it the same way.
+TEST_F(ProviderTest, AdvertisesTlsSigalgsForItsKeys) {
+  ProviderPtr fallback(OSSL_PROVIDER_load(libctx(), "default"));
+  ASSERT_TRUE(fallback);
+  std::vector<CapabilityEntry> defaults;
+  ASSERT_TRUE(GetCapability(fallback.get(), "TLS-SIGALG", &defaults));
+
+  std::vector<CapabilityEntry> expected;
+  for (const CapabilityEntry &entry : defaults) {
+    const std::string name = entry.at(OSSL_CAPABILITY_TLS_SIGALG_NAME).second;
+    EVP_KEYMGMT *keymgmt =
+        EVP_KEYMGMT_fetch(libctx(), name.c_str(), kPreferAwslc);
+    ASSERT_NE(nullptr, keymgmt) << name;
+    if (EVP_KEYMGMT_get0_provider(keymgmt) == awslc()) {
+      expected.push_back(entry);
+    }
+    EVP_KEYMGMT_free(keymgmt);
+  }
+  ASSERT_FALSE(expected.empty());
+
+  std::vector<CapabilityEntry> ours;
+  ASSERT_TRUE(GetCapability(awslc(), "TLS-SIGALG", &ours));
+  EXPECT_EQ(expected, ours);
+}
+
+// SSL_CTX_new fails if any loaded provider returns 0 for TLS-GROUP.
+TEST_F(ProviderTest, SucceedsForCapabilitiesItDoesNotHave) {
+  std::vector<CapabilityEntry> groups;
+  EXPECT_TRUE(GetCapability(awslc(), "TLS-GROUP", &groups));
+  EXPECT_TRUE(groups.empty());
 }
 
 // Reproduce the deployed path: the config activates both providers and installs

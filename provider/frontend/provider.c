@@ -143,6 +143,8 @@ static const OSSL_DISPATCH awslc_prov_dispatch_table[] = {
     {OSSL_FUNC_PROVIDER_GET_PARAMS, (void (*)(void))awslc_prov_get_params},
     {OSSL_FUNC_PROVIDER_QUERY_OPERATION,
      (void (*)(void))awslc_prov_query_operation},
+    {OSSL_FUNC_PROVIDER_GET_CAPABILITIES,
+     (void (*)(void))awslc_prov_get_capabilities},
     {OSSL_FUNC_PROVIDER_GET_REASON_STRINGS,
      (void (*)(void))awslc_prov_get_reason_strings},
     {OSSL_FUNC_PROVIDER_SELF_TEST, (void (*)(void))awslc_prov_self_test},

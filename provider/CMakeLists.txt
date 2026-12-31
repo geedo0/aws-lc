@@ -39,6 +39,7 @@ message(STATUS "aws-lc-provider: building against OpenSSL ${OPENSSL_VERSION} "
 
 # Front side: OpenSSL's headers only.
 add_library(awslc_provider_front OBJECT
+  frontend/capabilities.c
   frontend/provider.c
   frontend/registry.c
   frontend/errors.c
