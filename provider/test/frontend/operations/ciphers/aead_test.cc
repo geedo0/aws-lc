@@ -477,6 +477,48 @@ TEST_F(CcmTest, FinalFailsAfterForgery) {
   ERR_clear_error();
 }
 
+// Nor may final repeat the last message's success for what came after it. The
+// same tag again and an update with no bytes bring nothing new to answer for.
+TEST_F(CcmTest, FinalAnswersOnlyForTheLastMessage) {
+  Bytes ciphertext, tag, out(plaintext_.size());
+  ASSERT_TRUE(Seal(theirs_.get(), {}, plaintext_, &ciphertext, &tag));
+  int len = 0;
+  const auto update = [&](EVP_CIPHER_CTX *ctx, const unsigned char *in,
+                          size_t in_len) {
+    return EVP_DecryptUpdate(ctx, out.data(), &len, in,
+                             static_cast<int>(in_len));
+  };
+  struct {
+    const char *name;
+    std::function<void(EVP_CIPHER_CTX *)> then;
+    bool still_good;
+  } const kCases[] = {
+      {"the same tag", [&](EVP_CIPHER_CTX *ctx) { SetTag(ctx, tag); }, true},
+      {"another tag",
+       [&](EVP_CIPHER_CTX *ctx) { SetTag(ctx, Bytes(12, 0x99)); }, false},
+      {"no bytes",
+       [&](EVP_CIPHER_CTX *ctx) { update(ctx, ciphertext.data(), 0); }, true},
+      {"another text",
+       [&](EVP_CIPHER_CTX *ctx) {
+         update(ctx, ciphertext.data(), ciphertext.size());
+       },
+       false},
+      {"a text that is missing",
+       [&](EVP_CIPHER_CTX *ctx) { update(ctx, nullptr, ciphertext.size()); },
+       false},
+  };
+  for (const auto &c : kCases) {
+    SCOPED_TRACE(c.name);
+    CipherCtxPtr ctx = Start(ours_.get(), 0, ccm_key_, ccm_iv_, 12);
+    ASSERT_TRUE(ctx);
+    ASSERT_TRUE(SetTag(ctx.get(), tag));
+    ASSERT_TRUE(update(ctx.get(), ciphertext.data(), ciphertext.size()));
+    c.then(ctx.get());
+    EXPECT_EQ(c.still_good, EVP_DecryptFinal_ex(ctx.get(), out.data(), &len));
+  }
+  ERR_clear_error();
+}
+
 // The text is where the application is asked, so its veto has to outlast it.
 TEST_F(CcmTest, VetoFailsFinal) {
   if (!kFipsBuild) {

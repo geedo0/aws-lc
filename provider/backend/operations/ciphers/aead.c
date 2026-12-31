@@ -55,6 +55,8 @@ typedef struct {
   int iv_generated;
   int key_set;
   size_t tag_len;
+  // The last tag to check.
+  uint8_t tag[AWSLC_PROV_AEAD_TAG_LEN];
   // The CCM message under way. AWS-LC wants the text's length before the
   // additional data, and takes the text in one piece.
   int text_len_declared;
@@ -390,6 +392,13 @@ int awslc_prov_be_aead_set_tag(void *ctx, const unsigned char *in, size_t len) {
                            (void *)in)) {
     return 0;
   }
+  if (in != NULL) {
+    // The last CCM text says nothing about a tag it was not checked against.
+    if (len != state->tag_len || memcmp(in, state->tag, len) != 0) {
+      state->text_ok = 0;
+    }
+    memcpy(state->tag, in, len);
+  }
   state->tag_len = len;
   return 1;
 }
@@ -691,6 +700,10 @@ int awslc_prov_be_aead_update(void *ctx, unsigned char *out, size_t *out_len,
   *out_len = 0;
   *finished = 0;
   state->tag_rejected = 0;
+  // Whatever becomes of this input, the last CCM text says nothing about it.
+  if (in_len != 0) {
+    state->text_ok = 0;
+  }
   // Two NULL pointers and a length are CCM's declaration of its text length,
   // which is how libssl opens a TLS 1.3 CCM record.
   if (in_len > INT_MAX || (in == NULL && in_len != 0 &&
