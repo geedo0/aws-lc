@@ -192,7 +192,6 @@ int awslc_prov_call_end_unapproved(AWSLC_PROV_CALL *call, int succeeded,
 #define AWSLC_PROV_ENCRYPT_OPERATION_DESCRIPTION "Encrypt"
 #define AWSLC_PROV_DECRYPT_OPERATION_DESCRIPTION "Decrypt"
 #define AWSLC_PROV_MAC_OPERATION_DESCRIPTION "Mac"
-
 #define AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION "Derive"
 #define AWSLC_PROV_KEYGEN_OPERATION_DESCRIPTION "KeyGen"
 #define AWSLC_PROV_SIGN_OPERATION_DESCRIPTION "Sign"
@@ -200,7 +199,6 @@ int awslc_prov_call_end_unapproved(AWSLC_PROV_CALL *call, int succeeded,
 #define AWSLC_PROV_VERIFY_RECOVER_OPERATION_DESCRIPTION "VerifyRecover"
 #define AWSLC_PROV_ENCAPSULATE_OPERATION_DESCRIPTION "Encapsulate"
 #define AWSLC_PROV_DECAPSULATE_OPERATION_DESCRIPTION "Decapsulate"
-#define AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION "Derive"
 
 #if defined(__cplusplus)
 }  // extern "C"

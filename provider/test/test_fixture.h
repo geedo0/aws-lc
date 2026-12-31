@@ -27,6 +27,7 @@
 #include <openssl/params.h>
 #include <openssl/provider.h>
 
+#include <cctype>
 #include <cstdint>
 #include <memory>
 #include <set>
@@ -113,6 +114,16 @@ using PkeyCtxPtr = std::unique_ptr<EVP_PKEY_CTX, PkeyCtxDeleter>;
 using ParamsPtr = std::unique_ptr<OSSL_PARAM, ParamsDeleter>;
 using ParamBldPtr = std::unique_ptr<OSSL_PARAM_BLD, ParamBldDeleter>;
 using BioPtr = std::unique_ptr<BIO, BioDeleter>;
+
+// |name| with every character a gtest parameter name cannot hold replaced.
+inline std::string TestName(std::string name) {
+  for (char &c : name) {
+    if (!isalnum(static_cast<unsigned char>(c))) {
+      c = '_';
+    }
+  }
+  return name;
+}
 
 inline std::string ProviderOf(const EVP_CIPHER *cipher) {
   const OSSL_PROVIDER *provider = EVP_CIPHER_get0_provider(cipher);
@@ -227,30 +238,39 @@ inline int FipsIndicator(EVP_PKEY_CTX *ctx) {
   return EVP_PKEY_CTX_get_params(ctx, params) ? approved : -1;
 }
 
-// Counts calls to the FIPS indicator callback on |libctx| while in scope, and
-// removes the callback when it goes out of scope, so a failed assertion cannot
-// leave it installed. The callback takes no user argument, so the count is one
-// process-wide value: keep a single counter alive at a time.
+// Records calls to the FIPS indicator callback on |libctx| while in scope,
+// answering each with |allow|, and removes the callback when it goes out of
+// scope, so a failed assertion cannot leave it installed. The callback takes no
+// user argument, so the record is one process-wide value: keep a single counter
+// alive at a time.
 class UnapprovedCallCounter {
  public:
-  explicit UnapprovedCallCounter(OSSL_LIB_CTX *libctx) : libctx_(libctx) {
-    calls() = 0;
-    OSSL_INDICATOR_set_callback(libctx_, Count);
+  explicit UnapprovedCallCounter(OSSL_LIB_CTX *libctx, int allow = 1)
+      : libctx_(libctx) {
+    record() = {allow, {}};
+    OSSL_INDICATOR_set_callback(libctx_, Record);
   }
   ~UnapprovedCallCounter() { OSSL_INDICATOR_set_callback(libctx_, nullptr); }
   UnapprovedCallCounter(const UnapprovedCallCounter &) = delete;
   UnapprovedCallCounter &operator=(const UnapprovedCallCounter &) = delete;
 
-  int count() const { return calls(); }
+  int count() const { return static_cast<int>(record().heard.size()); }
+  // Each call as "<type> <description>", oldest first.
+  const std::vector<std::string> &heard() const { return record().heard; }
 
  private:
-  static int &calls() {
-    static int calls = 0;
+  struct Calls {
+    int allow;
+    std::vector<std::string> heard;
+  };
+  static Calls &record() {
+    static Calls calls;
     return calls;
   }
-  static int Count(const char *, const char *, const OSSL_PARAM[]) {
-    calls()++;
-    return 1;
+  static int Record(const char *type, const char *description,
+                    const OSSL_PARAM[]) {
+    record().heard.push_back(std::string(type) + " " + description);
+    return record().allow;
   }
 
   OSSL_LIB_CTX *libctx_;

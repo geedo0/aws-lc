@@ -11,7 +11,6 @@
 #include <openssl/kdf.h>
 
 #include <algorithm>
-#include <cctype>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -60,11 +59,11 @@ constexpr ReachabilityCell kReachabilityCells[] = {
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA2_512},
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA2_512_224},
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA2_512_256},
-    {OSSL_OP_MAC, AWSLC_PROV_NAMES_HMAC},
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA3_224},
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA3_256},
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA3_384},
     {OSSL_OP_DIGEST, AWSLC_PROV_NAMES_SHA3_512},
+    {OSSL_OP_MAC, AWSLC_PROV_NAMES_HMAC},
     {OSSL_OP_KDF, AWSLC_PROV_NAMES_HKDF},
     {OSSL_OP_KDF, AWSLC_PROV_NAMES_TLS13_KDF},
     {OSSL_OP_KDF, AWSLC_PROV_NAMES_TLS1_PRF},
@@ -77,23 +76,23 @@ constexpr ReachabilityCell kReachabilityCells[] = {
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_ML_KEM_512},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_ML_KEM_768},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_ML_KEM_1024},
+    {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_EC},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_ML_DSA_44},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_ML_DSA_65},
     {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_ML_DSA_87},
-    {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_512},
-    {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_768},
-    {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_1024},
-    {OSSL_OP_KEYMGMT, AWSLC_PROV_NAMES_EC},
-    {OSSL_OP_KEYEXCH, AWSLC_PROV_NAMES_X25519},
-    {OSSL_OP_KEYEXCH, AWSLC_PROV_NAMES_ECDH},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_RSA},
-    {OSSL_OP_ASYM_CIPHER, AWSLC_PROV_NAMES_RSA},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_ECDSA},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_ML_DSA_44},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_ML_DSA_65},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_ML_DSA_87},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_ED25519},
     {OSSL_OP_SIGNATURE, AWSLC_PROV_NAMES_ED25519PH},
+    {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_512},
+    {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_768},
+    {OSSL_OP_KEM, AWSLC_PROV_NAMES_ML_KEM_1024},
+    {OSSL_OP_ASYM_CIPHER, AWSLC_PROV_NAMES_RSA},
+    {OSSL_OP_KEYEXCH, AWSLC_PROV_NAMES_X25519},
+    {OSSL_OP_KEYEXCH, AWSLC_PROV_NAMES_ECDH},
 };
 
 std::vector<std::string> SplitNames(const std::string &names) {
@@ -285,14 +284,8 @@ TEST_P(ReachabilityTest, ResolvesUnderEveryAdvertisedName) {
 
 std::string ReachabilityName(
     const testing::TestParamInfo<ReachabilityCell> &info) {
-  std::string name = OperationName(info.param.operation) + "_" +
-                     SplitNames(info.param.names).front();
-  for (char &c : name) {
-    if (!isalnum(static_cast<unsigned char>(c))) {
-      c = '_';
-    }
-  }
-  return name;
+  return TestName(OperationName(info.param.operation) + "_" +
+                  SplitNames(info.param.names).front());
 }
 
 INSTANTIATE_TEST_SUITE_P(Provider, ReachabilityTest,

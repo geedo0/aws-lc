@@ -44,9 +44,9 @@ add_library(awslc_provider_front OBJECT
   frontend/registry.c
   frontend/errors.c
   frontend/utils.c
+  frontend/operations/rsa.c
   frontend/operations/asymciphers/rsa.c
   frontend/operations/ciphers/aead.c
-  frontend/operations/rsa.c
   frontend/operations/ciphers/aes.c
   frontend/operations/ciphers/aes_wrap.c
   frontend/operations/ciphers/ciphers.c
@@ -69,11 +69,11 @@ add_library(awslc_provider_front OBJECT
   frontend/operations/keymgmt/mlkem.c
   frontend/operations/keymgmt/rsa.c
   frontend/operations/macs/hmac.c
-  frontend/operations/signature/ed25519.c
-  frontend/operations/signature/signature.c
   frontend/operations/signature/ecdsa.c
+  frontend/operations/signature/ed25519.c
   frontend/operations/signature/mldsa.c
-  frontend/operations/signature/rsa.c)
+  frontend/operations/signature/rsa.c
+  frontend/operations/signature/signature.c)
 set_target_properties(awslc_provider_front PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Replace the directory-level AWS-LC include paths inherited from the parent.
 set_property(TARGET awslc_provider_front PROPERTY INCLUDE_DIRECTORIES

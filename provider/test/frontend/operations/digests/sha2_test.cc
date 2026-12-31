@@ -11,7 +11,6 @@
 #include <string>
 #include <vector>
 
-#include <cctype>
 
 namespace awslc_provider_test {
 namespace {
@@ -191,13 +190,7 @@ TEST_P(Sha2Test, CopyCtxOverwritesInitializedDestination) {
 // Names the cell after the algorithm, so a failure reads
 // Sha2/Sha2Test.ReportsExpectedParams/SHA2_256 rather than an index.
 std::string SpecName(const testing::TestParamInfo<DigestSpec> &info) {
-  std::string name = info.param.name;
-  for (char &c : name) {
-    if (!isalnum(static_cast<unsigned char>(c))) {
-      c = '_';
-    }
-  }
-  return name;
+  return TestName(info.param.name);
 }
 
 INSTANTIATE_TEST_SUITE_P(Sha2, Sha2Test, testing::ValuesIn(kDigests), SpecName);

@@ -15,7 +15,6 @@
 #include <openssl/evp.h>
 #include <openssl/params.h>
 
-#include <cctype>
 #include <string>
 #include <vector>
 
@@ -23,15 +22,6 @@
 
 namespace awslc_provider_test {
 namespace {
-
-std::string TestName(std::string name) {
-  for (char &c : name) {
-    if (!isalnum(static_cast<unsigned char>(c))) {
-      c = '_';
-    }
-  }
-  return name;
-}
 
 // Runs on one digest from each slot implementation: SHA-2's own and the generic
 // EVP_MD one.
@@ -219,19 +209,6 @@ TEST_F(ProviderTest, Sha1RefusesSsl3MasterSecret) {
   EXPECT_FALSE(EVP_MD_CTX_set_params(ctx.get(), params));
 }
 
-// What the indicator callback heard, and the answer it gives. It takes no user
-// argument.
-struct {
-  int allow;
-  std::string heard;
-} g_indicator;
-
-int RecordIndicator(const char *type, const char *description,
-                    const OSSL_PARAM[]) {
-  g_indicator.heard += std::string(type) + " " + description + ";";
-  return g_indicator.allow;
-}
-
 // AWS-LC computes MD5 without ever approving it. In FIPS mode the application's
 // indicator callback hears of each digest and can refuse it, which wipes the
 // output. Outside FIPS mode the callback is never called.
@@ -246,12 +223,12 @@ TEST_F(ProviderTest, UnapprovedDigestObeysIndicatorCallback) {
     Bytes out(EVP_MD_get_size(md.get()), 0xa5);
     ASSERT_TRUE(EVP_DigestInit_ex(ctx.get(), md.get(), nullptr));
 
-    g_indicator = {allow, ""};
-    OSSL_INDICATOR_set_callback(libctx(), RecordIndicator);
+    UnapprovedCallCounter unapproved(libctx(), allow);
     const int finished = EVP_DigestFinal_ex(ctx.get(), out.data(), nullptr);
-    OSSL_INDICATOR_set_callback(libctx(), nullptr);
 
-    EXPECT_EQ(kFipsBuild ? "MD5 Digest;" : "", g_indicator.heard);
+    EXPECT_EQ(kFipsBuild ? std::vector<std::string>{"MD5 Digest"}
+                         : std::vector<std::string>{},
+              unapproved.heard());
     EXPECT_EQ(refused ? 0 : 1, finished);
     EXPECT_EQ(refused, Bytes(out.size(), 0) == out);
     const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
