@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR ISC
 
 #include <openssl/bytestring.h>
+#include <openssl/curve25519.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/mem.h>
@@ -115,11 +116,44 @@ static EVP_PKEY *awslc_prov_pkey_from_raw_public(AWSLC_PROV_PKEY_TYPE type,
   }
 }
 
+// Whether any operation can use |pub|, the raw public key of a |pkey_type| key.
+static int awslc_prov_pkey_usable_public(int pkey_type, const uint8_t *pub) {
+  // Every exchange with a point of small order gives an all-zero secret, which
+  // AWS-LC refuses, so one exchange decides. The all-zero private key will do,
+  // because AWS-LC clamps it like any other.
+  static const uint8_t kPrivate[X25519_PRIVATE_KEY_LEN] = {0};
+  uint8_t secret[X25519_SHARED_KEY_LEN];
+  int ok = 1;
+
+  if (pkey_type == EVP_PKEY_X25519) {
+    ok = X25519(secret, kPrivate, pub);
+  } else if (pkey_type == EVP_PKEY_ED25519) {
+    ok = ED25519_check_public_key(pub);
+  }
+  if (!ok) {
+    OPENSSL_PUT_ERROR(EVP, EVP_R_INVALID_PUBLIC_KEY);
+  }
+  return ok;
+}
+
 void *awslc_prov_be_pkey_new_public(AWSLC_PROV_PKEY_TYPE type,
                                     const unsigned char *pub, size_t pub_len) {
   EVP_PKEY *pkey = awslc_prov_pkey_from_raw_public(type, pub, pub_len);
 
   if (pkey != NULL && !awslc_prov_be_pkey_check(type, pkey, 0)) {
+    EVP_PKEY_free(pkey);
+    return NULL;
+  }
+  return pkey;
+}
+
+void *awslc_prov_be_pkey_import_public(AWSLC_PROV_PKEY_TYPE type,
+                                       const unsigned char *pub,
+                                       size_t pub_len) {
+  EVP_PKEY *pkey = awslc_prov_be_pkey_new_public(type, pub, pub_len);
+
+  if (pkey != NULL && !awslc_prov_pkey_usable_public(
+                          awslc_prov_pkey_types[type].pkey_type, pub)) {
     EVP_PKEY_free(pkey);
     return NULL;
   }

@@ -145,6 +145,38 @@ TEST_F(EcxKeymgmtTest, EncodedPublicKeyReplacesKeyPair) {
   }
 }
 
+// AWS-LC, not the provider, decides that no operation can use a public key.
+TEST_F(EcxKeymgmtTest, RefusesUnusablePublicKeyAtImport) {
+  const struct {
+    const char *type;
+    Bytes pub;
+  } kUnusable[] = {
+      // The u-coordinates of a point of order 2 and one of order 8, whose
+      // exchanges all give an all-zero secret.
+      {kX25519, Bytes(32, 0)},
+      {kX25519,
+       {0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae, 0x16, 0x56, 0xe3,
+        0xfa, 0xf1, 0x9f, 0xc4, 0x6a, 0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32,
+        0xb1, 0xfd, 0x86, 0x62, 0x05, 0x16, 0x5f, 0x49, 0xb8, 0x00}},
+      // No point on the curve has y = 2.
+      {kEd25519, Bytes(1, 2)},
+  };
+  for (const auto &unusable : kUnusable) {
+    SCOPED_TRACE(unusable.type);
+    Bytes pub = unusable.pub;
+    pub.resize(32);
+    ParamsPtr params = OctetParams({{OSSL_PKEY_PARAM_PUB_KEY, pub}});
+    ASSERT_TRUE(params);
+    ERR_clear_error();
+    EXPECT_FALSE(
+        FromData(unusable.type, kRequireAwslc, EVP_PKEY_KEYPAIR, params.get()));
+    const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+    ASSERT_EQ(1u, ours.size());
+    EXPECT_NE(std::string::npos, ours[0].data.find("INVALID_PUBLIC_KEY"))
+        << ours[0].data;
+  }
+}
+
 // Two empty keys do not match, and the public key accompanies a private key
 // exported alone.
 TEST_F(EcxKeymgmtTest, MatchesAndExportsLikeDefault) {

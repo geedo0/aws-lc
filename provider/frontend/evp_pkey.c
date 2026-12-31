@@ -162,7 +162,7 @@ int awslc_prov_pkey_import(void *keydata, int selection,
   pkey = has_private
              ? awslc_prov_be_pkey_new_private(key->info->type, seed, seed_len,
                                               priv, priv_len)
-             : awslc_prov_be_pkey_new_public(key->info->type, pub, pub_len);
+             : awslc_prov_be_pkey_import_public(key->info->type, pub, pub_len);
   if (!AWSLC_PROV_CALL_END(&call, pkey != NULL, key->info->name)) {
     return 0;
   }

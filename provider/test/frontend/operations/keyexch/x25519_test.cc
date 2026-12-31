@@ -53,16 +53,17 @@ TEST_F(X25519KeyexchTest, AnswersSizeQueryAndRefusesShortBuffer) {
   EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
 }
 
-// AWS-LC, not the provider, rejects the all-zero shared secret a low-order
-// public key produces.
+// AWS-LC, not the provider, rejects the all-zero shared secret a peer's share
+// of small order produces.
 TEST_F(X25519KeyexchTest, ReportsAwslcRejectionOfLowOrderPeer) {
   PkeyPtr key = Generate(kRequireAwslc);
+  PkeyPtr peer(EVP_PKEY_new());
   ASSERT_TRUE(key);
-  ParamsPtr params = OctetParams({{OSSL_PKEY_PARAM_PUB_KEY, Bytes(32, 0)}});
-  ASSERT_TRUE(params);
-  PkeyPtr peer =
-      FromData(kX25519, kRequireAwslc, EVP_PKEY_PUBLIC_KEY, params.get());
   ASSERT_TRUE(peer);
+  ASSERT_GT(EVP_PKEY_copy_parameters(peer.get(), key.get()), 0);
+  const Bytes share(32, 0);
+  ASSERT_TRUE(
+      EVP_PKEY_set1_encoded_public_key(peer.get(), share.data(), share.size()));
 
   ERR_clear_error();
   EXPECT_TRUE(Derive(key.get(), peer.get(), kRequireAwslc).empty());

@@ -29,8 +29,8 @@ typedef enum {
 
 // A new key pair whose public key AWS-LC derives. ML-KEM and ML-DSA keys come
 // from |seed|, the expanded key |priv|, or both, a NULL pointer being an absent
-// value, and keep any seed they were given. Of both, AWS-LC refuses a |priv| that
-// is not |seed|'s expanded key. The other types ignore |seed|.
+// value, and keep any seed they were given. Of both, AWS-LC refuses a |priv|
+// that is not |seed|'s expanded key. The other types ignore |seed|.
 void *awslc_prov_be_pkey_new_private(AWSLC_PROV_PKEY_TYPE type,
                                      const unsigned char *seed, size_t seed_len,
                                      const unsigned char *priv,
@@ -42,6 +42,14 @@ void *awslc_prov_be_pkey_new_private(AWSLC_PROV_PKEY_TYPE type,
 void *awslc_prov_be_pkey_new_public(AWSLC_PROV_PKEY_TYPE type,
                                     const unsigned char *pub, size_t pub_len);
 
+// As awslc_prov_be_pkey_new_public, but AWS-LC also refuses a key that no
+// operation could use: an X25519 point of small order, or an Ed25519 string
+// that is no curve point. The X25519 check costs an exchange, so the share a
+// peer sends does not get it: the derive that follows refuses the same points.
+void *awslc_prov_be_pkey_import_public(AWSLC_PROV_PKEY_TYPE type,
+                                       const unsigned char *pub,
+                                       size_t pub_len);
+
 // A new key holding only the public key of |key|, a |type| key.
 void *awslc_prov_be_pkey_new_public_copy(AWSLC_PROV_PKEY_TYPE type,
                                          const void *key);
@@ -50,8 +58,8 @@ void *awslc_prov_be_pkey_new_public_copy(AWSLC_PROV_PKEY_TYPE type,
 void *awslc_prov_be_pkey_generate(AWSLC_PROV_PKEY_TYPE type);
 
 // Whether |key|, a |type| key, is valid, and with |include_private| whether its
-// halves match. X25519 and Ed25519 keys always pass: AWS-LC derives every pair
-// and has no check for a public key.
+// halves match. X25519 and Ed25519 keys always pass: importing one checks it,
+// and libcrypto runs this on the peer of every exchange.
 int awslc_prov_be_pkey_check(AWSLC_PROV_PKEY_TYPE type, const void *key,
                              int include_private);
 
