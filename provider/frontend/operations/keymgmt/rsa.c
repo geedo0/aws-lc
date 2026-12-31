@@ -443,11 +443,6 @@ static int awslc_prov_rsa_read_components(
                            OSSL_PKEY_PARAM_RSA_DERIVE_FROM_PQ);
     return 0;
   }
-  if (crt != 0 && crt != AWSLC_PROV_RSA_CRT_COUNT) {
-    AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           AWSLC_PROV_RSA_NAME);
-    return 0;
-  }
   return 1;
 }
 

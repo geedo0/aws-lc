@@ -52,11 +52,10 @@ static RSA *awslc_prov_rsa_from_bns(
     return large_e ? RSA_new_public_key_large_e(n, e)
                    : RSA_new_public_key(n, e);
   }
-  if (d != NULL && crt == 0) {
-    // There is no _large_e form of this constructor, so a large e is refused.
-    return RSA_new_private_key_no_crt(n, e, d);
+  if (d == NULL) {
+    return NULL;
   }
-  if (d != NULL && crt == AWSLC_PROV_RSA_CRT_COUNT) {
+  if (crt == AWSLC_PROV_RSA_CRT_COUNT) {
     const BIGNUM *p = bn[AWSLC_PROV_RSA_P];
     const BIGNUM *q = bn[AWSLC_PROV_RSA_Q];
     const BIGNUM *dmp1 = bn[AWSLC_PROV_RSA_DMP1];
@@ -67,7 +66,11 @@ static RSA *awslc_prov_rsa_from_bns(
                ? RSA_new_private_key_large_e(n, e, d, p, q, dmp1, dmq1, iqmp)
                : RSA_new_private_key(n, e, d, p, q, dmp1, dmq1, iqmp);
   }
-  return NULL;
+  // AWS-LC builds a key from all of the CRT values or none, so an incomplete
+  // set is dropped, p and q included. Such a key signs and decrypts more slowly
+  // and exports only n, e, and d. This constructor has no _large_e form, so a
+  // large e is refused.
+  return RSA_new_private_key_no_crt(n, e, d);
 }
 
 // |rsa| restricted by |pss|, as an EVP_PKEY_RSA_PSS key. AWS-LC attaches

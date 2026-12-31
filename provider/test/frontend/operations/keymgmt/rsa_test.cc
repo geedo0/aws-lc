@@ -414,6 +414,87 @@ TEST_F(RsaKeymgmtTest, ImportsEverySupportedShape) {
   }
 }
 
+TEST_F(RsaKeymgmtTest, KeepsNoCrtValueWhenOneIsMissing) {
+  PkeyPtr decoded = Decode();
+  ASSERT_TRUE(decoded);
+  const std::vector<unsigned char> want = Sign(decoded.get(), kRequireDefault);
+  ASSERT_FALSE(want.empty());
+  Components kept = Exported(decoded.get());
+  for (const char *name :
+       {OSSL_PKEY_PARAM_RSA_FACTOR1, OSSL_PKEY_PARAM_RSA_FACTOR2,
+        OSSL_PKEY_PARAM_RSA_EXPONENT1, OSSL_PKEY_PARAM_RSA_EXPONENT2,
+        OSSL_PKEY_PARAM_RSA_COEFFICIENT1}) {
+    kept.erase(name);
+  }
+  const std::vector<std::string> no_crt = {OSSL_PKEY_PARAM_RSA_EXPONENT1,
+                                           OSSL_PKEY_PARAM_RSA_EXPONENT2,
+                                           OSSL_PKEY_PARAM_RSA_COEFFICIENT1};
+  std::vector<std::string> p_only = no_crt;
+  p_only.push_back(OSSL_PKEY_PARAM_RSA_FACTOR2);
+
+  const struct {
+    const char *label;
+    std::vector<std::string> omit;
+  } cases[] = {{"no coefficient", {OSSL_PKEY_PARAM_RSA_COEFFICIENT1}},
+               {"p and q only", no_crt},
+               {"p only", p_only}};
+  for (const auto &c : cases) {
+    SCOPED_TRACE(c.label);
+    ParamsPtr params = ComponentParams(decoded.get(), c.omit);
+    ASSERT_TRUE(params);
+    PkeyPtr ours =
+        FromData("RSA", kRequireAwslc, EVP_PKEY_KEYPAIR, params.get());
+    ASSERT_TRUE(ours);
+    EXPECT_EQ(kept, Exported(ours.get()));
+    EXPECT_EQ(want, Sign(ours.get(), kRequireAwslc));
+  }
+
+  {
+    SCOPED_TRACE("restricted RSA-PSS key, which AWS-LC reads only complete");
+    char digest[] = "SHA2-256";
+    const OSSL_PARAM restriction[] = {
+        OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_RSA_DIGEST, digest, 0),
+        OSSL_PARAM_construct_end()};
+    ParamsPtr components = ComponentParams(decoded.get(), no_crt);
+    ASSERT_TRUE(components);
+    ParamsPtr params(OSSL_PARAM_merge(components.get(), restriction));
+    ASSERT_TRUE(params);
+    ERR_clear_error();
+    EXPECT_FALSE(
+        FromData("RSA-PSS", kRequireAwslc, EVP_PKEY_KEYPAIR, params.get()));
+    const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+    ASSERT_FALSE(ours.empty());
+    EXPECT_NE(std::string::npos, ours[0].data.find("VALUE_MISSING"))
+        << ours[0].data;
+  }
+  {
+    // Such a key has no provider to fall back to when awslc refuses it.
+    SCOPED_TRACE("RSA object with p and q only");
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    RSA *rsa = RSA_new();
+    PkeyPtr legacy(EVP_PKEY_new());
+    ASSERT_NE(nullptr, rsa);
+    ASSERT_TRUE(legacy);
+    ASSERT_TRUE(EVP_PKEY_assign_RSA(legacy.get(), rsa));
+    ASSERT_TRUE(
+        RSA_set0_key(rsa, GetBn(decoded.get(), OSSL_PKEY_PARAM_RSA_N).release(),
+                     GetBn(decoded.get(), OSSL_PKEY_PARAM_RSA_E).release(),
+                     GetBn(decoded.get(), OSSL_PKEY_PARAM_RSA_D).release()));
+    ASSERT_TRUE(RSA_set0_factors(
+        rsa, GetBn(decoded.get(), OSSL_PKEY_PARAM_RSA_FACTOR1).release(),
+        GetBn(decoded.get(), OSSL_PKEY_PARAM_RSA_FACTOR2).release()));
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+    std::string signer;
+    EXPECT_EQ(want, Sign(legacy.get(), kPreferAwslc, &signer));
+    EXPECT_EQ(kProviderName, signer);
+  }
+}
+
 TEST_F(RsaKeymgmtTest, RefusesShapesAwslcCannotRepresent) {
   PkeyPtr decoded = Decode();
   ASSERT_TRUE(decoded);
@@ -425,15 +506,6 @@ TEST_F(RsaKeymgmtTest, RefusesShapesAwslcCannotRepresent) {
     const char *refused;
   };
   const Case cases[] = {
-      {"partial CRT set",
-       {OSSL_PKEY_PARAM_RSA_COEFFICIENT1},
-       -1,
-       "RSA"},
-      {"factors without CRT values",
-       {OSSL_PKEY_PARAM_RSA_EXPONENT1, OSSL_PKEY_PARAM_RSA_EXPONENT2,
-        OSSL_PKEY_PARAM_RSA_COEFFICIENT1},
-       -1,
-       "RSA"},
       {"derive-from-pq",
        {OSSL_PKEY_PARAM_RSA_EXPONENT1, OSSL_PKEY_PARAM_RSA_EXPONENT2,
         OSSL_PKEY_PARAM_RSA_COEFFICIENT1},

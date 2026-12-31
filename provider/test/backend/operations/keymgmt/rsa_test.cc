@@ -222,12 +222,6 @@ TEST_F(BackendRsaTest, RefusesShapesWithoutAConstructor) {
                                          AWSLC_PROV_RSA_P, AWSLC_PROV_RSA_Q})
                                       .data(),
                                   nullptr));
-  EXPECT_EQ(nullptr,
-            awslc_prov_be_rsa_new(
-                Shape({AWSLC_PROV_RSA_N, AWSLC_PROV_RSA_E, AWSLC_PROV_RSA_D,
-                       AWSLC_PROV_RSA_P, AWSLC_PROV_RSA_Q})
-                    .data(),
-                nullptr));
 }
 
 // A 35-bit e is past AWS-LC's default bound, so it takes the _large_e
