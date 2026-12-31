@@ -449,6 +449,15 @@ TEST(SHA3Test, NISTTestVectors) {
                 });
 }
 
+TEST(SHA3Test, UpdateAfterFinal) {
+  uint8_t out[EVP_MAX_MD_SIZE];
+  bssl::ScopedEVP_MD_CTX ctx;
+  ASSERT_TRUE(EVP_DigestInit_ex(ctx.get(), EVP_sha3_256(), nullptr));
+  ASSERT_TRUE(EVP_DigestUpdate(ctx.get(), "abc", 3));
+  ASSERT_TRUE(EVP_DigestFinal_ex(ctx.get(), out, nullptr));
+  EXPECT_FALSE(EVP_DigestUpdate(ctx.get(), "abc", 3));
+}
+
 TEST(SHA3Test, NISTTestVectors_SingleShot) {
   FileTestGTest("crypto/fipsmodule/sha/testvectors/SHA3_224ShortMsg.txt",
                 [](FileTest *t) {
