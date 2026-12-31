@@ -54,7 +54,7 @@ $ openssl list -digest-algorithms -provider awslc
 
 | Family | Variants |
 |---|---|
-| EC | `P-224`, `P-256`, `P-384`, `P-521`, `secp256k1` |
+| EC | `P-224`, `P-256`, `P-384`, `P-521`, `secp256k1`, `brainpoolP224r1`, `brainpoolP256r1`, `brainpoolP320r1`, `brainpoolP384r1`, `brainpoolP512r1` |
 | Ed25519 | `ED25519` |
 | ML-DSA | `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` |
 | ML-KEM | `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024` |

@@ -43,6 +43,11 @@ static const struct {
     [AWSLC_PROV_EC_P384] = {"secp384r1", "P-384"},
     [AWSLC_PROV_EC_P521] = {"secp521r1", "P-521"},
     [AWSLC_PROV_EC_SECP256K1] = {"secp256k1", NULL},
+    [AWSLC_PROV_EC_BRAINPOOL_P224R1] = {"brainpoolP224r1", NULL},
+    [AWSLC_PROV_EC_BRAINPOOL_P256R1] = {"brainpoolP256r1", NULL},
+    [AWSLC_PROV_EC_BRAINPOOL_P320R1] = {"brainpoolP320r1", NULL},
+    [AWSLC_PROV_EC_BRAINPOOL_P384R1] = {"brainpoolP384r1", NULL},
+    [AWSLC_PROV_EC_BRAINPOOL_P512R1] = {"brainpoolP512r1", NULL},
 };
 
 static const struct {
@@ -260,6 +265,15 @@ static int awslc_prov_ec_read_curve(const AWSLC_PROV_CTX *provctx,
       if (strcasecmp(name, awslc_prov_ec_curves[c].name) == 0 ||
           (awslc_prov_ec_curves[c].nist_name != NULL &&
            strcasecmp(name, awslc_prov_ec_curves[c].nist_name) == 0)) {
+        AWSLC_PROV_CALL call;
+
+        // An older AWS-LC may lack the curve.
+        awslc_prov_call_begin(&call, provctx);
+        if (!AWSLC_PROV_CALL_END(
+                &call, awslc_prov_be_ec_order_bits((AWSLC_PROV_EC_CURVE)c) != 0,
+                p->key)) {
+          return 0;
+        }
         *curve = (AWSLC_PROV_EC_CURVE)c;
         return 1;
       }

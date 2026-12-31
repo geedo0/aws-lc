@@ -16,6 +16,11 @@ static const int awslc_prov_ec_nids[AWSLC_PROV_EC_CURVE_COUNT] = {
     [AWSLC_PROV_EC_P384] = NID_secp384r1,
     [AWSLC_PROV_EC_P521] = NID_secp521r1,
     [AWSLC_PROV_EC_SECP256K1] = NID_secp256k1,
+    [AWSLC_PROV_EC_BRAINPOOL_P224R1] = NID_brainpoolP224r1,
+    [AWSLC_PROV_EC_BRAINPOOL_P256R1] = NID_brainpoolP256r1,
+    [AWSLC_PROV_EC_BRAINPOOL_P320R1] = NID_brainpoolP320r1,
+    [AWSLC_PROV_EC_BRAINPOOL_P384R1] = NID_brainpoolP384r1,
+    [AWSLC_PROV_EC_BRAINPOOL_P512R1] = NID_brainpoolP512r1,
 };
 
 // |curve|'s static group, which needs no free.

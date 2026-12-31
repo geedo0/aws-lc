@@ -201,9 +201,16 @@ class EcKeymgmtTest : public EcTest {
 // default's.
 TEST_F(EcKeymgmtTest, KeysMatchDefaultOnEachCurve) {
   for (const char *group :
-       {"P-224", "prime256v1", "secp384r1", "P-521", "secp256k1"}) {
+       {"P-224", "prime256v1", "secp384r1", "P-521", "secp256k1",
+        "brainpoolP224r1", "brainpoolP256r1", "brainpoolP320r1",
+        "brainpoolP384r1", "brainpoolP512r1"}) {
     SCOPED_TRACE(group);
     PkeyPtr original = Generate(kRequireDefault, group);
+    // Amazon Linux's OpenSSL leaves this one curve out.
+    if (!original && std::string(group) == "brainpoolP224r1") {
+      EXPECT_TRUE(Generate(kRequireAwslc, group));
+      continue;
+    }
     ASSERT_TRUE(original);
     PkeyPtr imported = CopyTo(original.get(), kRequireAwslc);
     ASSERT_TRUE(imported);
@@ -488,11 +495,12 @@ TEST_F(EcKeymgmtTest, PrivateKeyAlwaysHasItsOwnPublicKey) {
 // Curves and encodings AWS-LC does not serve are refused by name, at import and
 // at key generation, rather than replaced by one it does.
 TEST_F(EcKeymgmtTest, RefusesWhatAwslcCannotRepresent) {
-  PkeyPtr brainpool = Generate(kRequireDefault, "brainpoolP256r1");
-  ASSERT_TRUE(brainpool);
-  ERR_clear_error();
-  EXPECT_FALSE(CopyTo(brainpool.get(), kRequireAwslc));
-  EXPECT_FALSE(GenCtx(kRequireAwslc, "brainpoolP256r1"));
+  OSSL_PARAM twist[] = {
+      OSSL_PARAM_construct_utf8_string(
+          OSSL_PKEY_PARAM_GROUP_NAME, const_cast<char *>("brainpoolP256t1"), 0),
+      OSSL_PARAM_construct_end()};
+  EXPECT_FALSE(FromData("EC", kRequireAwslc, EVP_PKEY_KEY_PARAMETERS, twist));
+  EXPECT_FALSE(GenCtx(kRequireAwslc, "brainpoolP256t1"));
   std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
   ASSERT_EQ(2u, ours.size());
   EXPECT_EQ(OSSL_PKEY_PARAM_GROUP_NAME, ours[0].data);
@@ -538,7 +546,7 @@ TEST_F(EcKeymgmtTest, ReportsKeygenFipsIndicator) {
   const struct {
     const char *group;
     int approved;
-  } kCases[] = {{"P-256", 1}, {"secp256k1", 0}};
+  } kCases[] = {{"P-256", 1}, {"secp256k1", 0}, {"brainpoolP256r1", 0}};
   for (const auto &c : kCases) {
     SCOPED_TRACE(c.group);
     UnapprovedCallCounter unapproved(libctx());

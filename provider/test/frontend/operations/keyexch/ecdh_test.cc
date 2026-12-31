@@ -92,7 +92,7 @@ class EcdhTest : public EcTest {
 
 // Each provider derives with its own private key and the other's public one.
 TEST_F(EcdhTest, AgreesWithDefaultInBothDirections) {
-  for (const char *group : {"P-256", "P-521", "secp256k1"}) {
+  for (const char *group : {"P-256", "P-521", "secp256k1", "brainpoolP320r1"}) {
     SCOPED_TRACE(group);
     PkeyPtr ours = Generate(kRequireAwslc, group);
     PkeyPtr theirs = Generate(kRequireDefault, group);
@@ -436,7 +436,8 @@ TEST_F(EcdhTest, ReportsFipsIndicatorByCurve) {
   const struct {
     const char *group;
     int approved;
-  } kCases[] = {{"P-256", kFipsBuild}, {"secp256k1", 0}};
+  } kCases[] = {
+      {"P-256", kFipsBuild}, {"secp256k1", 0}, {"brainpoolP256r1", 0}};
   for (const auto &c : kCases) {
     SCOPED_TRACE(c.group);
     PkeyPtr ours = Generate(kRequireDefault, c.group);

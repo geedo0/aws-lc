@@ -88,7 +88,8 @@ class EcdsaTest : public EcTest {
 // EVP_PKEY_get_size, which is all the room a caller may give the signature, is
 // default's too.
 TEST_F(EcdsaTest, InteroperatesWithDefaultOnEachCurve) {
-  for (const char *group : {"P-224", "P-256", "P-384", "P-521", "secp256k1"}) {
+  for (const char *group : {"P-224", "P-256", "P-384", "P-521", "secp256k1",
+                            "brainpoolP320r1", "brainpoolP512r1"}) {
     SCOPED_TRACE(group);
     PkeyPtr key = Generate(kRequireDefault, group);
     ASSERT_TRUE(key);
@@ -302,6 +303,7 @@ TEST_F(EcdsaTest, ReportsFipsIndicatorByEntryPoint) {
       {"P-256", "SHA2-256", kFipsBuild, kFipsBuild},
       {"P-256", "SHA1", 0, kFipsBuild},
       {"secp256k1", "SHA2-256", 0, 0},
+      {"brainpoolP256r1", "SHA2-256", 0, 0},
   };
   for (const auto &c : kCases) {
     SCOPED_TRACE(std::string(c.group) + " " + c.md);
@@ -390,8 +392,15 @@ TEST_F(EcdsaTest, AwslcRefusesDigest) {
 // The export of a key awslc cannot represent fails, and libcrypto then signs
 // with the provider that made the key.
 TEST_F(EcdsaTest, KeysAwslcRefusesAreStillSignedByDefault) {
-  PkeyPtr key = Generate(kRequireDefault, "brainpoolP256r1");
-  ASSERT_TRUE(key);
+  PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), "EC", kRequireDefault));
+  EVP_PKEY *raw = nullptr;
+  ASSERT_TRUE(ctx);
+  ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
+  ASSERT_GT(EVP_PKEY_CTX_set_group_name(ctx.get(), "P-256"), 0);
+  ASSERT_GT(EVP_PKEY_CTX_set_ec_param_enc(ctx.get(), OPENSSL_EC_EXPLICIT_CURVE),
+            0);
+  ASSERT_GT(EVP_PKEY_generate(ctx.get(), &raw), 0);
+  PkeyPtr key(raw);
   std::string signer;
   EXPECT_FALSE(Sign(key.get(), "?provider=awslc", kDigest, &signer).empty());
   EXPECT_EQ("default", signer);
