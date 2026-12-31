@@ -52,13 +52,12 @@ int awslc_prov_param_get_bn(const AWSLC_PROV_CTX *provctx,
                             const OSSL_PARAM params[], const char *key,
                             AWSLC_PROV_BN_BYTES *out);
 
-// Read the octet-string param |key| from |params| as a pointer into it. An
-// absent key and an empty value both succeed with |*data| NULL and |*len|
-// zero, so a caller cannot mistake an empty value for one it was given. A
-// param of another type, or one whose data is missing rather than empty,
-// raises AWSLC_PROV_R_INVALID_PARAMETER naming |key|.
-int awslc_prov_param_get_octets(const AWSLC_PROV_CTX *provctx,
-                                const OSSL_PARAM params[], const char *key,
+// Read the octet string |p| as a pointer into it. |*data| is NULL only when |p|
+// is; an empty value is non-NULL with |*len| zero. A param of another type, or
+// one with a length but no data, raises AWSLC_PROV_R_INVALID_PARAMETER naming
+// it. OSSL_PARAM_get_octet_string_ptr is no substitute: it passes on NULL data,
+// and dereferences NULL data in an OSSL_PARAM_OCTET_PTR.
+int awslc_prov_param_get_octets(const AWSLC_PROV_CTX *ctx, const OSSL_PARAM *p,
                                 const unsigned char **data, size_t *len);
 
 // Answer a request for |key| in |params| with |bn| under OSSL_PARAM_set_BN's

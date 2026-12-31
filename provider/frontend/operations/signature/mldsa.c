@@ -154,8 +154,7 @@ static int awslc_prov_mldsa_sig_set_ctx_params(void *vctx,
     // default provider does, so a caller that ignores the failure signs under
     // no context rather than a stale one.
     ctx->context_len = 0;
-    if (!awslc_prov_param_get_octets(ctx->provctx, params, p->key, &context,
-                                     &context_len)) {
+    if (!awslc_prov_param_get_octets(ctx->provctx, p, &context, &context_len)) {
       return 0;
     }
     if (context_len > sizeof(ctx->context)) {

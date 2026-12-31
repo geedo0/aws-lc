@@ -245,16 +245,24 @@ static int awslc_prov_mlkem_import(void *keydata, int selection,
   // A public key alone is accepted under a private selection: OpenSSL's hybrid
   // key managers import their ML-KEM halves that way.
   if (((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0 &&
-       (!awslc_prov_param_get_octets(key->provctx, params,
-                                     OSSL_PKEY_PARAM_ML_KEM_SEED, &seed,
-                                     &seed_len) ||
-        !awslc_prov_param_get_octets(key->provctx, params,
-                                     OSSL_PKEY_PARAM_PRIV_KEY, &priv,
-                                     &priv_len))) ||
-      !awslc_prov_param_get_octets(key->provctx, params,
-                                   OSSL_PKEY_PARAM_PUB_KEY, &pub, &pub_len)) {
+       (!awslc_prov_param_get_octets(
+            key->provctx,
+            OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_ML_KEM_SEED), &seed,
+            &seed_len) ||
+        !awslc_prov_param_get_octets(
+            key->provctx,
+            OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PRIV_KEY), &priv,
+            &priv_len))) ||
+      !awslc_prov_param_get_octets(
+          key->provctx,
+          OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PUB_KEY), &pub,
+          &pub_len)) {
     return 0;
   }
+  // An empty value counts as absent, as in OpenSSL's default provider.
+  seed = seed_len == 0 ? NULL : seed;
+  priv = priv_len == 0 ? NULL : priv;
+  pub = pub_len == 0 ? NULL : pub;
   if (seed == NULL && priv == NULL && pub == NULL) {
     AWSLC_PROV_ERROR_RAISE(key->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            awslc_prov_mlkem_key_name(key));
@@ -410,7 +418,6 @@ static const OSSL_PARAM *awslc_prov_mlkem_gettable_params(void *provctx) {
 static int awslc_prov_mlkem_set_params(void *keydata,
                                        const OSSL_PARAM params[]) {
   AWSLC_PROV_MLKEM_KEY *key = (AWSLC_PROV_MLKEM_KEY *)keydata;
-  const OSSL_PARAM *p = NULL;
   const unsigned char *pub = NULL;
   size_t pub_len = 0;
   AWSLC_PROV_CALL call;
@@ -418,14 +425,14 @@ static int awslc_prov_mlkem_set_params(void *keydata,
   if (key == NULL) {
     return 0;
   }
-  p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY);
-  if (p == NULL) {
-    return 1;
-  }
-  if (!awslc_prov_param_get_octets(key->provctx, params,
-                                   OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, &pub,
-                                   &pub_len)) {
+  if (!awslc_prov_param_get_octets(
+          key->provctx,
+          OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY),
+          &pub, &pub_len)) {
     return 0;
+  }
+  if (pub == NULL) {
+    return 1;
   }
   if (key->pkey != NULL) {
     AWSLC_PROV_ERROR_RAISE(key->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
@@ -500,9 +507,7 @@ static int awslc_prov_mlkem_gen_set_params(void *genctx,
     return 1;
   }
   awslc_prov_mlkem_gen_clear_seed(gctx);
-  if (!awslc_prov_param_get_octets(gctx->provctx, params,
-                                   OSSL_PKEY_PARAM_ML_KEM_SEED, &seed,
-                                   &seed_len)) {
+  if (!awslc_prov_param_get_octets(gctx->provctx, p, &seed, &seed_len)) {
     return 0;
   }
   if (seed_len != sizeof(gctx->seed)) {

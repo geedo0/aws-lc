@@ -345,31 +345,6 @@ static int awslc_prov_ec_read_settings(const AWSLC_PROV_CTX *provctx,
   return 1;
 }
 
-// Read the encoded point |key| names into |*pub| and |*pub_len|. An absent one
-// leaves |*pub| NULL.
-static int awslc_prov_ec_read_point(const AWSLC_PROV_CTX *provctx,
-                                    const OSSL_PARAM params[], const char *key,
-                                    const unsigned char **pub,
-                                    size_t *pub_len) {
-  const OSSL_PARAM *p = OSSL_PARAM_locate_const(params, key);
-
-  *pub = NULL;
-  *pub_len = 0;
-  if (p == NULL) {
-    return 1;
-  }
-  // OSSL_PARAM_get_octet_string_ptr also takes an OSSL_PARAM_OCTET_PTR, and
-  // dereferences its |data| to find the caller's pointer.
-  if (p->data_type != OSSL_PARAM_OCTET_STRING || p->data == NULL ||
-      p->data_size == 0) {
-    AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, key);
-    return 0;
-  }
-  *pub = (const unsigned char *)p->data;
-  *pub_len = p->data_size;
-  return 1;
-}
-
 static int awslc_prov_ec_import(void *keydata, int selection,
                                 const OSSL_PARAM params[]) {
   AWSLC_PROV_EC_KEY *key = (AWSLC_PROV_EC_KEY *)keydata;
@@ -403,8 +378,10 @@ static int awslc_prov_ec_import(void *keydata, int selection,
     return 0;
   }
   if (((selection & OSSL_KEYMGMT_SELECT_KEYPAIR) != 0 &&
-       !awslc_prov_ec_read_point(key->provctx, params, OSSL_PKEY_PARAM_PUB_KEY,
-                                 &pub, &pub_len)) ||
+       !awslc_prov_param_get_octets(
+           key->provctx,
+           OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PUB_KEY), &pub,
+           &pub_len)) ||
       ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0 &&
        !awslc_prov_param_get_bn(key->provctx, params, OSSL_PKEY_PARAM_PRIV_KEY,
                                 &priv))) {
@@ -723,9 +700,10 @@ static int awslc_prov_ec_set_params(void *keydata, const OSSL_PARAM params[]) {
   if (key == NULL) {
     return 0;
   }
-  if (!awslc_prov_ec_read_point(key->provctx, params,
-                                OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, &pub,
-                                &pub_len)) {
+  if (!awslc_prov_param_get_octets(
+          key->provctx,
+          OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY),
+          &pub, &pub_len)) {
     return 0;
   }
   settings = key->settings;

@@ -115,27 +115,20 @@ static int awslc_prov_param_is_integer(const OSSL_PARAM *p) {
          p->data_type == OSSL_PARAM_INTEGER;
 }
 
-int awslc_prov_param_get_octets(const AWSLC_PROV_CTX *provctx,
-                                const OSSL_PARAM params[], const char *key,
+int awslc_prov_param_get_octets(const AWSLC_PROV_CTX *ctx, const OSSL_PARAM *p,
                                 const unsigned char **data, size_t *len) {
-  const OSSL_PARAM *p = OSSL_PARAM_locate_const(params, key);
-
   *data = NULL;
   *len = 0;
   if (p == NULL) {
     return 1;
   }
-  // OSSL_PARAM_get_octet_string_ptr also takes an OSSL_PARAM_OCTET_PTR, and
-  // dereferences its data without checking for NULL.
   if (p->data_type != OSSL_PARAM_OCTET_STRING ||
       (p->data == NULL && p->data_size != 0)) {
-    AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, key);
+    AWSLC_PROV_ERROR_RAISE(ctx, AWSLC_PROV_R_INVALID_PARAMETER, p->key);
     return 0;
   }
-  if (p->data_size > 0) {
-    *data = (const unsigned char *)p->data;
-    *len = p->data_size;
-  }
+  *data = (const unsigned char *)(p->data == NULL ? "" : p->data);
+  *len = p->data_size;
   return 1;
 }
 

@@ -193,31 +193,6 @@ static int awslc_prov_ecx_validate(const void *keydata, int selection,
   return 1;
 }
 
-// Read the raw key param |name| from |params| as a pointer into it, leaving
-// |*data| NULL only when it is absent. A present param without data is refused:
-// AWS-LC reads as many bytes as the length claims. The type is checked rather
-// than left to OSSL_PARAM_get_octet_string_ptr, which also takes an
-// OSSL_PARAM_OCTET_PTR and dereferences its NULL data.
-static int awslc_prov_ecx_param_get_key(const AWSLC_PROV_CTX *provctx,
-                                        const OSSL_PARAM params[],
-                                        const char *name,
-                                        const unsigned char **data,
-                                        size_t *len) {
-  const OSSL_PARAM *p = OSSL_PARAM_locate_const(params, name);
-
-  *data = NULL;
-  if (p == NULL) {
-    return 1;
-  }
-  if (p->data_type != OSSL_PARAM_OCTET_STRING || p->data == NULL) {
-    AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, name);
-    return 0;
-  }
-  *data = (const unsigned char *)p->data;
-  *len = p->data_size;
-  return 1;
-}
-
 static int awslc_prov_ecx_import(void *keydata, int selection,
                                  const OSSL_PARAM params[]) {
   AWSLC_PROV_ECX_KEY *key = (AWSLC_PROV_ECX_KEY *)keydata;
@@ -240,10 +215,14 @@ static int awslc_prov_ecx_import(void *keydata, int selection,
   // A public key alone is accepted under a private selection: OpenSSL's hybrid
   // key managers import their X25519 halves that way.
   if (((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0 &&
-       !awslc_prov_ecx_param_get_key(
-           key->provctx, params, OSSL_PKEY_PARAM_PRIV_KEY, &priv, &priv_len)) ||
-      !awslc_prov_ecx_param_get_key(key->provctx, params,
-                                    OSSL_PKEY_PARAM_PUB_KEY, &pub, &pub_len)) {
+       !awslc_prov_param_get_octets(
+           key->provctx,
+           OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PRIV_KEY), &priv,
+           &priv_len)) ||
+      !awslc_prov_param_get_octets(
+          key->provctx,
+          OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PUB_KEY), &pub,
+          &pub_len)) {
     return 0;
   }
   if (priv == NULL && pub == NULL) {
@@ -393,9 +372,10 @@ static int awslc_prov_x25519_set_params(void *keydata,
   if (key == NULL) {
     return 0;
   }
-  if (!awslc_prov_ecx_param_get_key(key->provctx, params,
-                                    OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, &pub,
-                                    &pub_len)) {
+  if (!awslc_prov_param_get_octets(
+          key->provctx,
+          OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY),
+          &pub, &pub_len)) {
     return 0;
   }
   if (pub == NULL) {

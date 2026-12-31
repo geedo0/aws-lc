@@ -236,16 +236,24 @@ static int awslc_prov_mldsa_import(void *keydata, int selection,
   // A public key alone is accepted under a private selection, as OpenSSL's
   // default provider does.
   if (((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0 &&
-       (!awslc_prov_param_get_octets(key->provctx, params,
-                                     OSSL_PKEY_PARAM_ML_DSA_SEED, &seed,
-                                     &seed_len) ||
-        !awslc_prov_param_get_octets(key->provctx, params,
-                                     OSSL_PKEY_PARAM_PRIV_KEY, &priv,
-                                     &priv_len))) ||
-      !awslc_prov_param_get_octets(key->provctx, params,
-                                   OSSL_PKEY_PARAM_PUB_KEY, &pub, &pub_len)) {
+       (!awslc_prov_param_get_octets(
+            key->provctx,
+            OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_ML_DSA_SEED), &seed,
+            &seed_len) ||
+        !awslc_prov_param_get_octets(
+            key->provctx,
+            OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PRIV_KEY), &priv,
+            &priv_len))) ||
+      !awslc_prov_param_get_octets(
+          key->provctx,
+          OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PUB_KEY), &pub,
+          &pub_len)) {
     return 0;
   }
+  // An empty value counts as absent, as in OpenSSL's default provider.
+  seed = seed_len == 0 ? NULL : seed;
+  priv = priv_len == 0 ? NULL : priv;
+  pub = pub_len == 0 ? NULL : pub;
   if (seed == NULL && priv == NULL && pub == NULL) {
     AWSLC_PROV_ERROR_RAISE(key->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            awslc_prov_mldsa_key_name(key));
@@ -443,9 +451,7 @@ static int awslc_prov_mldsa_gen_set_params(void *genctx,
     return 1;
   }
   gctx->has_seed = 0;
-  if (!awslc_prov_param_get_octets(gctx->provctx, params,
-                                   OSSL_PKEY_PARAM_ML_DSA_SEED, &seed,
-                                   &seed_len)) {
+  if (!awslc_prov_param_get_octets(gctx->provctx, p, &seed, &seed_len)) {
     return 0;
   }
   if (seed_len != sizeof(gctx->seed)) {
