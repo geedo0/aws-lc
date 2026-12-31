@@ -522,6 +522,55 @@ TEST_F(RsaKeymgmtTest, DropsIncompleteCrtValues) {
   }
 }
 
+// AWS-LC works with a d that is not reduced, as long as it takes no more words
+// than n. A 1064-bit n leaves room in its top word, so d can pass n's bit
+// length and still work.
+TEST_F(RsaKeymgmtTest, RefusesPrivateExponentTooWideToUse) {
+  PkeyPtr key = Generate(kRequireDefault, 1064);
+  ASSERT_TRUE(key);
+  const std::vector<unsigned char> want = Sign(key.get(), kRequireDefault);
+  ASSERT_FALSE(want.empty());
+  BnPtr n = GetBn(key.get(), OSSL_PKEY_PARAM_RSA_N);
+  BnPtr e = GetBn(key.get(), OSSL_PKEY_PARAM_RSA_E);
+  BnPtr d = GetBn(key.get(), OSSL_PKEY_PARAM_RSA_D);
+  BnPtr p = GetBn(key.get(), OSSL_PKEY_PARAM_RSA_FACTOR1);
+  BnPtr q = GetBn(key.get(), OSSL_PKEY_PARAM_RSA_FACTOR2);
+  BnPtr order(BN_new());
+  BnPtr wide(BN_new());
+  std::unique_ptr<BN_CTX, decltype(&BN_CTX_free)> ctx(BN_CTX_new(),
+                                                      BN_CTX_free);
+  ASSERT_TRUE(n && e && d && p && q && order && wide && ctx);
+  ASSERT_TRUE(BN_sub_word(p.get(), 1));
+  ASSERT_TRUE(BN_sub_word(q.get(), 1));
+  ASSERT_TRUE(BN_mul(order.get(), p.get(), q.get(), ctx.get()));
+
+  for (const int bits : {1088, 1089}) {
+    SCOPED_TRACE(bits);
+    // A multiple of (p - 1)(q - 1) added to d leaves its effect unchanged.
+    ASSERT_TRUE(
+        BN_lshift(wide.get(), order.get(), bits - BN_num_bits(order.get())));
+    ASSERT_TRUE(BN_add(wide.get(), wide.get(), d.get()));
+    ASSERT_EQ(bits, BN_num_bits(wide.get()));
+    ParamsPtr params = BuildParams({{OSSL_PKEY_PARAM_RSA_N, n.get()},
+                                    {OSSL_PKEY_PARAM_RSA_E, e.get()},
+                                    {OSSL_PKEY_PARAM_RSA_D, wide.get()}});
+    ASSERT_TRUE(params);
+    ERR_clear_error();
+    PkeyPtr ours =
+        FromData("RSA", kRequireAwslc, EVP_PKEY_KEYPAIR, params.get());
+    if (bits == 1088) {
+      ASSERT_TRUE(ours);
+      EXPECT_EQ(want, Sign(ours.get(), kRequireAwslc));
+      continue;
+    }
+    EXPECT_FALSE(ours);
+    const std::vector<ErrorRecord> errors = ProviderErrors(DrainErrors());
+    ASSERT_FALSE(errors.empty());
+    EXPECT_NE(std::string::npos, errors[0].data.find("D_OUT_OF_RANGE"))
+        << errors[0].data;
+  }
+}
+
 TEST_F(RsaKeymgmtTest, RefusesShapesAwslcCannotRepresent) {
   PkeyPtr decoded = Decode();
   ASSERT_TRUE(decoded);

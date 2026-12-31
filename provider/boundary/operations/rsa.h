@@ -50,10 +50,10 @@ int awslc_prov_be_rsa_pss_params_supported(
 // A new RSA key from |components|, where a NULL |data| is an absent component.
 // The present set must include n and e, and d if it includes more. With d but
 // not all of the rest, the key is made from n, e, and d, plus p and q if both
-// are present. Any other set, or values AWS-LC rejects, return NULL. A non-NULL
-// |pss| makes AWS-LC enforce those restrictions on every signature the key
-// makes, and requires n and e or all eight components, with e of at most 33
-// bits.
+// are present. Any other set, or values AWS-LC rejects or cannot use, return
+// NULL. A non-NULL |pss| makes AWS-LC enforce those restrictions on every
+// signature the key makes, and requires n and e or all eight components, with e
+// of at most 33 bits.
 void *awslc_prov_be_rsa_new(
     const AWSLC_PROV_BN_BYTES components[AWSLC_PROV_RSA_COMPONENT_COUNT],
     const AWSLC_PROV_RSA_PSS_PARAMS *pss);

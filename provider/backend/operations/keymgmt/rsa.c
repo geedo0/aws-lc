@@ -42,6 +42,10 @@ static int awslc_prov_rsa_add_factors(RSA *rsa, const BIGNUM *p,
   return RSA_check_key(rsa);
 }
 
+static unsigned awslc_prov_rsa_bn_words(const BIGNUM *bn) {
+  return (BN_num_bits(bn) + BN_BITS2 - 1) / BN_BITS2;
+}
+
 static RSA *awslc_prov_rsa_from_bns(
     const BIGNUM *const bn[AWSLC_PROV_RSA_COMPONENT_COUNT]) {
   const BIGNUM *n = bn[AWSLC_PROV_RSA_N];
@@ -72,6 +76,12 @@ static RSA *awslc_prov_rsa_from_bns(
                    : RSA_new_public_key(n, e);
   }
   if (d == NULL) {
+    return NULL;
+  }
+  // RSA_check_key accepts a d of more words than n, but AWS-LC then fails every
+  // private key operation.
+  if (awslc_prov_rsa_bn_words(d) > awslc_prov_rsa_bn_words(n)) {
+    OPENSSL_PUT_ERROR(RSA, RSA_R_D_OUT_OF_RANGE);
     return NULL;
   }
   if (crt == AWSLC_PROV_RSA_CRT_COUNT) {
