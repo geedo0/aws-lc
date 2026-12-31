@@ -200,6 +200,7 @@ if(BUILD_TESTING AND NOT ANDROID)
     test/frontend/provider_test.cc
     test/frontend/rand_test.cc
     test/frontend/reachability_test.cc
+    test/frontend/thread_test.cc
     test/frontend/operations/asymciphers/rsa_test.cc
     test/frontend/operations/ciphers/aead_test.cc
     test/frontend/operations/ciphers/aes_test.cc
