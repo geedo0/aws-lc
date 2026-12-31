@@ -122,6 +122,24 @@ OPENSSL_EXPORT int KBKDF_ctr_hmac(uint8_t *out_key, size_t out_len,
                                   size_t secret_len, const uint8_t *info,
                                   size_t info_len);
 
+// X963KDF derives |out_len| bytes from |secret| and |info| with the ANSI X9.63
+// key derivation function, using |digest| as the hash function, and writes them
+// to |out_key|. |secret| is typically an ECDH shared secret. |info| is the
+// optional |SharedInfo| and may be zero length.
+//
+// It returns one on success and zero on error, including if |out_key| or
+// |secret| is empty, if |digest| is an extendable-output function, or if
+// |out_len| is not less than |EVP_MD_size(digest) * (2^32 - 1)|.
+//
+// This implementation adheres to Section 3.6.1 of SEC 1 version 2.0, available
+// at https://www.secg.org/sec1-v2.pdf. It differs from |SSKDF_digest| only in
+// hashing the counter after the secret instead of before it. It is not part of
+// the FIPS module and is never reported as approved by the service indicator.
+OPENSSL_EXPORT int X963KDF(uint8_t *out_key, size_t out_len,
+                           const EVP_MD *digest, const uint8_t *secret,
+                           size_t secret_len, const uint8_t *info,
+                           size_t info_len);
+
 // KDF support for EVP.
 
 
