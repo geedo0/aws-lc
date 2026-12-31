@@ -44,8 +44,9 @@ void *awslc_prov_be_pkey_new_public(AWSLC_PROV_PKEY_TYPE type,
 
 // As awslc_prov_be_pkey_new_public, but AWS-LC also refuses a key that no
 // operation could use: an X25519 point of small order, or an Ed25519 string
-// that is no curve point. The X25519 check costs an exchange, so the share a
-// peer sends does not get it: the derive that follows refuses the same points.
+// that is no curve point. The X25519 check costs an exchange, so a peer's share
+// set as an encoded public key does not get it: the derive that follows refuses
+// the same points. OpenSSL's hybrid key managers import a peer's share instead.
 void *awslc_prov_be_pkey_import_public(AWSLC_PROV_PKEY_TYPE type,
                                        const unsigned char *pub,
                                        size_t pub_len);
