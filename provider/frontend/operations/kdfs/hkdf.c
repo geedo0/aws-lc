@@ -258,7 +258,8 @@ static int awslc_prov_tls13_kdf_set_ctx_params(void *vctx,
   if (params == NULL || params->key == NULL) {
     return 1;
   }
-  // OpenSSL holds |data| for one call: setting anything without it clears it.
+  // OpenSSL 3.5 holds |data| for one call: setting anything without it clears
+  // it.
   awslc_prov_kdf_input_clear(&ctx->base.data);
   return awslc_prov_hkdf_set_common_params(ctx, params) &&
          awslc_prov_kdf_input_set(ctx->base.provctx, params,

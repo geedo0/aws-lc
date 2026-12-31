@@ -293,40 +293,36 @@ TEST_F(Tls13KdfTest, MatchesDefault) {
   }
 }
 
-// Inputs last until reset, except |data|, which the next set forgets.
-TEST_F(Tls13KdfTest, HoldsInputsLikeDefault) {
-  const auto run = [&](const char *propq) -> std::vector<Bytes> {
-    KdfCtxPtr ctx = NewCtx(kTls13Kdf, propq);
-    if (!ctx || !EVP_KDF_CTX_set_params(
-                    ctx.get(),
-                    Tls13Expand().Octets(OSSL_KDF_PARAM_DATA, "hash").get())) {
-      return {};
-    }
-    KdfCtxPtr copy(EVP_KDF_CTX_dup(ctx.get()));
-    if (!copy) {
-      return {};
-    }
-    std::vector<Bytes> out;
-    out.push_back(Derive(copy.get(), nullptr, 32));
-    out.push_back(Derive(
-        ctx.get(), KdfParams().Octets(OSSL_KDF_PARAM_KEY, kKey).get(), 32));
-    EVP_KDF_CTX_reset(ctx.get());
-    // No label, so one kept across the reset would change the output.
-    out.push_back(
-        Derive(ctx.get(),
-               KdfParams()
-                   .Int(OSSL_KDF_PARAM_MODE, EVP_KDF_HKDF_MODE_EXPAND_ONLY)
-                   .Utf8(OSSL_KDF_PARAM_DIGEST, "SHA2-256")
-                   .Octets(OSSL_KDF_PARAM_KEY, kKey)
-                   .Octets(OSSL_KDF_PARAM_PREFIX, "tls13 ")
-                   .get(),
-               32));
-    return out;
-  };
-  const std::vector<Bytes> expected = run(kRequireDefault);
-  ASSERT_EQ(3u, expected.size());
+// Inputs last until reset, except |data|, which the next set forgets. Default
+// keeps |data| from OpenSSL 3.6 on, so each expected value is a derivation of
+// its own.
+TEST_F(Tls13KdfTest, HoldsInputs) {
+  const KdfParams with_data = Tls13Expand().Octets(OSSL_KDF_PARAM_DATA, "hash");
+  // No label, so one kept across the reset would change the output.
+  const KdfParams no_label =
+      KdfParams()
+          .Int(OSSL_KDF_PARAM_MODE, EVP_KDF_HKDF_MODE_EXPAND_ONLY)
+          .Utf8(OSSL_KDF_PARAM_DIGEST, "SHA2-256")
+          .Octets(OSSL_KDF_PARAM_KEY, kKey)
+          .Octets(OSSL_KDF_PARAM_PREFIX, "tls13 ");
+  std::vector<Bytes> expected;
+  for (const KdfParams &params : {with_data, Tls13Expand(), no_label}) {
+    expected.push_back(Derive(kTls13Kdf, kRequireDefault, params, 32));
+    ASSERT_FALSE(expected.back().empty());
+  }
   EXPECT_EQ(3u, std::set<Bytes>(expected.begin(), expected.end()).size());
-  EXPECT_EQ(expected, run(kRequireAwslc));
+
+  KdfCtxPtr ctx = NewCtx(kTls13Kdf, kRequireAwslc);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(EVP_KDF_CTX_set_params(ctx.get(), KdfParams(with_data).get()));
+  KdfCtxPtr copy(EVP_KDF_CTX_dup(ctx.get()));
+  ASSERT_TRUE(copy);
+  EXPECT_EQ(expected[0], Derive(copy.get(), nullptr, 32));
+  EXPECT_EQ(expected[1],
+            Derive(ctx.get(),
+                   KdfParams().Octets(OSSL_KDF_PARAM_KEY, kKey).get(), 32));
+  EVP_KDF_CTX_reset(ctx.get());
+  EXPECT_EQ(expected[2], Derive(ctx.get(), KdfParams(no_label).get(), 32));
 }
 
 // AWS-LC always writes "tls13 ", so any other prefix must fail instead of
