@@ -3,7 +3,10 @@
 
 #include <openssl/ec_key.h>
 #include <openssl/evp.h>
+#include <openssl/kdf.h>
+#include <openssl/mem.h>
 
+#include "backend/utils.h"
 #include "boundary/operations/ec.h"
 
 static EVP_PKEY *awslc_prov_ecdh_pkey_new(void *ec) {
@@ -55,4 +58,18 @@ int awslc_prov_be_ecdh_set_peer(void *ecdh, void *ec) {
 
 int awslc_prov_be_ecdh_derive(void *ecdh, unsigned char *out, size_t *out_len) {
   return ecdh != NULL && EVP_PKEY_derive((EVP_PKEY_CTX *)ecdh, out, out_len);
+}
+
+int awslc_prov_be_ecdh_derive_x963(void *ecdh, const char *digest,
+                                   const unsigned char *info, size_t info_len,
+                                   unsigned char *out, size_t out_len) {
+  const EVP_MD *md = awslc_prov_digest_md(digest);
+  unsigned char shared[AWSLC_PROV_EC_MAX_SCALAR_LEN];
+  size_t shared_len = sizeof(shared);
+  const int ok = md != NULL &&
+                 awslc_prov_be_ecdh_derive(ecdh, shared, &shared_len) &&
+                 X963KDF(out, out_len, md, shared, shared_len, info, info_len);
+
+  OPENSSL_cleanse(shared, sizeof(shared));
+  return ok;
 }

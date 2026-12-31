@@ -164,6 +164,12 @@ int awslc_prov_be_ecdh_set_peer(void *ecdh, void *ec);
 // sets |*out_len| to the whole length.
 int awslc_prov_be_ecdh_derive(void *ecdh, unsigned char *out, size_t *out_len);
 
+// |out_len| bytes of the ANSI X9.63 KDF over the whole shared secret and
+// |info|.
+int awslc_prov_be_ecdh_derive_x963(void *ecdh, const char *digest,
+                                   const unsigned char *info, size_t info_len,
+                                   unsigned char *out, size_t out_len);
+
 #if defined(__cplusplus)
 }  // extern "C"
 #endif

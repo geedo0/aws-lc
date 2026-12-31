@@ -8,10 +8,13 @@
 #include <openssl/core_names.h>
 #include <openssl/params.h>
 
+#include <string.h>
+
 #include "boundary.h"
 #include "boundary/operations/ec.h"
 #include "boundary/utils.h"
 #include "frontend/operations/ec.h"
+#include "frontend/operations/kdfs/kdfs.h"
 #include "frontend/provider.h"
 #include "frontend/utils.h"
 
@@ -25,12 +28,24 @@ typedef struct {
   // key's mode is 0, and every curve here has cofactor 1, where the mode
   // cannot change the shared secret.
   int cofactor_mode;
+  // The X9.63 KDF's inputs, used only when |kdf_x963|. Init turns the KDF off
+  // and keeps the inputs, as default's does.
+  int kdf_x963;
+  const char *kdf_digest;
+  size_t kdf_outlen;
+  AWSLC_PROV_KDF_INPUT kdf_ukm;
   int fips_approved;
 } AWSLC_PROV_ECDH_CTX;
 
+// OSSL_EXCHANGE_PARAM_KDF_DIGEST_PROPS is accepted and ignored: the digests are
+// AWS-LC's own, so there is nothing to fetch.
 static const OSSL_PARAM awslc_prov_ecdh_settable[] = {
     OSSL_PARAM_int(OSSL_EXCHANGE_PARAM_EC_ECDH_COFACTOR_MODE, NULL),
     OSSL_PARAM_utf8_string(OSSL_EXCHANGE_PARAM_KDF_TYPE, NULL, 0),
+    OSSL_PARAM_utf8_string(OSSL_EXCHANGE_PARAM_KDF_DIGEST, NULL, 0),
+    OSSL_PARAM_utf8_string(OSSL_EXCHANGE_PARAM_KDF_DIGEST_PROPS, NULL, 0),
+    OSSL_PARAM_size_t(OSSL_EXCHANGE_PARAM_KDF_OUTLEN, NULL),
+    OSSL_PARAM_octet_string(OSSL_EXCHANGE_PARAM_KDF_UKM, NULL, 0),
     OSSL_PARAM_END};
 
 static const OSSL_PARAM awslc_prov_ecdh_gettable[] = {
@@ -38,14 +53,9 @@ static const OSSL_PARAM awslc_prov_ecdh_gettable[] = {
     OSSL_PARAM_utf8_string(OSSL_EXCHANGE_PARAM_KDF_TYPE, NULL, 0),
     OSSL_PARAM_utf8_string(OSSL_EXCHANGE_PARAM_KDF_DIGEST, NULL, 0),
     OSSL_PARAM_size_t(OSSL_EXCHANGE_PARAM_KDF_OUTLEN, NULL),
+    OSSL_PARAM_DEFN(OSSL_EXCHANGE_PARAM_KDF_UKM, OSSL_PARAM_OCTET_PTR, NULL, 0),
     OSSL_PARAM_int(OSSL_EXCHANGE_PARAM_FIPS_APPROVED_INDICATOR, NULL),
     OSSL_PARAM_END};
-
-// The parameters of a KDF this exchange does not run. A caller that sets one
-// asked for derived bytes, which a plain shared secret is not.
-static const char *const awslc_prov_ecdh_kdf_params[] = {
-    OSSL_EXCHANGE_PARAM_KDF_DIGEST, OSSL_EXCHANGE_PARAM_KDF_DIGEST_PROPS,
-    OSSL_EXCHANGE_PARAM_KDF_OUTLEN, OSSL_EXCHANGE_PARAM_KDF_UKM};
 
 static OSSL_FUNC_keyexch_newctx_fn awslc_prov_ecdh_newctx;
 static OSSL_FUNC_keyexch_freectx_fn awslc_prov_ecdh_freectx;
@@ -81,6 +91,7 @@ static void awslc_prov_ecdh_freectx(void *vctx) {
     return;
   }
   awslc_prov_be_ecdh_free(ctx->ecdh);
+  awslc_prov_kdf_input_clear(&ctx->kdf_ukm);
   awslc_prov_clear_free(ctx, sizeof(*ctx));
 }
 
@@ -97,74 +108,79 @@ static void *awslc_prov_ecdh_dupctx(void *vctx) {
   copy = awslc_prov_zalloc(sizeof(*copy));
   if (copy != NULL) {
     *copy = *ctx;
+    memset(&copy->kdf_ukm, 0, sizeof(copy->kdf_ukm));
     copy->ecdh = awslc_prov_be_ecdh_dup(ctx->ecdh);
     ok = ctx->ecdh == NULL || copy->ecdh != NULL;
   }
-  if (!AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_ECDH_NAME)) {
+  if (!AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_ECDH_NAME) ||
+      !awslc_prov_kdf_input_dup(ctx->provctx, &copy->kdf_ukm, &ctx->kdf_ukm)) {
     awslc_prov_ecdh_freectx(copy);
     return NULL;
   }
   return copy;
 }
 
-// Sets |*cofactor_mode| to -1, the key's own mode, when |params| has none.
-static int awslc_prov_ecdh_parse_params(const AWSLC_PROV_CTX *provctx,
-                                        const OSSL_PARAM params[],
-                                        int *cofactor_mode) {
-  const OSSL_PARAM *p = NULL;
-  char name[64];
+// Copies before it frees, since the new value may point into the UKM that
+// get_ctx_params handed out.
+static int awslc_prov_ecdh_set_ukm(AWSLC_PROV_ECDH_CTX *ctx,
+                                   const OSSL_PARAM params[]) {
+  AWSLC_PROV_KDF_INPUT ukm = {NULL, 0};
 
-  *cofactor_mode = -1;
-  if (params == NULL) {
+  if (OSSL_PARAM_locate_const(params, OSSL_EXCHANGE_PARAM_KDF_UKM) == NULL) {
     return 1;
   }
-  for (size_t i = 0; i < AWSLC_PROV_COUNT(awslc_prov_ecdh_kdf_params); i++) {
-    const char *key = awslc_prov_ecdh_kdf_params[i];
-
-    if (OSSL_PARAM_locate_const(params, key) != NULL) {
-      AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER, key);
-      return 0;
-    }
-  }
-  // AWS-LC implements no key derivation function OpenSSL's ECDH names, so the
-  // only type this takes is the empty one, meaning the raw shared secret.
-  p = OSSL_PARAM_locate_const(params, OSSL_EXCHANGE_PARAM_KDF_TYPE);
-  if (p != NULL && (!awslc_prov_param_get_utf8_string(p, name, sizeof(name)) ||
-                    name[0] != '\0')) {
-    AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           OSSL_EXCHANGE_PARAM_KDF_TYPE);
+  if (!awslc_prov_kdf_input_set(ctx->provctx, params,
+                                OSSL_EXCHANGE_PARAM_KDF_UKM, &ukm)) {
     return 0;
   }
-  p = OSSL_PARAM_locate_const(params,
-                              OSSL_EXCHANGE_PARAM_EC_ECDH_COFACTOR_MODE);
-  if (p != NULL && (!OSSL_PARAM_get_int(p, cofactor_mode) ||
-                    *cofactor_mode < -1 || *cofactor_mode > 1)) {
-    AWSLC_PROV_ERROR_RAISE(provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-                           OSSL_EXCHANGE_PARAM_EC_ECDH_COFACTOR_MODE);
-    return 0;
-  }
+  awslc_prov_kdf_input_clear(&ctx->kdf_ukm);
+  ctx->kdf_ukm = ukm;
   return 1;
 }
 
 static int awslc_prov_ecdh_set_ctx_params(void *vctx,
                                           const OSSL_PARAM params[]) {
   AWSLC_PROV_ECDH_CTX *ctx = (AWSLC_PROV_ECDH_CTX *)vctx;
-  int cofactor_mode = -1;
+  const OSSL_PARAM *p = NULL;
 
   if (ctx == NULL) {
     return 0;
   }
-  if (params == NULL || params[0].key == NULL) {
-    return 1;
+  p = OSSL_PARAM_locate_const(params,
+                              OSSL_EXCHANGE_PARAM_EC_ECDH_COFACTOR_MODE);
+  if (p != NULL) {
+    int mode = 0;
+
+    if (!OSSL_PARAM_get_int(p, &mode) || mode < -1 || mode > 1) {
+      AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                             p->key);
+      return 0;
+    }
+    ctx->cofactor_mode = mode;
   }
-  if (!awslc_prov_ecdh_parse_params(ctx->provctx, params, &cofactor_mode)) {
+  p = OSSL_PARAM_locate_const(params, OSSL_EXCHANGE_PARAM_KDF_TYPE);
+  if (p != NULL) {
+    char name[64];
+
+    if (!awslc_prov_param_get_utf8_string(p, name, sizeof(name)) ||
+        (name[0] != '\0' && strcmp(name, OSSL_KDF_NAME_X963KDF) != 0)) {
+      AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                             p->key);
+      return 0;
+    }
+    ctx->kdf_x963 = name[0] != '\0';
+  }
+  p = OSSL_PARAM_locate_const(params, OSSL_EXCHANGE_PARAM_KDF_OUTLEN);
+  if (p != NULL && !OSSL_PARAM_get_size_t(p, &ctx->kdf_outlen)) {
+    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                           p->key);
     return 0;
   }
-  if (OSSL_PARAM_locate_const(
-          params, OSSL_EXCHANGE_PARAM_EC_ECDH_COFACTOR_MODE) != NULL) {
-    ctx->cofactor_mode = cofactor_mode;
-  }
-  return 1;
+  return awslc_prov_param_get_digest(
+             ctx->provctx,
+             OSSL_PARAM_locate_const(params, OSSL_EXCHANGE_PARAM_KDF_DIGEST),
+             &ctx->kdf_digest) &&
+         awslc_prov_ecdh_set_ukm(ctx, params);
 }
 
 static const OSSL_PARAM *awslc_prov_ecdh_settable_ctx_params(void *vctx,
@@ -174,24 +190,32 @@ static const OSSL_PARAM *awslc_prov_ecdh_settable_ctx_params(void *vctx,
   return awslc_prov_ecdh_settable;
 }
 
-// The KDF parameters read as the no-KDF state they are permanently in, which
-// is what default reports before a KDF is set. CMS reads them before it tries
-// to set one, and a refusal there would hide the one that names the KDF.
 static int awslc_prov_ecdh_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
   const AWSLC_PROV_ECDH_CTX *ctx = (const AWSLC_PROV_ECDH_CTX *)vctx;
+  OSSL_PARAM *p = NULL;
 
   if (ctx == NULL) {
+    return 0;
+  }
+  p = OSSL_PARAM_locate(params, OSSL_EXCHANGE_PARAM_KDF_UKM);
+  if (p != NULL &&
+      !OSSL_PARAM_set_octet_ptr(p, ctx->kdf_ukm.data, ctx->kdf_ukm.len)) {
+    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                           p->key);
     return 0;
   }
   return awslc_prov_param_set_int(
              ctx->provctx, params, OSSL_EXCHANGE_PARAM_EC_ECDH_COFACTOR_MODE,
              ctx->cofactor_mode == -1 ? 0 : ctx->cofactor_mode) &&
-         awslc_prov_param_set_utf8_string(ctx->provctx, params,
-                                          OSSL_EXCHANGE_PARAM_KDF_DIGEST, "") &&
+         awslc_prov_param_set_utf8_string(
+             ctx->provctx, params, OSSL_EXCHANGE_PARAM_KDF_DIGEST,
+             ctx->kdf_digest == NULL ? "" : ctx->kdf_digest) &&
          awslc_prov_param_set_size_t(ctx->provctx, params,
-                                     OSSL_EXCHANGE_PARAM_KDF_OUTLEN, 0) &&
-         awslc_prov_param_set_utf8_string(ctx->provctx, params,
-                                          OSSL_EXCHANGE_PARAM_KDF_TYPE, "") &&
+                                     OSSL_EXCHANGE_PARAM_KDF_OUTLEN,
+                                     ctx->kdf_outlen) &&
+         awslc_prov_param_set_utf8_string(
+             ctx->provctx, params, OSSL_EXCHANGE_PARAM_KDF_TYPE,
+             ctx->kdf_x963 ? OSSL_KDF_NAME_X963KDF : "") &&
          awslc_prov_param_set_int(ctx->provctx, params,
                                   OSSL_EXCHANGE_PARAM_FIPS_APPROVED_INDICATOR,
                                   ctx->fips_approved);
@@ -208,7 +232,6 @@ static int awslc_prov_ecdh_init(void *vctx, void *provkey,
                                 const OSSL_PARAM params[]) {
   AWSLC_PROV_ECDH_CTX *ctx = (AWSLC_PROV_ECDH_CTX *)vctx;
   const AWSLC_PROV_EC_KEY *key = (const AWSLC_PROV_EC_KEY *)provkey;
-  int cofactor_mode = -1;
   void *staged = NULL;
   AWSLC_PROV_CALL call;
 
@@ -222,9 +245,6 @@ static int awslc_prov_ecdh_init(void *vctx, void *provkey,
                            AWSLC_PROV_ECDH_NAME);
     return 0;
   }
-  if (!awslc_prov_ecdh_parse_params(ctx->provctx, params, &cofactor_mode)) {
-    return 0;
-  }
 
   awslc_prov_call_begin(&call, ctx->provctx);
   staged = awslc_prov_be_ecdh_new(key->ec);
@@ -234,10 +254,10 @@ static int awslc_prov_ecdh_init(void *vctx, void *provkey,
   }
   awslc_prov_be_ecdh_free(ctx->ecdh);
   ctx->ecdh = staged;
-  // Init resets what a previous operation left, as default's does.
-  ctx->cofactor_mode = cofactor_mode;
+  ctx->cofactor_mode = -1;
+  ctx->kdf_x963 = 0;
   ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
-  return 1;
+  return awslc_prov_ecdh_set_ctx_params(ctx, params);
 }
 
 static int awslc_prov_ecdh_set_peer(void *vctx, void *provkey) {
@@ -259,6 +279,44 @@ static int awslc_prov_ecdh_set_peer(void *vctx, void *provkey) {
   return AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_ECDH_NAME);
 }
 
+// The KDF's output is all or nothing, unlike a plain secret, which truncates.
+static int awslc_prov_ecdh_derive_x963(AWSLC_PROV_ECDH_CTX *ctx,
+                                       unsigned char *out, size_t *out_len,
+                                       size_t out_size) {
+  AWSLC_PROV_CALL call;
+  int ok = 0;
+
+  if (out == NULL) {
+    *out_len = ctx->kdf_outlen;
+    return 1;
+  }
+  if (ctx->kdf_digest == NULL) {
+    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                           OSSL_EXCHANGE_PARAM_KDF_DIGEST);
+    return 0;
+  }
+  if (out_size < ctx->kdf_outlen) {
+    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_OUTPUT_BUFFER_TOO_SMALL,
+                           AWSLC_PROV_ECDH_NAME);
+    return 0;
+  }
+  awslc_prov_call_begin(&call, ctx->provctx);
+  ok = awslc_prov_be_ecdh_derive_x963(ctx->ecdh, ctx->kdf_digest,
+                                      ctx->kdf_ukm.data, ctx->kdf_ukm.len, out,
+                                      ctx->kdf_outlen);
+  // The ECDH inside moves AWS-LC's indicator, so asking it would answer for
+  // the exchange and not for the KDF, which is never approved.
+  ok = AWSLC_PROV_CALL_END_UNAPPROVED(&call, ok, AWSLC_PROV_ECDH_NAME,
+                                      AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION,
+                                      &ctx->fips_approved);
+  if (!ok) {
+    awslc_prov_cleanse(out, ctx->kdf_outlen);
+    return 0;
+  }
+  *out_len = ctx->kdf_outlen;
+  return 1;
+}
+
 // A NULL |secret| asks for the size. AWS-LC truncates the secret to |outlen|,
 // as OpenSSL's ECDH does.
 static int awslc_prov_ecdh_derive(void *vctx, unsigned char *secret,
@@ -275,6 +333,9 @@ static int awslc_prov_ecdh_derive(void *vctx, unsigned char *secret,
     AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            AWSLC_PROV_ECDH_NAME);
     return 0;
+  }
+  if (ctx->kdf_x963) {
+    return awslc_prov_ecdh_derive_x963(ctx, secret, secretlen, outlen);
   }
   awslc_prov_call_begin(&call, ctx->provctx);
   *secretlen = outlen;

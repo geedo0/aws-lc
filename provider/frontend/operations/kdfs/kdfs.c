@@ -64,10 +64,9 @@ static int awslc_prov_kdf_input_extend_param(const AWSLC_PROV_CTX *provctx,
          awslc_prov_kdf_input_extend(provctx, input, data, len, p->key);
 }
 
-// Copies |src| into the unset |dst|.
-static int awslc_prov_kdf_input_dup(const AWSLC_PROV_CTX *provctx,
-                                    AWSLC_PROV_KDF_INPUT *dst,
-                                    const AWSLC_PROV_KDF_INPUT *src) {
+int awslc_prov_kdf_input_dup(const AWSLC_PROV_CTX *provctx,
+                             AWSLC_PROV_KDF_INPUT *dst,
+                             const AWSLC_PROV_KDF_INPUT *src) {
   return src->data == NULL ||
          awslc_prov_kdf_input_extend(provctx, dst, src->data, src->len, NULL);
 }

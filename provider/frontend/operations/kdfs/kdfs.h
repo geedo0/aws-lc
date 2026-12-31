@@ -64,6 +64,11 @@ OSSL_FUNC_kdf_gettable_ctx_params_fn awslc_prov_kdf_gettable_ctx_params;
 // Wipes |input| and returns it to unset.
 void awslc_prov_kdf_input_clear(AWSLC_PROV_KDF_INPUT *input);
 
+// Copies |src| into the unset |dst|.
+int awslc_prov_kdf_input_dup(const AWSLC_PROV_CTX *provctx,
+                             AWSLC_PROV_KDF_INPUT *dst,
+                             const AWSLC_PROV_KDF_INPUT *src);
+
 // Replaces |input| with the first |key| in |params|. Succeeds and keeps
 // |input| when there is none. A failure raises naming |key| and leaves |input|
 // unset.
@@ -85,12 +90,12 @@ int awslc_prov_kdf_input_append(const AWSLC_PROV_CTX *provctx,
                                 AWSLC_PROV_KDF_INPUT *input);
 
 // Declare one KDF's slots at the exact types OpenSSL calls.
-#define AWSLC_PROV_DECLARE_KDF_SLOTS(algorithm)                     \
-  static OSSL_FUNC_kdf_newctx_fn awslc_prov_##algorithm##_newctx;   \
-  static OSSL_FUNC_kdf_derive_fn awslc_prov_##algorithm##_derive;   \
-  static OSSL_FUNC_kdf_set_ctx_params_fn                            \
-      awslc_prov_##algorithm##_set_ctx_params;                      \
-  static OSSL_FUNC_kdf_settable_ctx_params_fn                       \
+#define AWSLC_PROV_DECLARE_KDF_SLOTS(algorithm)                   \
+  static OSSL_FUNC_kdf_newctx_fn awslc_prov_##algorithm##_newctx; \
+  static OSSL_FUNC_kdf_derive_fn awslc_prov_##algorithm##_derive; \
+  static OSSL_FUNC_kdf_set_ctx_params_fn                          \
+      awslc_prov_##algorithm##_set_ctx_params;                    \
+  static OSSL_FUNC_kdf_settable_ctx_params_fn                     \
       awslc_prov_##algorithm##_settable_ctx_params
 
 // Emit the table only after the ordinary C slot bodies above it are defined.
