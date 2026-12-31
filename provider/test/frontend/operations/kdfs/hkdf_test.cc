@@ -21,8 +21,7 @@ constexpr char kTls13Kdf[] = "TLS13-KDF";
 constexpr char kKey[] = "input keying material";
 constexpr char kSalt[] = "salt";
 
-// How the provider tags AWS-LC's reasons.
-constexpr int kAwslcLibHkdf = 31;
+// The reason AWS-LC raises.
 constexpr int kAwslcHkdfOutputTooLarge = 100;
 
 using HkdfTest = KdfTest;

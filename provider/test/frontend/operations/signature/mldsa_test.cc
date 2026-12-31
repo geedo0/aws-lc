@@ -9,7 +9,6 @@
 #include <openssl/param_build.h>
 #include <openssl/x509.h>
 
-#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -19,20 +18,9 @@
 namespace awslc_provider_test {
 namespace {
 
-// AWS-LC's ERR_LIB_EVP and the reasons AWS-LC raises.
-constexpr int kAwslcLibEvp = 6;
+// The reasons AWS-LC raises.
 constexpr int kAwslcEvpInvalidSignature = 131;
 constexpr int kAwslcEvpInvalidOperation = 114;
-
-struct X509Deleter {
-  void operator()(X509 *x509) const { X509_free(x509); }
-};
-using X509Ptr = std::unique_ptr<X509, X509Deleter>;
-
-struct SignatureDeleter {
-  void operator()(EVP_SIGNATURE *sig) const { EVP_SIGNATURE_free(sig); }
-};
-using SignaturePtr = std::unique_ptr<EVP_SIGNATURE, SignatureDeleter>;
 
 // The two ways an application drives an ML-DSA signature, each with its own
 // dispatch slots: EVP_DigestSignInit_ex with no digest, and

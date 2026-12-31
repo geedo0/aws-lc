@@ -16,32 +16,7 @@
 namespace awslc_provider_test {
 namespace {
 
-class EcxKeymgmtTest : public EcxTest {
- protected:
-  static std::set<std::string> ExportedNames(const EVP_PKEY *pkey,
-                                             int selection) {
-    OSSL_PARAM *params = nullptr;
-    if (!EVP_PKEY_todata(pkey, selection, &params)) {
-      return {"<export failed>"};
-    }
-    std::set<std::string> names = Names(params);
-    OSSL_PARAM_free(params);
-    return names;
-  }
-
-  // An empty key from the group's parameters, as libssl's TLS server makes.
-  PkeyPtr ParamGen() {
-    PkeyCtxPtr ctx(
-        EVP_PKEY_CTX_new_from_name(libctx(), kX25519, kRequireAwslc));
-    EVP_PKEY *pkey = nullptr;
-    if (!ctx || EVP_PKEY_paramgen_init(ctx.get()) <= 0 ||
-        EVP_PKEY_CTX_set_group_name(ctx.get(), "x25519") <= 0 ||
-        EVP_PKEY_paramgen(ctx.get(), &pkey) <= 0) {
-      return nullptr;
-    }
-    return PkeyPtr(pkey);
-  }
-};
+class EcxKeymgmtTest : public EcxTest {};
 
 // default -> awslc, for each shape the import branches on. OpenSSL's hybrid key
 // managers import a public key alone under a key pair selection.
@@ -113,7 +88,7 @@ TEST_F(EcxKeymgmtTest, EmptyKeyTakesEncodedPublicKey) {
   const Bytes client_pub = Octets(client.get(), OSSL_PKEY_PARAM_PUB_KEY);
   const Bytes secret = Derive(client.get(), key.get(), kRequireDefault);
 
-  PkeyPtr generated = ParamGen();
+  PkeyPtr generated = ParamGen(kX25519, "x25519");
   PkeyPtr copied(EVP_PKEY_new());
   ASSERT_TRUE(copied);
   ASSERT_GT(EVP_PKEY_copy_parameters(copied.get(), key.get()), 0);

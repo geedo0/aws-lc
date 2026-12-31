@@ -17,6 +17,9 @@
 
 namespace awslc_provider_test {
 
+// AWS-LC's reason for a tag or padding that does not check.
+constexpr int kAwslcCipherBadDecrypt = 101;
+
 // Streams |in| through an initialized |ctx| in pieces of |chunks| bytes, then
 // the rest, then final.
 inline bool Stream(EVP_CIPHER_CTX *ctx, const Bytes &in,

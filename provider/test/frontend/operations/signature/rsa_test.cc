@@ -13,7 +13,6 @@
 #include <map>
 #include <set>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "boundary.h"
@@ -25,19 +24,13 @@ constexpr char kMessage[] = "aws-lc-provider is really awesome";
 // The digest every signature here is made over, unless a test names another.
 constexpr const char *kSignatureDigest = "SHA2-256";
 
-// How the provider tags AWS-LC's reasons.
-constexpr int kAwslcLibRsa = 4;
-constexpr int kAwslcLibEvp = 6;
+// The reasons AWS-LC raises.
 constexpr int kAwslcRsaBadSignature = 105;
 constexpr int kAwslcEvpInvalidPssMd = 500;
 
 // For the 2048-bit test key and SHA-256: 256 - 32 - 2.
 constexpr int kMaxSaltlen = 222;
 
-// Control strings, applied as `openssl dgst -sigopt` applies them.
-using Options = std::vector<std::pair<std::string, std::string>>;
-
-const Options kPkcs1 = {{"rsa_padding_mode", "pkcs1"}};
 const Options kPss = {{"rsa_padding_mode", "pss"}};
 
 Options Pss(const std::string &saltlen) {
@@ -96,16 +89,6 @@ class RsaSignatureTest : public RsaTest {
     }
     return EVP_DigestVerify(ctx.get(), sig.data(), sig.size(), Message(),
                             sizeof(kMessage) - 1);
-  }
-
-  static bool Apply(EVP_PKEY_CTX *pctx, const Options &options) {
-    for (const auto &option : options) {
-      if (EVP_PKEY_CTX_ctrl_str(pctx, option.first.c_str(),
-                                option.second.c_str()) <= 0) {
-        return false;
-      }
-    }
-    return true;
   }
 
   PkeyCtxPtr PrehashCtx(EVP_PKEY *pkey, const char *propq) {

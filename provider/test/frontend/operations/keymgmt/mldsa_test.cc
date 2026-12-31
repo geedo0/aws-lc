@@ -4,8 +4,6 @@
 #include "test/frontend/operations/mldsa_test.h"
 
 #include <openssl/core_names.h>
-#include <openssl/decoder.h>
-#include <openssl/encoder.h>
 #include <openssl/evp.h>
 
 #include <set>
@@ -17,50 +15,7 @@
 namespace awslc_provider_test {
 namespace {
 
-class MlDsaKeymgmtTest : public MlDsaTest {
- protected:
-  // DER PrivateKeyInfo for |pkey| from default's encoder, in its default form.
-  Bytes EncodeWithDefault(EVP_PKEY *pkey) {
-    OSSL_ENCODER_CTX *ctx = OSSL_ENCODER_CTX_new_for_pkey(
-        pkey, EVP_PKEY_KEYPAIR, "DER", "PrivateKeyInfo", kRequireDefault);
-    unsigned char *der = nullptr;
-    size_t der_len = 0;
-    Bytes out;
-    if (ctx != nullptr && OSSL_ENCODER_CTX_get_num_encoders(ctx) > 0 &&
-        OSSL_ENCODER_to_data(ctx, &der, &der_len)) {
-      out.assign(der, der + der_len);
-    }
-    OPENSSL_free(der);
-    OSSL_ENCODER_CTX_free(ctx);
-    return out;
-  }
-
-  PkeyPtr DecodeWithDefault(const Bytes &der) {
-    EVP_PKEY *pkey = nullptr;
-    OSSL_DECODER_CTX *ctx = OSSL_DECODER_CTX_new_for_pkey(
-        &pkey, "DER", "PrivateKeyInfo", kMlDsa, EVP_PKEY_KEYPAIR, libctx(),
-        kRequireDefault);
-    const unsigned char *data = der.data();
-    size_t len = der.size();
-    if (ctx == nullptr || !OSSL_DECODER_from_data(ctx, &data, &len)) {
-      EVP_PKEY_free(pkey);
-      pkey = nullptr;
-    }
-    OSSL_DECODER_CTX_free(ctx);
-    return PkeyPtr(pkey);
-  }
-
-  static std::set<std::string> ExportedNames(const EVP_PKEY *pkey,
-                                             int selection) {
-    OSSL_PARAM *params = nullptr;
-    if (!EVP_PKEY_todata(pkey, selection, &params)) {
-      return {"<export failed>"};
-    }
-    std::set<std::string> names = Names(params);
-    OSSL_PARAM_free(params);
-    return names;
-  }
-};
+class MlDsaKeymgmtTest : public MlDsaTest {};
 
 // awslc -> default: our export carries the seed, so default's encoder writes
 // it and its decoder reads the same seed back.
@@ -73,9 +28,9 @@ TEST_F(MlDsaKeymgmtTest, DefaultEncodesAwslcKeyWithItsSeed) {
   const Bytes seed = Octets(key.get(), OSSL_PKEY_PARAM_ML_DSA_SEED);
   ASSERT_EQ(32u, seed.size());
 
-  const Bytes der = EncodeWithDefault(key.get());
+  const Bytes der = EncodeWithDefault(key.get(), "PrivateKeyInfo");
   ASSERT_FALSE(der.empty());
-  PkeyPtr decoded = DecodeWithDefault(der);
+  PkeyPtr decoded = DecodeWithDefault(kMlDsa, der);
   ASSERT_TRUE(decoded);
   EXPECT_EQ("default", ProviderOf(decoded.get()));
   EXPECT_EQ(seed, Octets(decoded.get(), OSSL_PKEY_PARAM_ML_DSA_SEED));

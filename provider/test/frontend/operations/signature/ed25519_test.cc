@@ -10,7 +10,6 @@
 #include <string.h>
 
 #include <algorithm>
-#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -21,17 +20,6 @@ namespace awslc_provider_test {
 namespace {
 
 constexpr char kEd25519ph[] = "ED25519ph";
-
-struct SignatureDeleter {
-  void operator()(EVP_SIGNATURE *signature) const {
-    EVP_SIGNATURE_free(signature);
-  }
-};
-struct X509Deleter {
-  void operator()(X509 *x509) const { X509_free(x509); }
-};
-using SignaturePtr = std::unique_ptr<EVP_SIGNATURE, SignatureDeleter>;
-using X509Ptr = std::unique_ptr<X509, X509Deleter>;
 
 // The public entry point a signature goes through.
 enum class Entry {

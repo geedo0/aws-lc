@@ -6,7 +6,6 @@
 
 #include "test/test_fixture.h"
 
-#include <openssl/core_names.h>
 #include <openssl/kdf.h>
 #include <openssl/params.h>
 
@@ -29,11 +28,7 @@ using KdfPtr = std::unique_ptr<EVP_KDF, KdfDeleter>;
 using KdfCtxPtr = std::unique_ptr<EVP_KDF_CTX, KdfCtxDeleter>;
 
 inline int FipsIndicator(EVP_KDF_CTX *ctx) {
-  int approved = -1;
-  OSSL_PARAM params[] = {OSSL_PARAM_construct_int(
-                             OSSL_ALG_PARAM_FIPS_APPROVED_INDICATOR, &approved),
-                         OSSL_PARAM_construct_end()};
-  return EVP_KDF_CTX_get_params(ctx, params) ? approved : -1;
+  return FipsIndicator(ctx, EVP_KDF_CTX_get_params);
 }
 
 // An OSSL_PARAM array that owns its values, in the order they are added. An

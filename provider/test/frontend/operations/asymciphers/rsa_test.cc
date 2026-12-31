@@ -5,7 +5,6 @@
 
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
-#include <openssl/indicator.h>
 #include <openssl/params.h>
 #include <openssl/rsa.h>
 #include <openssl/tls1.h>
@@ -26,10 +25,6 @@ constexpr size_t kModulusLen = 256;
 constexpr size_t kPremasterLen = 48;
 constexpr unsigned char kCanary = 0xa5;
 
-// Control strings, applied as `openssl pkeyutl -pkeyopt` applies them.
-using Options = std::vector<std::pair<std::string, std::string>>;
-
-const Options kPkcs1 = {{"rsa_padding_mode", "pkcs1"}};
 const Options kRaw = {{"rsa_padding_mode", "none"}};
 const Options kOaep = {{"rsa_padding_mode", "oaep"}};
 // Every OAEP parameter, each unlike its default, and all ahead of the padding
@@ -58,15 +53,11 @@ class RsaAsymCipherTest : public RsaTest {
   PkeyCtxPtr Init(EVP_PKEY *key, const char *propq, bool encrypting,
                   const Options &options) {
     PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_pkey(libctx(), key, propq));
-    if (!ctx || (encrypting ? EVP_PKEY_encrypt_init(ctx.get())
-                            : EVP_PKEY_decrypt_init(ctx.get())) <= 0) {
+    if (!ctx ||
+        (encrypting ? EVP_PKEY_encrypt_init(ctx.get())
+                    : EVP_PKEY_decrypt_init(ctx.get())) <= 0 ||
+        !Apply(ctx.get(), options)) {
       return nullptr;
-    }
-    for (const auto &option : options) {
-      if (EVP_PKEY_CTX_ctrl_str(ctx.get(), option.first.c_str(),
-                                option.second.c_str()) <= 0) {
-        return nullptr;
-      }
     }
     return ctx;
   }
@@ -545,12 +536,11 @@ TEST_F(RsaAsymCipherTest, VetoWithholdsPlaintext) {
 
   Bytes out(kModulusLen, kCanary);
   size_t len = out.size();
-  OSSL_INDICATOR_set_callback(libctx(), [](const char *, const char *,
-                                           const OSSL_PARAM[]) { return 0; });
-  const int ret = EVP_PKEY_decrypt(ctx.get(), out.data(), &len,
-                                   ciphertext.data(), ciphertext.size());
-  OSSL_INDICATOR_set_callback(libctx(), nullptr);
-  EXPECT_EQ(0, ret);
+  {
+    UnapprovedCallCounter vetoed(libctx(), 0);
+    EXPECT_EQ(0, EVP_PKEY_decrypt(ctx.get(), out.data(), &len,
+                                  ciphertext.data(), ciphertext.size()));
+  }
   EXPECT_EQ(Bytes(kModulusLen, 0), out);
 }
 

@@ -17,8 +17,7 @@ namespace {
 
 constexpr char kScrypt[] = "SCRYPT";
 
-// How the provider tags AWS-LC's reasons.
-constexpr int kAwslcLibEvp = 6;
+// The reason AWS-LC raises.
 constexpr int kAwslcEvpMemoryLimitExceeded = 132;
 
 using ScryptTest = KdfTest;

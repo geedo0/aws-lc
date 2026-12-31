@@ -7,7 +7,6 @@
 #include <openssl/core_dispatch.h>
 #include <openssl/core_names.h>
 #include <openssl/ec.h>
-#include <openssl/encoder.h>
 #include <openssl/evp.h>
 #include <openssl/param_build.h>
 #include <openssl/pem.h>
@@ -132,32 +131,9 @@ class EcKeymgmtTest : public EcTest {
     return ctx;
   }
 
-  // An awslc key holding only |group|, as libssl makes for a peer.
-  PkeyPtr CurveOnly(const char *group) {
-    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), "EC", kRequireAwslc));
-    EVP_PKEY *pkey = nullptr;
-    if (!ctx || EVP_PKEY_paramgen_init(ctx.get()) <= 0 ||
-        EVP_PKEY_CTX_set_group_name(ctx.get(), group) <= 0 ||
-        EVP_PKEY_paramgen(ctx.get(), &pkey) <= 0) {
-      return nullptr;
-    }
-    return PkeyPtr(pkey);
-  }
-
   // |pkey| as an ECPrivateKey from default's encoder.
-  Bytes EncodeWithDefault(EVP_PKEY *pkey) {
-    OSSL_ENCODER_CTX *ctx = OSSL_ENCODER_CTX_new_for_pkey(
-        pkey, EVP_PKEY_KEYPAIR, "DER", "type-specific", kRequireDefault);
-    unsigned char *der = nullptr;
-    size_t der_len = 0;
-    Bytes out;
-    if (ctx != nullptr && OSSL_ENCODER_CTX_get_num_encoders(ctx) > 0 &&
-        OSSL_ENCODER_to_data(ctx, &der, &der_len)) {
-      out.assign(der, der + der_len);
-    }
-    OPENSSL_free(der);
-    OSSL_ENCODER_CTX_free(ctx);
-    return out;
+  static Bytes EncodeWithDefault(EVP_PKEY *pkey) {
+    return awslc_provider_test::EncodeWithDefault(pkey, "type-specific");
   }
 
   // A P-256 key pair whose private key is 1, so its public key is the
@@ -344,7 +320,7 @@ TEST_F(EcKeymgmtTest, CurveOnlyKeyTakesAPeersPublicKey) {
   ASSERT_FALSE(encoded.empty());
 
   PkeyPtr own = Generate(kRequireAwslc);
-  PkeyPtr generated = CurveOnly("P-256");
+  PkeyPtr generated = ParamGen("EC", "P-256");
   PkeyPtr copied(EVP_PKEY_new());
   ASSERT_TRUE(own);
   ASSERT_TRUE(generated);
@@ -410,7 +386,7 @@ TEST_F(EcKeymgmtTest, UnchangedKeyIsTranslatedOnce) {
 
 // A key generated from another key, or from a bare curve, is on its curve.
 TEST_F(EcKeymgmtTest, GeneratesFromATemplateKey) {
-  PkeyPtr curve = CurveOnly("P-384");
+  PkeyPtr curve = ParamGen("EC", "P-384");
   ASSERT_TRUE(curve);
   PkeyCtxPtr ctx(
       EVP_PKEY_CTX_new_from_pkey(libctx(), curve.get(), kRequireAwslc));

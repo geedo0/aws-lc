@@ -16,10 +16,17 @@
 
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "test/rsa_test_key.h"
 
 namespace awslc_provider_test {
+
+// Control strings, applied as the openssl commands' -sigopt and -pkeyopt are.
+using Options = std::vector<std::pair<std::string, std::string>>;
+
+const Options kPkcs1 = {{"rsa_padding_mode", "pkcs1"}};
 
 class RsaTest : public ProviderTest {
  protected:
@@ -53,6 +60,16 @@ class RsaTest : public ProviderTest {
     ParamsPtr extra(OSSL_PARAM_BLD_to_param(bld.get()));
     return extra ? CopyInto(src, type, propq, EVP_PKEY_KEYPAIR, extra.get())
                  : nullptr;
+  }
+
+  static bool Apply(EVP_PKEY_CTX *ctx, const Options &options) {
+    for (const auto &option : options) {
+      if (EVP_PKEY_CTX_ctrl_str(ctx, option.first.c_str(),
+                                option.second.c_str()) <= 0) {
+        return false;
+      }
+    }
+    return true;
   }
 };
 

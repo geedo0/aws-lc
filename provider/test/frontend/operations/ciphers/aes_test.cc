@@ -33,8 +33,7 @@ constexpr char kXtsKey[] =
     "3141592653589793238462643383279502884197169399375105820974944592";
 constexpr char kXtsIv[] = "ff000000000000000000000000000000";
 
-// How the provider tags AWS-LC's reasons.
-constexpr int kAwslcLibCipher = 30;
+// The reasons AWS-LC raises.
 constexpr int kAwslcCipherInvalidOperation = 112;
 constexpr int kAwslcCipherXtsDuplicatedKeys = 138;
 

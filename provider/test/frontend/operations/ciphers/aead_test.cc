@@ -58,9 +58,7 @@ constexpr AeadCase kAeadCases[] = {
      "bdb102e78896bad3810acd501d8ccf1e"},
 };
 
-// How the provider tags AWS-LC's reasons.
-constexpr int kAwslcLibCipher = 30;
-constexpr int kAwslcCipherBadDecrypt = 101;
+// The reason AWS-LC raises.
 constexpr int kAwslcCipherInputNotInitialized = 108;
 
 unsigned long CipherReason(int reason) {

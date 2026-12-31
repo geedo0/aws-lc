@@ -35,14 +35,10 @@ namespace {
 
 constexpr char kMessage[] = "RSA key management";
 
-// How the provider tags AWS-LC's reasons. The backend suite pins the RSA
-// values against AWS-LC's headers.
-constexpr int kAwslcLibRsa = 4;
+// The reasons AWS-LC raises.
 constexpr int kAwslcRsaBadRsaParameters = 104;
 constexpr int kAwslcRsaNNotEqualPQ = 132;
-constexpr int kAwslcLibDigest = 29;
 constexpr int kAwslcDigestUnknownHash = 102;
-constexpr int kAwslcLibEvp = 6;
 constexpr int kAwslcEvpInvalidPssSaltLen = 501;
 
 // Every component name OpenSSL uses for a two-prime key, in export order.

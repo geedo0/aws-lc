@@ -23,13 +23,9 @@ namespace {
 
 constexpr unsigned char kCanary = 0xa5;
 
-struct X509Deleter {
-  void operator()(X509 *x509) const { X509_free(x509); }
-};
 struct CmsDeleter {
   void operator()(CMS_ContentInfo *cms) const { CMS_ContentInfo_free(cms); }
 };
-using X509Ptr = std::unique_ptr<X509, X509Deleter>;
 using CmsPtr = std::unique_ptr<CMS_ContentInfo, CmsDeleter>;
 
 // What a caller of the X9.63 KDF sets.
@@ -41,35 +37,6 @@ struct Kdf {
 
 class EcdhTest : public EcTest {
  protected:
-  // A derive context over |key| with |peer| set, by the exchange |propq|
-  // selects.
-  PkeyCtxPtr DeriveCtx(EVP_PKEY *key, EVP_PKEY *peer, const char *propq) {
-    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_pkey(libctx(), key, propq));
-    if (!ctx || EVP_PKEY_derive_init(ctx.get()) <= 0 ||
-        EVP_PKEY_derive_set_peer(ctx.get(), peer) <= 0) {
-      return nullptr;
-    }
-    return ctx;
-  }
-
-  Bytes Derive(EVP_PKEY *key, EVP_PKEY *peer, const char *propq,
-               std::string *by = nullptr) {
-    PkeyCtxPtr ctx = DeriveCtx(key, peer, propq);
-    size_t len = 0;
-    if (!ctx || EVP_PKEY_derive(ctx.get(), nullptr, &len) <= 0) {
-      return {};
-    }
-    if (by != nullptr) {
-      *by = ProviderOf(ctx.get());
-    }
-    Bytes secret(len);
-    if (EVP_PKEY_derive(ctx.get(), secret.data(), &len) <= 0) {
-      return {};
-    }
-    secret.resize(len);
-    return secret;
-  }
-
   static bool SetUkm(EVP_PKEY_CTX *ctx, const Bytes &ukm) {
     void *owned = OPENSSL_memdup(ukm.data(), ukm.size());
     if (owned != nullptr &&
@@ -371,11 +338,10 @@ TEST_F(EcdhTest, VetoWithholdsKdfOutput) {
 
   Bytes out(32, kCanary);
   size_t len = out.size();
-  OSSL_INDICATOR_set_callback(libctx(), [](const char *, const char *,
-                                           const OSSL_PARAM[]) { return 0; });
-  const int ret = EVP_PKEY_derive(ctx.get(), out.data(), &len);
-  OSSL_INDICATOR_set_callback(libctx(), nullptr);
-  EXPECT_LE(ret, 0);
+  {
+    UnapprovedCallCounter vetoed(libctx(), 0);
+    EXPECT_LE(EVP_PKEY_derive(ctx.get(), out.data(), &len), 0);
+  }
   EXPECT_EQ(Bytes(32, 0), out);
 }
 

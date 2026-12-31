@@ -10,7 +10,6 @@
 
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
-#include <openssl/params.h>
 
 #include <memory>
 #include <string>
@@ -26,28 +25,11 @@ class MlKemTest : public ProviderTest {
  protected:
   PkeyPtr Generate(const char *propq, const Bytes *seed = nullptr,
                    const char *name = kMlKem, int *fips_indicator = nullptr) {
-    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), name, propq));
-    EVP_PKEY *pkey = nullptr;
-    if (!ctx || EVP_PKEY_keygen_init(ctx.get()) <= 0) {
-      return nullptr;
-    }
+    ParamsPtr params;
     if (seed != nullptr) {
-      OSSL_PARAM params[] = {
-          OSSL_PARAM_construct_octet_string(
-              OSSL_PKEY_PARAM_ML_KEM_SEED,
-              const_cast<unsigned char *>(seed->data()), seed->size()),
-          OSSL_PARAM_construct_end()};
-      if (!EVP_PKEY_CTX_set_params(ctx.get(), params)) {
-        return nullptr;
-      }
+      params = OctetParams({{OSSL_PKEY_PARAM_ML_KEM_SEED, *seed}});
     }
-    if (EVP_PKEY_generate(ctx.get(), &pkey) <= 0) {
-      return nullptr;
-    }
-    if (fips_indicator != nullptr) {
-      *fips_indicator = FipsIndicator(ctx.get());
-    }
-    return PkeyPtr(pkey);
+    return Keygen(name, propq, params.get(), fips_indicator);
   }
 
   // Encapsulate to |pkey| with the KEM |propq| selects, which |provider|

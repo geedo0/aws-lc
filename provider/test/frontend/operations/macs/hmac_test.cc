@@ -25,8 +25,7 @@ constexpr char kMessage[] = "what do ya want for nothing?";
 constexpr char kMac[] =
     "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
 
-// How the provider tags AWS-LC's reasons.
-constexpr int kAwslcLibHmac = 28;
+// The reason AWS-LC raises.
 constexpr int kAwslcHmacUnsupportedDigest = 106;
 
 struct MacCtxDeleter {
@@ -42,14 +41,6 @@ struct DigestParam {
                OSSL_PARAM_construct_end()} {}
   OSSL_PARAM params[2];
 };
-
-int FipsIndicator(EVP_MAC_CTX *ctx) {
-  int approved = -1;
-  OSSL_PARAM params[] = {OSSL_PARAM_construct_int(
-                             OSSL_MAC_PARAM_FIPS_APPROVED_INDICATOR, &approved),
-                         OSSL_PARAM_construct_end()};
-  return EVP_MAC_CTX_get_params(ctx, params) ? approved : -1;
-}
 
 class HmacTest : public ProviderTest {
  protected:

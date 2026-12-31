@@ -20,12 +20,15 @@
 #include <openssl/bio.h>
 #include <openssl/core_names.h>
 #include <openssl/crypto.h>
+#include <openssl/decoder.h>
+#include <openssl/encoder.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/indicator.h>
 #include <openssl/param_build.h>
 #include <openssl/params.h>
 #include <openssl/provider.h>
+#include <openssl/x509.h>
 
 #include <cctype>
 #include <cstdint>
@@ -69,6 +72,15 @@ static constexpr int kFipsBuild = 1;
 static constexpr int kFipsBuild = 0;
 #endif
 
+// AWS-LC's error library ids, for AWSLC_PROV_ERROR_REASON. A frontend test
+// cannot include the AWS-LC header that defines them.
+static constexpr int kAwslcLibRsa = 4;
+static constexpr int kAwslcLibEvp = 6;
+static constexpr int kAwslcLibHmac = 28;
+static constexpr int kAwslcLibDigest = 29;
+static constexpr int kAwslcLibCipher = 30;
+static constexpr int kAwslcLibHkdf = 31;
+
 struct LibCtxDeleter {
   void operator()(OSSL_LIB_CTX *ctx) const { OSSL_LIB_CTX_free(ctx); }
 };
@@ -102,6 +114,12 @@ struct ParamBldDeleter {
 struct BioDeleter {
   void operator()(BIO *bio) const { BIO_free(bio); }
 };
+struct SignatureDeleter {
+  void operator()(EVP_SIGNATURE *sig) const { EVP_SIGNATURE_free(sig); }
+};
+struct X509Deleter {
+  void operator()(X509 *x509) const { X509_free(x509); }
+};
 
 using LibCtxPtr = std::unique_ptr<OSSL_LIB_CTX, LibCtxDeleter>;
 using ProviderPtr = std::unique_ptr<OSSL_PROVIDER, ProviderDeleter>;
@@ -114,6 +132,8 @@ using PkeyCtxPtr = std::unique_ptr<EVP_PKEY_CTX, PkeyCtxDeleter>;
 using ParamsPtr = std::unique_ptr<OSSL_PARAM, ParamsDeleter>;
 using ParamBldPtr = std::unique_ptr<OSSL_PARAM_BLD, ParamBldDeleter>;
 using BioPtr = std::unique_ptr<BIO, BioDeleter>;
+using SignaturePtr = std::unique_ptr<EVP_SIGNATURE, SignatureDeleter>;
+using X509Ptr = std::unique_ptr<X509, X509Deleter>;
 
 // |name| with every character a gtest parameter name cannot hold replaced.
 inline std::string TestName(std::string name) {
@@ -210,32 +230,59 @@ inline Bytes Octets(const EVP_PKEY *pkey, const char *name) {
   return GetOctets(pkey, name, &out) ? out : Bytes{};
 }
 
-// The context's "fips-indicator", or -1 when get_params fails.
-inline int FipsIndicator(EVP_MD_CTX *ctx) {
+// The names |pkey| exports for |selection|.
+inline std::set<std::string> ExportedNames(const EVP_PKEY *pkey,
+                                           int selection) {
+  OSSL_PARAM *params = nullptr;
+  if (!EVP_PKEY_todata(pkey, selection, &params)) {
+    return {"<export failed>"};
+  }
+  std::set<std::string> names = Names(params);
+  OSSL_PARAM_free(params);
+  return names;
+}
+
+// |pkey|'s key pair as the DER |structure| default's encoder writes.
+inline Bytes EncodeWithDefault(EVP_PKEY *pkey, const char *structure) {
+  OSSL_ENCODER_CTX *ctx = OSSL_ENCODER_CTX_new_for_pkey(
+      pkey, EVP_PKEY_KEYPAIR, "DER", structure, kRequireDefault);
+  unsigned char *der = nullptr;
+  size_t der_len = 0;
+  Bytes out;
+  if (ctx != nullptr && OSSL_ENCODER_CTX_get_num_encoders(ctx) > 0 &&
+      OSSL_ENCODER_to_data(ctx, &der, &der_len)) {
+    out.assign(der, der + der_len);
+  }
+  OPENSSL_free(der);
+  OSSL_ENCODER_CTX_free(ctx);
+  return out;
+}
+
+// The context's "fips-indicator", or -1 when |get_params| fails.
+template <typename Ctx>
+int FipsIndicator(Ctx *ctx, int (*get_params)(Ctx *, OSSL_PARAM *)) {
   int approved = -1;
   OSSL_PARAM params[] = {
       OSSL_PARAM_construct_int(OSSL_ALG_PARAM_FIPS_APPROVED_INDICATOR,
                                &approved),
       OSSL_PARAM_construct_end()};
-  return EVP_MD_CTX_get_params(ctx, params) ? approved : -1;
+  return get_params(ctx, params) ? approved : -1;
+}
+
+inline int FipsIndicator(EVP_MD_CTX *ctx) {
+  return FipsIndicator(ctx, EVP_MD_CTX_get_params);
+}
+
+inline int FipsIndicator(EVP_MAC_CTX *ctx) {
+  return FipsIndicator(ctx, EVP_MAC_CTX_get_params);
 }
 
 inline int FipsIndicator(EVP_CIPHER_CTX *ctx) {
-  int approved = -1;
-  OSSL_PARAM params[] = {
-      OSSL_PARAM_construct_int(OSSL_ALG_PARAM_FIPS_APPROVED_INDICATOR,
-                               &approved),
-      OSSL_PARAM_construct_end()};
-  return EVP_CIPHER_CTX_get_params(ctx, params) ? approved : -1;
+  return FipsIndicator(ctx, EVP_CIPHER_CTX_get_params);
 }
 
 inline int FipsIndicator(EVP_PKEY_CTX *ctx) {
-  int approved = -1;
-  OSSL_PARAM params[] = {
-      OSSL_PARAM_construct_int(OSSL_ALG_PARAM_FIPS_APPROVED_INDICATOR,
-                               &approved),
-      OSSL_PARAM_construct_end()};
-  return EVP_PKEY_CTX_get_params(ctx, params) ? approved : -1;
+  return FipsIndicator(ctx, EVP_PKEY_CTX_get_params);
 }
 
 // Records calls to the FIPS indicator callback on |libctx| while in scope,
@@ -385,6 +432,84 @@ class ProviderTest : public ::testing::Test {
     }
     return FromData(type, propq, selection,
                     merged ? merged.get() : keypair.get());
+  }
+
+  // A new |type| key from the key manager |propq| selects. |params| may be
+  // NULL.
+  PkeyPtr Keygen(const char *type, const char *propq, const OSSL_PARAM *params,
+                 int *fips_indicator) {
+    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), type, propq));
+    EVP_PKEY *pkey = nullptr;
+    if (!ctx || EVP_PKEY_keygen_init(ctx.get()) <= 0 ||
+        (params != nullptr &&
+         EVP_PKEY_CTX_set_params(ctx.get(), params) <= 0) ||
+        EVP_PKEY_generate(ctx.get(), &pkey) <= 0) {
+      return nullptr;
+    }
+    if (fips_indicator != nullptr) {
+      *fips_indicator = FipsIndicator(ctx.get());
+    }
+    return PkeyPtr(pkey);
+  }
+
+  // An awslc |type| key with no key material, as libssl makes for a peer.
+  // |group| may be NULL.
+  PkeyPtr ParamGen(const char *type, const char *group = nullptr) {
+    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), type, kRequireAwslc));
+    EVP_PKEY *pkey = nullptr;
+    if (!ctx || EVP_PKEY_paramgen_init(ctx.get()) <= 0 ||
+        (group != nullptr &&
+         EVP_PKEY_CTX_set_group_name(ctx.get(), group) <= 0) ||
+        EVP_PKEY_paramgen(ctx.get(), &pkey) <= 0) {
+      return nullptr;
+    }
+    return PkeyPtr(pkey);
+  }
+
+  // The |type| key pair default's decoder reads from a DER PrivateKeyInfo.
+  PkeyPtr DecodeWithDefault(const char *type, const Bytes &der) {
+    EVP_PKEY *pkey = nullptr;
+    OSSL_DECODER_CTX *ctx = OSSL_DECODER_CTX_new_for_pkey(
+        &pkey, "DER", "PrivateKeyInfo", type, EVP_PKEY_KEYPAIR, libctx(),
+        kRequireDefault);
+    const unsigned char *data = der.data();
+    size_t len = der.size();
+    if (ctx == nullptr || !OSSL_DECODER_from_data(ctx, &data, &len)) {
+      EVP_PKEY_free(pkey);
+      pkey = nullptr;
+    }
+    OSSL_DECODER_CTX_free(ctx);
+    return PkeyPtr(pkey);
+  }
+
+  // A key exchange between |key| and |peer|, ready to derive.
+  PkeyCtxPtr DeriveCtx(EVP_PKEY *key, EVP_PKEY *peer, const char *propq) {
+    PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_pkey(libctx(), key, propq));
+    if (!ctx || EVP_PKEY_derive_init(ctx.get()) <= 0 ||
+        EVP_PKEY_derive_set_peer(ctx.get(), peer) <= 0) {
+      return nullptr;
+    }
+    return ctx;
+  }
+
+  // The secret the key exchange |propq| selects derives, or empty. |provider|
+  // names who derived it.
+  Bytes Derive(EVP_PKEY *key, EVP_PKEY *peer, const char *propq,
+               std::string *provider = nullptr) {
+    PkeyCtxPtr ctx = DeriveCtx(key, peer, propq);
+    size_t len = 0;
+    if (!ctx || EVP_PKEY_derive(ctx.get(), nullptr, &len) <= 0) {
+      return {};
+    }
+    if (provider != nullptr) {
+      *provider = ProviderOf(ctx.get());
+    }
+    Bytes secret(len);
+    if (EVP_PKEY_derive(ctx.get(), secret.data(), &len) <= 0) {
+      return {};
+    }
+    secret.resize(len);
+    return secret;
   }
 };
 
