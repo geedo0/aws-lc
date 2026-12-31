@@ -7,6 +7,11 @@ comes from AWS-LC, with no change to the application.
 
 The algorithms it currently serves are listed in `ALGORITHM_SUPPORT.md`.
 
+| Document | For |
+|---|---|
+| `CONTRIBUTING.md` | Adding an algorithm |
+| `VERSIONING.md` | What the provider's version number promises |
+
 ## Building
 
 Start in the directory containing the AWS-LC checkout, not in the checkout itself:
@@ -22,7 +27,7 @@ make && make install_sw
 
 # Build AWS-LC and the provider. BUILD_SHARED_LIBS=ON is required. The provider uses
 # shared libraries and the upstream OpenSSL build for header files and testing.
-cd aws-lc
+cd ../aws-lc
 cmake -GNinja -Bbuild -DBUILD_SHARED_LIBS=ON \
   -DBUILD_AWSLC_PROVIDER=ON -DOPENSSL_ROOT_DIR="${OPENSSL_ROOT}"
 ninja -C build
@@ -231,6 +236,25 @@ if (strcmp(served_by, "awslc") != 0) {
   /* AWS-LC did not serve this. Fail, or log, per your policy. */
 }
 ```
+
+## Differences from the default provider
+
+OpenSSL chooses a provider when an algorithm is fetched, before it knows which parameters will follow.
+Once this provider is chosen, an input it does not support fails. OpenSSL does not retry with the
+default provider, even under the `?provider=awslc` preference. An application that needs one of the
+behaviors below asks for it by name, with the property query `provider=default`.
+
+| Area | Behavior here |
+|---|---|
+| Digests used inside other algorithms | HMAC, the KDFs, and signatures accept the digests AWS-LC has. BLAKE2 and SM3 fail, and so does RIPEMD-160 outside RSA-PSS and OAEP. |
+| RSA PKCS#1 v1.5 decryption | A padding failure is an error. The default provider hides it by returning random bytes (implicit rejection). An application that decrypts ciphertexts from a peer this way must not reveal which one happened, and neither must one that calls `CMS_decrypt` or `PKCS7_decrypt`, which report the error too. TLS is not affected: libssl uses a separate mode that does hide it. |
+| Randomness in signatures | Deterministic ECDSA nonces, deterministic ML-DSA signing, and caller-supplied ML-DSA randomness are refused. |
+| Ed25519 | `Ed25519ctx` is not provided. |
+| EC curves | Curves other than those in `ALGORITHM_SUPPORT.md` fail at key generation and import. Keys on them that OpenSSL decodes from a file still work, through the default provider. Keys made from an `EC_KEY` object do not. |
+| RSA key generation | Two primes and the public exponent 65537 only. |
+| Keys derived from input material | `dhkem-ikm` is refused, so `OSSL_HPKE_keygen` works only without `ikm`. |
+| AES-WRAP-PAD | Only the initial value RFC 5649 defines. |
+| AES-XTS | One update for each IV. |
 
 ## Source layout
 
