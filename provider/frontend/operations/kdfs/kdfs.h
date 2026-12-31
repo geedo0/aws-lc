@@ -109,6 +109,9 @@ AWSLC_PROV_DECLARE_KDF_TABLE(tls13_kdf);
 // frontend/operations/kdfs/pbkdf2.c
 AWSLC_PROV_DECLARE_KDF_TABLE(pbkdf2);
 
+// frontend/operations/kdfs/scrypt.c
+AWSLC_PROV_DECLARE_KDF_TABLE(scrypt);
+
 // frontend/operations/kdfs/tls1_prf.c
 AWSLC_PROV_DECLARE_KDF_TABLE(tls1_prf);
 
