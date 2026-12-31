@@ -414,18 +414,20 @@ TEST_F(RsaKeymgmtTest, ImportsEverySupportedShape) {
   }
 }
 
-TEST_F(RsaKeymgmtTest, KeepsNoCrtValueWhenOneIsMissing) {
+TEST_F(RsaKeymgmtTest, DropsIncompleteCrtValues) {
   PkeyPtr decoded = Decode();
   ASSERT_TRUE(decoded);
   const std::vector<unsigned char> want = Sign(decoded.get(), kRequireDefault);
   ASSERT_FALSE(want.empty());
-  Components kept = Exported(decoded.get());
+  Components with_factors = Exported(decoded.get());
   for (const char *name :
-       {OSSL_PKEY_PARAM_RSA_FACTOR1, OSSL_PKEY_PARAM_RSA_FACTOR2,
-        OSSL_PKEY_PARAM_RSA_EXPONENT1, OSSL_PKEY_PARAM_RSA_EXPONENT2,
+       {OSSL_PKEY_PARAM_RSA_EXPONENT1, OSSL_PKEY_PARAM_RSA_EXPONENT2,
         OSSL_PKEY_PARAM_RSA_COEFFICIENT1}) {
-    kept.erase(name);
+    with_factors.erase(name);
   }
+  Components without_factors = with_factors;
+  without_factors.erase(OSSL_PKEY_PARAM_RSA_FACTOR1);
+  without_factors.erase(OSSL_PKEY_PARAM_RSA_FACTOR2);
   const std::vector<std::string> no_crt = {OSSL_PKEY_PARAM_RSA_EXPONENT1,
                                            OSSL_PKEY_PARAM_RSA_EXPONENT2,
                                            OSSL_PKEY_PARAM_RSA_COEFFICIENT1};
@@ -435,9 +437,11 @@ TEST_F(RsaKeymgmtTest, KeepsNoCrtValueWhenOneIsMissing) {
   const struct {
     const char *label;
     std::vector<std::string> omit;
-  } cases[] = {{"no coefficient", {OSSL_PKEY_PARAM_RSA_COEFFICIENT1}},
-               {"p and q only", no_crt},
-               {"p only", p_only}};
+    const Components &kept;
+  } cases[] = {
+      {"no coefficient", {OSSL_PKEY_PARAM_RSA_COEFFICIENT1}, with_factors},
+      {"p and q only", no_crt, with_factors},
+      {"p only", p_only, without_factors}};
   for (const auto &c : cases) {
     SCOPED_TRACE(c.label);
     ParamsPtr params = ComponentParams(decoded.get(), c.omit);
@@ -445,10 +449,33 @@ TEST_F(RsaKeymgmtTest, KeepsNoCrtValueWhenOneIsMissing) {
     PkeyPtr ours =
         FromData("RSA", kRequireAwslc, EVP_PKEY_KEYPAIR, params.get());
     ASSERT_TRUE(ours);
-    EXPECT_EQ(kept, Exported(ours.get()));
+    EXPECT_EQ(c.kept, Exported(ours.get()));
     EXPECT_EQ(want, Sign(ours.get(), kRequireAwslc));
   }
 
+  {
+    SCOPED_TRACE("p and q that contradict d");
+    BnPtr n = GetBn(decoded.get(), OSSL_PKEY_PARAM_RSA_N);
+    BnPtr e = GetBn(decoded.get(), OSSL_PKEY_PARAM_RSA_E);
+    BnPtr d = GetBn(decoded.get(), OSSL_PKEY_PARAM_RSA_D);
+    BnPtr p = GetBn(decoded.get(), OSSL_PKEY_PARAM_RSA_FACTOR1);
+    BnPtr q = GetBn(decoded.get(), OSSL_PKEY_PARAM_RSA_FACTOR2);
+    ASSERT_TRUE(n && e && d && p && q);
+    ASSERT_TRUE(BN_add_word(d.get(), 2));
+    ParamsPtr params = BuildParams({{OSSL_PKEY_PARAM_RSA_N, n.get()},
+                                    {OSSL_PKEY_PARAM_RSA_E, e.get()},
+                                    {OSSL_PKEY_PARAM_RSA_D, d.get()},
+                                    {OSSL_PKEY_PARAM_RSA_FACTOR1, p.get()},
+                                    {OSSL_PKEY_PARAM_RSA_FACTOR2, q.get()}});
+    ASSERT_TRUE(params);
+    ERR_clear_error();
+    EXPECT_FALSE(
+        FromData("RSA", kRequireAwslc, EVP_PKEY_KEYPAIR, params.get()));
+    const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+    ASSERT_FALSE(ours.empty());
+    EXPECT_NE(std::string::npos, ours[0].data.find("D_E_NOT_CONGRUENT_TO_1"))
+        << ours[0].data;
+  }
   {
     SCOPED_TRACE("restricted RSA-PSS key, which AWS-LC reads only complete");
     char digest[] = "SHA2-256";

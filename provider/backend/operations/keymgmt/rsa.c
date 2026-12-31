@@ -26,11 +26,30 @@
 #define AWSLC_PROV_RSA_SMALL_MODULUS_BITS 3072
 #define AWSLC_PROV_RSA_MAX_PUBEXP_BITS 64
 
+// Adds p and q to |rsa|, a key made from n, e, and d, and has AWS-LC check all
+// five against each other.
+static int awslc_prov_rsa_add_factors(RSA *rsa, const BIGNUM *p,
+                                      const BIGNUM *q) {
+  BIGNUM *p_copy = BN_dup(p);
+  BIGNUM *q_copy = BN_dup(q);
+
+  if (p_copy == NULL || q_copy == NULL ||
+      !RSA_set0_factors(rsa, p_copy, q_copy)) {
+    BN_clear_free(p_copy);
+    BN_clear_free(q_copy);
+    return 0;
+  }
+  return RSA_check_key(rsa);
+}
+
 static RSA *awslc_prov_rsa_from_bns(
     const BIGNUM *const bn[AWSLC_PROV_RSA_COMPONENT_COUNT]) {
   const BIGNUM *n = bn[AWSLC_PROV_RSA_N];
   const BIGNUM *e = bn[AWSLC_PROV_RSA_E];
   const BIGNUM *d = bn[AWSLC_PROV_RSA_D];
+  const BIGNUM *p = bn[AWSLC_PROV_RSA_P];
+  const BIGNUM *q = bn[AWSLC_PROV_RSA_Q];
+  RSA *rsa = NULL;
   int large_e = 0;
   int crt = 0;
 
@@ -56,8 +75,6 @@ static RSA *awslc_prov_rsa_from_bns(
     return NULL;
   }
   if (crt == AWSLC_PROV_RSA_CRT_COUNT) {
-    const BIGNUM *p = bn[AWSLC_PROV_RSA_P];
-    const BIGNUM *q = bn[AWSLC_PROV_RSA_Q];
     const BIGNUM *dmp1 = bn[AWSLC_PROV_RSA_DMP1];
     const BIGNUM *dmq1 = bn[AWSLC_PROV_RSA_DMQ1];
     const BIGNUM *iqmp = bn[AWSLC_PROV_RSA_IQMP];
@@ -66,11 +83,17 @@ static RSA *awslc_prov_rsa_from_bns(
                ? RSA_new_private_key_large_e(n, e, d, p, q, dmp1, dmq1, iqmp)
                : RSA_new_private_key(n, e, d, p, q, dmp1, dmq1, iqmp);
   }
-  // AWS-LC builds a key from all of the CRT values or none, so an incomplete
-  // set is dropped, p and q included. Such a key signs and decrypts more slowly
-  // and exports only n, e, and d. This constructor has no _large_e form, so a
-  // large e is refused.
-  return RSA_new_private_key_no_crt(n, e, d);
+  // AWS-LC uses dmp1, dmq1, and iqmp only as a complete set, so an incomplete
+  // one is dropped, and the key signs and decrypts more slowly. p or q alone is
+  // dropped as well. This constructor has no _large_e form, so a large e is
+  // refused.
+  rsa = RSA_new_private_key_no_crt(n, e, d);
+  if (rsa != NULL && p != NULL && q != NULL &&
+      !awslc_prov_rsa_add_factors(rsa, p, q)) {
+    RSA_free(rsa);
+    return NULL;
+  }
+  return rsa;
 }
 
 // |rsa| restricted by |pss|, as an EVP_PKEY_RSA_PSS key. AWS-LC attaches
@@ -168,8 +191,8 @@ int awslc_prov_be_rsa_pss_params_supported(
   // the key, and never compares the salt length to the modulus, so the
   // placeholder need only pass RSA_check_key to leave the answer unchanged.
   // The answer covers |pss| alone: awslc_prov_rsa_restrict can still refuse
-  // the real key for a large e, a private key without p and q, or a salt
-  // length too long for its modulus.
+  // the real key for a large e, an incomplete private key, or a salt length too
+  // long for its modulus.
   BIGNUM *n = BN_new();
   BIGNUM *e = BN_new();
   RSA *rsa = NULL;
