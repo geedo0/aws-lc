@@ -10,6 +10,7 @@
 #include <openssl/params.h>
 #include <openssl/rsa.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -617,8 +618,8 @@ TEST_F(RsaSignatureTest, RefusesSaltLengthWithoutPss) {
   EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
 }
 
-// AWS-LC sees the caller's capacity, not the key size, so a short buffer fails
-// with nothing written past it.
+// AWS-LC sees the caller's capacity, not the key size, so a short buffer fails,
+// and it is left as it was.
 TEST_F(RsaSignatureTest, RefusesUndersizedOutput) {
   PkeyPtr key = Decode();
   ASSERT_TRUE(key);
@@ -633,23 +634,76 @@ TEST_F(RsaSignatureTest, RefusesUndersizedOutput) {
                                     libctx(), kRequireAwslc, key.get(),
                                     nullptr));
   ASSERT_TRUE(EVP_DigestSignUpdate(ctx.get(), Message(), sizeof(kMessage) - 1));
-  std::vector<unsigned char> out(kShort + 16, kCanary);
+  const std::vector<unsigned char> untouched(kShort + 16, kCanary);
+  std::vector<unsigned char> out = untouched;
   size_t len = kShort;
   EXPECT_FALSE(EVP_DigestSignFinal(ctx.get(), out.data(), &len));
-  EXPECT_EQ(std::vector<unsigned char>(16, kCanary),
-            std::vector<unsigned char>(out.begin() + kShort, out.end()));
+  EXPECT_EQ(untouched, out);
 
   PkeyCtxPtr sign = PrehashCtx(key.get(), kRequireAwslc);
   ASSERT_TRUE(sign);
   ASSERT_GT(EVP_PKEY_sign_init(sign.get()), 0);
-  out.assign(kShort + 16, kCanary);
   len = kShort;
   EXPECT_LE(
       EVP_PKEY_sign(sign.get(), out.data(), &len, digest.data(), digest.size()),
       0);
-  EXPECT_EQ(std::vector<unsigned char>(16, kCanary),
-            std::vector<unsigned char>(out.begin() + kShort, out.end()));
+  EXPECT_EQ(untouched, out);
+
+  PkeyCtxPtr recover = PrehashCtx(key.get(), kRequireAwslc);
+  ASSERT_TRUE(recover);
+  ASSERT_GT(EVP_PKEY_verify_recover_init(recover.get()), 0);
+  len = kShort;
+  EXPECT_LE(EVP_PKEY_verify_recover(recover.get(), out.data(), &len,
+                                    untouched.data(), kShort + 1),
+            0);
+  EXPECT_EQ(untouched, out);
   EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
+}
+
+// An application that vetoes the unapproved operation gets none of its output,
+// and keeps the rest of its buffer.
+TEST_F(RsaSignatureTest, VetoWithholdsOutput) {
+  if (!kFipsBuild) {
+    GTEST_SKIP() << "only a FIPS provider asks";
+  }
+  PkeyPtr key = Decode();
+  ASSERT_TRUE(key);
+  const std::vector<unsigned char> digest = Digest();
+  ASSERT_FALSE(digest.empty());
+  const unsigned char kCanary = 0xa5;
+  const size_t kDeclared = 1024;
+
+  PkeyCtxPtr sign = PrehashCtx(key.get(), kRequireAwslc);
+  ASSERT_TRUE(sign);
+  ASSERT_GT(EVP_PKEY_sign_init(sign.get()), 0);
+  std::vector<unsigned char> sig(kDeclared, kCanary);
+  size_t len = sig.size();
+  ASSERT_GT(
+      EVP_PKEY_sign(sign.get(), sig.data(), &len, digest.data(), digest.size()),
+      0);
+  sig.resize(len);
+
+  UnapprovedCallCounter vetoed(libctx(), 0);
+  std::vector<unsigned char> out(kDeclared, kCanary);
+  std::vector<unsigned char> want = out;
+  std::fill_n(want.begin(), sig.size(), 0);
+  len = out.size();
+  EXPECT_LE(
+      EVP_PKEY_sign(sign.get(), out.data(), &len, digest.data(), digest.size()),
+      0);
+  EXPECT_EQ(want, out);
+
+  PkeyCtxPtr recover = PrehashCtx(key.get(), kRequireAwslc);
+  ASSERT_TRUE(recover);
+  ASSERT_GT(EVP_PKEY_verify_recover_init(recover.get()), 0);
+  out.assign(kDeclared, kCanary);
+  want = out;
+  std::fill_n(want.begin(), digest.size(), 0);
+  len = out.size();
+  EXPECT_LE(EVP_PKEY_verify_recover(recover.get(), out.data(), &len, sig.data(),
+                                    sig.size()),
+            0);
+  EXPECT_EQ(want, out);
 }
 
 // Only EVP_DigestSign* and EVP_DigestVerify* credit AWS-LC's indicator; the

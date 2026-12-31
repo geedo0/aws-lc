@@ -158,6 +158,11 @@ int awslc_prov_call_end(AWSLC_PROV_CALL *call, int succeeded,
 // application's indicator callback, whose veto raises UNAPPROVED_OPERATION and
 // returns 0. |type|, |description|, and |approved| must be non-NULL.
 //
+// After a 0 with |succeeded| the caller must wipe the output AWS-LC reported.
+// An asymmetric operation that fails in AWS-LC has left nothing there, and its
+// buffer must be left alone: it may hold the ciphertext, or the random secret
+// an application falls back to when decryption fails.
+//
 // |type| and |description| are the two strings OpenSSL's
 // OSSL_INDICATOR_CALLBACK receives. |type| is the algorithm's canonical fetch
 // name, the first in its AWSLC_PROV_NAMES_* string (e.g. "SHA2-256"), and

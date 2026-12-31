@@ -435,7 +435,7 @@ static int awslc_prov_rsa_sig_digest_verify_init(void *vctx, const char *mdname,
 // The caller may publish a produced signature only when this returns 1.
 static int awslc_prov_rsa_sig_signed(AWSLC_PROV_SIGNATURE_CTX *ctx,
                                      AWSLC_PROV_CALL *call, int ok,
-                                     unsigned char *sig, size_t sigsize,
+                                     unsigned char *sig, const size_t *siglen,
                                      int approvable) {
   int approved = 1;
   int published = 0;
@@ -450,8 +450,8 @@ static int awslc_prov_rsa_sig_signed(AWSLC_PROV_SIGNATURE_CTX *ctx,
         AWSLC_PROV_SIGN_OPERATION_DESCRIPTION, &approved);
   }
   awslc_prov_signature_record(ctx, approved);
-  if (!published) {
-    awslc_prov_cleanse(sig, sigsize);
+  if (ok && !published) {
+    awslc_prov_cleanse(sig, *siglen);
   }
   return published;
 }
@@ -471,7 +471,7 @@ static int awslc_prov_rsa_sig_sign_op(void *vctx, unsigned char *sig,
   if (sig == NULL) {
     return AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_RSA_SIG_NAME);
   }
-  return awslc_prov_rsa_sig_signed(ctx, &call, ok, sig, sigsize, 0);
+  return awslc_prov_rsa_sig_signed(ctx, &call, ok, sig, siglen, 0);
 }
 
 static int awslc_prov_rsa_sig_verify_recover_op(void *vctx, unsigned char *rout,
@@ -487,19 +487,19 @@ static int awslc_prov_rsa_sig_verify_recover_op(void *vctx, unsigned char *rout,
     return 0;
   }
   awslc_prov_call_begin(&call, ctx->provctx);
-  int ok = awslc_prov_be_signature_verify_recover(ctx->sig, rout, routlen,
-                                                  routsize, sig, siglen);
+  const int ok = awslc_prov_be_signature_verify_recover(ctx->sig, rout, routlen,
+                                                        routsize, sig, siglen);
   if (rout == NULL) {
     return AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_RSA_SIG_NAME);
   }
-  ok = AWSLC_PROV_CALL_END_UNAPPROVED(
+  const int published = AWSLC_PROV_CALL_END_UNAPPROVED(
       &call, ok, AWSLC_PROV_RSA_SIG_NAME,
       AWSLC_PROV_VERIFY_RECOVER_OPERATION_DESCRIPTION, &approved);
   awslc_prov_signature_record(ctx, approved);
-  if (!ok) {
-    awslc_prov_cleanse(rout, routsize);
+  if (ok && !published) {
+    awslc_prov_cleanse(rout, *routlen);
   }
-  return ok;
+  return published;
 }
 
 static int awslc_prov_rsa_sig_digest_sign_final(void *vctx, unsigned char *sig,
@@ -516,7 +516,7 @@ static int awslc_prov_rsa_sig_digest_sign_final(void *vctx, unsigned char *sig,
   if (sig == NULL) {
     return AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_RSA_SIG_NAME);
   }
-  return awslc_prov_rsa_sig_signed(ctx, &call, ok, sig, sigsize, 1);
+  return awslc_prov_rsa_sig_signed(ctx, &call, ok, sig, siglen, 1);
 }
 
 const OSSL_DISPATCH awslc_prov_rsa_signature_functions[] = {

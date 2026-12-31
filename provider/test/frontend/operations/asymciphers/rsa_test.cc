@@ -371,7 +371,8 @@ TEST_F(RsaAsymCipherTest, TlsPremasterNeedsClientVersion) {
 }
 
 // A padding failure is AWS-LC's, and the provider adds nothing that tells one
-// defect from another.
+// defect from another. The buffer keeps what the application put there, which
+// may be the random secret it goes on with.
 TEST_F(RsaAsymCipherTest, PaddingFailuresLookAlike) {
   PkeyPtr key = Decode();
   ASSERT_TRUE(key);
@@ -405,7 +406,7 @@ TEST_F(RsaAsymCipherTest, PaddingFailuresLookAlike) {
       size_t len = out.size();
       EXPECT_EQ(0, EVP_PKEY_decrypt(ctx.get(), out.data(), &len,
                                     ciphertext.data(), ciphertext.size()));
-      EXPECT_EQ(Bytes(kModulusLen, 0), out);
+      EXPECT_EQ(Bytes(kModulusLen, kCanary), out);
       EXPECT_EQ(kModulusLen, len);
 
       const std::vector<ErrorRecord> all = DrainErrors();
@@ -454,7 +455,7 @@ TEST_F(RsaAsymCipherTest, BoundsOutput) {
     Bytes out(c.size, kCanary);
     len = c.size - 1;
     EXPECT_EQ(0, c.run(c.ctx, out.data(), &len, in.data(), in.size()));
-    EXPECT_EQ(kCanary, out.back());
+    EXPECT_EQ(Bytes(c.size, kCanary), out);
     EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
   }
 }
@@ -520,16 +521,18 @@ TEST_F(RsaAsymCipherTest, ReportsUnapproved) {
   EXPECT_EQ(2 * kFipsBuild, unapproved.count());
 }
 
-// An application that vetoes the unapproved decryption gets no plaintext.
+// An application that vetoes the unapproved decryption gets no plaintext, and
+// keeps the rest of its buffer.
 TEST_F(RsaAsymCipherTest, VetoWithholdsPlaintext) {
   if (!kFipsBuild) {
     GTEST_SKIP() << "only a FIPS provider asks";
   }
   PkeyPtr key = Decode();
   ASSERT_TRUE(key);
+  const size_t kPlaintextLen = 16;
   const Bytes ciphertext =
       Run(Init(key.get(), kRequireDefault, true, kPkcs1).get(), true,
-          Bytes(16, 0x5a));
+          Bytes(kPlaintextLen, 0x5a));
   ASSERT_FALSE(ciphertext.empty());
   PkeyCtxPtr ctx = Init(key.get(), kRequireAwslc, false, kPkcs1);
   ASSERT_TRUE(ctx);
@@ -541,7 +544,9 @@ TEST_F(RsaAsymCipherTest, VetoWithholdsPlaintext) {
     EXPECT_EQ(0, EVP_PKEY_decrypt(ctx.get(), out.data(), &len,
                                   ciphertext.data(), ciphertext.size()));
   }
-  EXPECT_EQ(Bytes(kModulusLen, 0), out);
+  Bytes want(kModulusLen, kCanary);
+  std::fill_n(want.begin(), kPlaintextLen, 0);
+  EXPECT_EQ(want, out);
 }
 
 }  // namespace

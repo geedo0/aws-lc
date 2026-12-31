@@ -323,26 +323,47 @@ TEST_F(EcdhTest, RefusesKdfWithoutItsInputs) {
   }
 }
 
-// An application that vetoes the unapproved KDF gets none of its output.
-TEST_F(EcdhTest, VetoWithholdsKdfOutput) {
+// An application that vetoes the unapproved KDF, or the exchange on an
+// unapproved curve, gets none of its output and keeps the rest of its buffer.
+TEST_F(EcdhTest, VetoWithholdsOutput) {
   if (!kFipsBuild) {
     GTEST_SKIP() << "only a FIPS provider asks";
   }
-  PkeyPtr ours = Generate(kRequireAwslc);
-  PkeyPtr theirs = Generate(kRequireDefault);
-  ASSERT_TRUE(ours);
-  ASSERT_TRUE(theirs);
-  PkeyCtxPtr ctx = DeriveCtx(ours.get(), theirs.get(), kRequireAwslc);
-  ASSERT_TRUE(ctx);
-  ASSERT_TRUE(SetKdf(ctx.get(), {EVP_sha256(), 32, {}}));
+  for (const bool kdf : {true, false}) {
+    SCOPED_TRACE(kdf ? "KDF" : "no KDF");
+    const char *group = kdf ? "P-256" : "secp256k1";
+    PkeyPtr ours = Generate(kRequireAwslc, group);
+    PkeyPtr theirs = Generate(kRequireDefault, group);
+    ASSERT_TRUE(ours);
+    ASSERT_TRUE(theirs);
+    PkeyCtxPtr ctx = DeriveCtx(ours.get(), theirs.get(), kRequireAwslc);
+    ASSERT_TRUE(ctx);
+    ASSERT_TRUE(!kdf || SetKdf(ctx.get(), {EVP_sha256(), 32, {}}));
 
-  Bytes out(32, kCanary);
-  size_t len = out.size();
-  {
-    UnapprovedCallCounter vetoed(libctx(), 0);
-    EXPECT_LE(EVP_PKEY_derive(ctx.get(), out.data(), &len), 0);
+    Bytes out(64, kCanary);
+    size_t len = out.size();
+    {
+      UnapprovedCallCounter vetoed(libctx(), 0);
+      EXPECT_LE(EVP_PKEY_derive(ctx.get(), out.data(), &len), 0);
+    }
+    EXPECT_EQ(Bytes(32, 0), Bytes(out.begin(), out.begin() + 32));
+    EXPECT_EQ(Bytes(32, kCanary), Bytes(out.begin() + 32, out.end()));
   }
-  EXPECT_EQ(Bytes(32, 0), out);
+}
+
+TEST_F(EcdhTest, FailedDeriveLeavesTheBuffer) {
+  PkeyPtr ours = Generate(kRequireAwslc);
+  ASSERT_TRUE(ours);
+  PkeyCtxPtr ctx(
+      EVP_PKEY_CTX_new_from_pkey(libctx(), ours.get(), kRequireAwslc));
+  ASSERT_TRUE(ctx);
+  ASSERT_GT(EVP_PKEY_derive_init(ctx.get()), 0);
+
+  Bytes out(64, kCanary);
+  size_t len = out.size();
+  EXPECT_LE(EVP_PKEY_derive(ctx.get(), out.data(), &len), 0);
+  EXPECT_EQ(Bytes(64, kCanary), out);
+  EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
 }
 
 // A CMS message to an EC recipient always asks the exchange for the X9.63 KDF.

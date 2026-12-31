@@ -233,7 +233,9 @@ static int awslc_prov_mldsa_sig_sign(void *vctx, unsigned char *sig,
   if (!AWSLC_PROV_CALL_END_CHECK_APPROVED(&call, ok, ctx->base.name,
                                           AWSLC_PROV_SIGN_OPERATION_DESCRIPTION,
                                           &ctx->fips_approved)) {
-    awslc_prov_cleanse(sig, sigsize);
+    if (ok) {
+      awslc_prov_cleanse(sig, *siglen);
+    }
     return 0;
   }
   return 1;

@@ -375,26 +375,30 @@ static int awslc_prov_rsa_asym_cipher_decrypt_init(void *vctx, void *provkey,
                                          params);
 }
 
-// Closes |call| around an encryption or decryption into |out|, wiping whatever
-// it wrote unless the result may be published. A NULL |out| was a size probe.
+// Closes |call| around an encryption or decryption of |*outlen| bytes into
+// |out|, wiping a result that may not be published. A NULL |out| was a size
+// probe.
 //
 // RSA encryption is outside AWS-LC's FIPS module, but the randomness and
 // digests its padding draws on are not, and they move the service indicator.
 // Asking AWS-LC would report an unapproved operation approved.
 static int awslc_prov_rsa_asym_cipher_end(AWSLC_PROV_CALL *call, int ok,
                                           const char *description,
-                                          unsigned char *out, size_t outsize) {
+                                          unsigned char *out,
+                                          const size_t *outlen) {
   int approved = 1;
 
   if (out == NULL) {
     return AWSLC_PROV_CALL_END(call, ok, AWSLC_PROV_RSA_ASYM_CIPHER_NAME);
   }
-  ok = AWSLC_PROV_CALL_END_UNAPPROVED(call, ok, AWSLC_PROV_RSA_ASYM_CIPHER_NAME,
-                                      description, &approved);
-  if (!ok) {
-    awslc_prov_cleanse(out, outsize);
+  if (!AWSLC_PROV_CALL_END_UNAPPROVED(call, ok, AWSLC_PROV_RSA_ASYM_CIPHER_NAME,
+                                      description, &approved)) {
+    if (ok) {
+      awslc_prov_cleanse(out, *outlen);
+    }
+    return 0;
   }
-  return ok;
+  return 1;
 }
 
 static int awslc_prov_rsa_asym_cipher_ready(
@@ -425,7 +429,7 @@ static int awslc_prov_rsa_asym_cipher_encrypt(void *vctx, unsigned char *out,
   const int ok = awslc_prov_be_rsa_encrypt(ctx->rsa, &ctx->settings, out,
                                            outlen, outsize, in, inlen);
   return awslc_prov_rsa_asym_cipher_end(
-      &call, ok, AWSLC_PROV_ENCRYPT_OPERATION_DESCRIPTION, out, outsize);
+      &call, ok, AWSLC_PROV_ENCRYPT_OPERATION_DESCRIPTION, out, outlen);
 }
 
 static int awslc_prov_rsa_asym_cipher_decrypt(void *vctx, unsigned char *out,
@@ -457,7 +461,7 @@ static int awslc_prov_rsa_asym_cipher_decrypt(void *vctx, unsigned char *out,
   const int ok = awslc_prov_be_rsa_decrypt(ctx->rsa, &ctx->settings, out,
                                            outlen, outsize, in, inlen);
   return awslc_prov_rsa_asym_cipher_end(
-      &call, ok, AWSLC_PROV_DECRYPT_OPERATION_DESCRIPTION, out, outsize);
+      &call, ok, AWSLC_PROV_DECRYPT_OPERATION_DESCRIPTION, out, outlen);
 }
 
 const OSSL_DISPATCH awslc_prov_rsa_asym_cipher_functions[] = {

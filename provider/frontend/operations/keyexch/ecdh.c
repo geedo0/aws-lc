@@ -343,14 +343,14 @@ static int awslc_prov_ecdh_derive(void *vctx, unsigned char *secret,
   if (secret == NULL) {
     return AWSLC_PROV_CALL_END(&call, ok, AWSLC_PROV_ECDH_NAME);
   }
-  ok = AWSLC_PROV_CALL_END_CHECK_APPROVED(
+  const int published = AWSLC_PROV_CALL_END_CHECK_APPROVED(
       &call, ok, AWSLC_PROV_ECDH_NAME, AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION,
       &approved);
   ctx->fips_approved = ctx->fips_approved && approved;
-  if (!ok) {
-    awslc_prov_cleanse(secret, outlen);
+  if (ok && !published) {
+    awslc_prov_cleanse(secret, *secretlen);
   }
-  return ok;
+  return published;
 }
 
 const OSSL_DISPATCH awslc_prov_ecdh_keyexch_functions[] = {

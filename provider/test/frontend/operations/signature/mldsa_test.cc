@@ -404,8 +404,8 @@ TEST_F(MlDsaSignatureTest, CertificatesCrossProviders) {
   }
 }
 
-// The size probe answers without signing, and a short buffer fails with nothing
-// written past it.
+// The size probe answers without signing, and a short buffer fails and is left
+// as it was.
 TEST_F(MlDsaSignatureTest, RefusesUndersizedOutput) {
   PkeyPtr key = Generate(kRequireAwslc);
   ASSERT_TRUE(key);
@@ -422,7 +422,7 @@ TEST_F(MlDsaSignatureTest, RefusesUndersizedOutput) {
   Bytes out(len + 16, 0xa5);
   EXPECT_FALSE(EVP_DigestSign(ctx.get(), out.data(), &len, kMessage.data(),
                               kMessage.size()));
-  EXPECT_EQ(Bytes(16, 0xa5), Bytes(out.end() - 16, out.end()));
+  EXPECT_EQ(Bytes(out.size(), 0xa5), out);
   EXPECT_FALSE(ProviderErrors(DrainErrors()).empty());
 }
 
