@@ -189,6 +189,117 @@ TEST_P(AeadRowTest, ReportsParametersLikeDefault) {
   ExpectReportsLike(theirs.get(), ours.get());
 }
 
+// EVP_Cipher with a NULL input may be the only call that ends a message, so it
+// has to check the tag (CVE-2026-75803 in OpenSSL's own ChaCha20-Poly1305). A
+// pointer to no bytes leaves that to EVP_CipherFinal_ex.
+TEST_F(AeadTest, ChecksTheTagHoweverTheMessageEnds) {
+  const struct {
+    const char *description;
+    bool evp_cipher;
+    bool has_in;
+    bool has_out;
+  } kEndings[] = {
+      {"final alone", false, false, false},
+      {"EVP_Cipher(NULL, NULL)", true, false, false},
+      {"EVP_Cipher(out, NULL)", true, false, true},
+      {"EVP_Cipher(NULL, in)", true, true, false},
+      {"EVP_Cipher(out, in)", true, true, true},
+  };
+  const unsigned char kNothing[1] = {0};
+  unsigned char unused[16];
+  int len = 0;
+  for (const char *name : {"AES-128-GCM", "AES-128-CCM", "ChaCha20-Poly1305"}) {
+    CipherPtr ours = Fetch(name, kRequireAwslc);
+    CipherPtr theirs = Fetch(name, kRequireDefault);
+    ASSERT_TRUE(ours);
+    ASSERT_TRUE(theirs);
+    const bool ccm = EVP_CIPHER_get_mode(ours.get()) == EVP_CIPH_CCM_MODE;
+    const Bytes key(EVP_CIPHER_get_key_length(ours.get()), 0x42);
+
+    for (const Bytes &text : {Bytes(), plaintext_}) {
+      // Everything ahead of the ending. |out| gets the text.
+      const auto begin = [&](EVP_CIPHER *cipher, const Bytes &in,
+                             const Bytes *tag, Bytes *out) -> CipherCtxPtr {
+        CipherCtxPtr ctx = Start(cipher, tag == nullptr, key, iv_);
+        out->assign(in.size() + 1, 0);
+        if (!ctx || (tag != nullptr && !SetTag(ctx.get(), *tag)) ||
+            (ccm && !DeclareLength(ctx.get(), in.size())) ||
+            !AddAad(ctx.get(), aad_) ||
+            (!in.empty() &&
+             !EVP_CipherUpdate(ctx.get(), out->data(), &len, in.data(),
+                               static_cast<int>(in.size())))) {
+          return nullptr;
+        }
+        out->resize(in.size());
+        return ctx;
+      };
+      Bytes ciphertext, out, tag, our_tag;
+      CipherCtxPtr ctx = begin(theirs.get(), text, nullptr, &ciphertext);
+      ASSERT_TRUE(ctx);
+      if (text.empty()) {
+        ASSERT_TRUE(EVP_CipherUpdate(ctx.get(), unused, &len, kNothing, 0));
+      }
+      ASSERT_TRUE(EVP_CipherFinal_ex(ctx.get(), unused, &len));
+      ASSERT_TRUE(GetTag(ctx.get(), &tag, 12));
+      Bytes forged = tag;
+      forged[0] ^= 1;
+
+      for (const auto &ending : kEndings) {
+        // A CCM text is one piece, and has already ended the message.
+        if (ccm && !text.empty() && ending.has_in) {
+          continue;
+        }
+        SCOPED_TRACE(std::string(name) + ", " + std::to_string(text.size()) +
+                     " bytes, " + ending.description);
+        const auto end = [&](const CipherCtxPtr &open) {
+          return (!ending.evp_cipher ||
+                  EVP_Cipher(open.get(), ending.has_out ? unused : nullptr,
+                             ending.has_in ? kNothing : nullptr, 0) == 0) &&
+                 ((ending.evp_cipher && !ending.has_in) ||
+                  EVP_CipherFinal_ex(open.get(), unused, &len));
+        };
+        ctx = begin(ours.get(), text, nullptr, &out);
+        ASSERT_TRUE(ctx);
+        EXPECT_TRUE(end(ctx));
+        EXPECT_TRUE(GetTag(ctx.get(), &our_tag, 12));
+        EXPECT_EQ(tag, our_tag);
+
+        ctx = begin(ours.get(), ciphertext, &tag, &out);
+        ASSERT_TRUE(ctx);
+        EXPECT_TRUE(end(ctx));
+        // A CCM text checks its own tag, before there is an ending to test.
+        ctx = begin(ours.get(), ciphertext, &forged, &out);
+        EXPECT_FALSE(ctx && end(ctx));
+      }
+    }
+  }
+  ERR_clear_error();
+}
+
+// Ending the message would leave the header unauthenticated.
+TEST_F(AeadTest, RefusesToEndARecordWithoutItsText) {
+  for (const char *name : {"AES-128-GCM", "AES-128-CCM", "ChaCha20-Poly1305"}) {
+    SCOPED_TRACE(name);
+    CipherPtr ours = Fetch(name, kRequireAwslc);
+    ASSERT_TRUE(ours);
+    const Bytes key(EVP_CIPHER_get_key_length(ours.get()), 0x42);
+    unsigned char unused[16];
+    int len = 0;
+    for (bool evp_cipher : {false, true}) {
+      unsigned char header[EVP_AEAD_TLS1_AAD_LEN] = {0, 0,  0, 0, 0, 0, 0,
+                                                     0, 23, 3, 3, 0, 64};
+      CipherCtxPtr ctx = Start(ours.get(), 1, key, iv_);
+      ASSERT_TRUE(ctx);
+      ASSERT_GT(EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_AEAD_TLS1_AAD,
+                                    sizeof(header), header),
+                0);
+      EXPECT_FALSE(evp_cipher ? EVP_Cipher(ctx.get(), nullptr, nullptr, 0) >= 0
+                              : EVP_CipherFinal_ex(ctx.get(), unused, &len));
+    }
+  }
+  ERR_clear_error();
+}
+
 INSTANTIATE_TEST_SUITE_P(Aead, AeadRowTest, testing::ValuesIn(kAeadCases),
                          [](const testing::TestParamInfo<AeadCase> &info) {
                            return TestName(info.param.name);
@@ -382,8 +493,7 @@ TEST_F(CcmTest, VetoFailsFinal) {
   ERR_clear_error();
 }
 
-// EVP_Cipher reaches its own slot, where two NULLs are a length for CCM and the
-// end of the message for GCM.
+// EVP_Cipher reaches its own slot. Only an update can declare the length.
 TEST_F(CcmTest, RunsThroughEvpCipherLikeDefault) {
   const unsigned int aad_len = static_cast<unsigned int>(aad_.size());
   const unsigned int text_len = static_cast<unsigned int>(plaintext_.size());
@@ -393,9 +503,9 @@ TEST_F(CcmTest, RunsThroughEvpCipherLikeDefault) {
   for (size_t i = 0; i < 2; i++) {
     CipherCtxPtr ctx = Start(ciphers[i], 1, ccm_key_, ccm_iv_, 12);
     ASSERT_TRUE(ctx);
+    ASSERT_TRUE(DeclareLength(ctx.get(), text_len));
     out[i].resize(plaintext_.size());
     returned[i] = {
-        EVP_Cipher(ctx.get(), nullptr, nullptr, text_len),
         EVP_Cipher(ctx.get(), nullptr, aad_.data(), aad_len),
         EVP_Cipher(ctx.get(), out[i].data(), plaintext_.data(), text_len)};
     ASSERT_TRUE(GetTag(ctx.get(), &tag[i], 12));
@@ -1069,7 +1179,8 @@ TEST_F(ChaChaTest, CarriesOnWhereOpenSslDoes) {
   EXPECT_EQ(12, EVP_CIPHER_CTX_get_tag_length(ctx.get()));
   ASSERT_TRUE(AddAad(ctx.get(), aad_));
   ASSERT_TRUE(init(ctx.get()));
-  ASSERT_EQ(0, EVP_Cipher(ctx.get(), nullptr, nullptr, 0));
+  int len = 0;
+  ASSERT_TRUE(EVP_EncryptUpdate(ctx.get(), nullptr, &len, nullptr, 0));
   ASSERT_TRUE(Stream(ctx.get(), plaintext_, {}, &out));
   ASSERT_TRUE(init(ctx.get()));
   ASSERT_TRUE(GetTag(ctx.get(), &tag));

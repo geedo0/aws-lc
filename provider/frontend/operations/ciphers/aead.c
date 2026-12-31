@@ -439,19 +439,12 @@ int awslc_prov_aead_final_op(void *vctx, unsigned char *out, size_t *outl,
   return 1;
 }
 
-// EVP_Cipher. Whether no input finishes the message is each OpenSSL cipher's
-// own rule: always for GCM, never for ChaCha20-Poly1305, and for CCM unless it
-// is a text length, which has no output either.
+// EVP_Cipher, where a NULL |in| ends the message. It may be the only call that
+// does, so the tag must be checked here.
 int awslc_prov_aead_cipher_op(void *vctx, unsigned char *out, size_t *outl,
                               size_t outsize, const unsigned char *in,
                               size_t inl) {
-  const AWSLC_PROV_AEAD_CTX *ctx = (const AWSLC_PROV_AEAD_CTX *)vctx;
-
-  if (ctx == NULL) {
-    return 0;
-  }
-  if (in == NULL && (ctx->cipher->mode == EVP_CIPH_GCM_MODE ||
-                     (ctx->cipher->mode == EVP_CIPH_CCM_MODE && out != NULL))) {
+  if (in == NULL) {
     return awslc_prov_aead_final_op(vctx, out, outl, outsize);
   }
   return awslc_prov_aead_update_op(vctx, out, outl, outsize, in, inl);

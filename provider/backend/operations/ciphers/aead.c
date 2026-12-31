@@ -726,6 +726,11 @@ int awslc_prov_be_aead_final(void *ctx, int *finished) {
   if (state == NULL || finished == NULL) {
     return 0;
   }
+  // A record's header is authenticated only along with the record, so ending
+  // here is refused as an empty record.
+  if (state->tls_aad_set) {
+    return awslc_prov_be_aead_update(state, NULL, &out_len, NULL, 0, finished);
+  }
   *finished = 1;
   if (awslc_prov_aead_is_ccm(state)) {
     // A CCM text settles its own message. Where there is none, this is the
