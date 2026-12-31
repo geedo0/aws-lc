@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -113,21 +114,28 @@ std::string ReachabilityKey(int operation, const std::string &names) {
   return std::to_string(operation) + " " + names;
 }
 
+// The names string of every |operation| row |provider| registers.
+std::vector<std::string> RegisteredNames(OSSL_PROVIDER *provider,
+                                         int operation) {
+  std::vector<std::string> names;
+  int no_cache = 0;
+  const OSSL_ALGORITHM *algorithms =
+      OSSL_PROVIDER_query_operation(provider, operation, &no_cache);
+  for (const OSSL_ALGORITHM *algorithm = algorithms;
+       algorithm != nullptr && algorithm->algorithm_names != nullptr;
+       algorithm++) {
+    names.push_back(algorithm->algorithm_names);
+  }
+  OSSL_PROVIDER_unquery_operation(provider, operation, algorithms);
+  return names;
+}
+
 TEST_F(ProviderTest, AdvertisedAlgorithmsMatchReachabilityCells) {
   std::vector<std::string> advertised;
   for (int operation = 1; operation <= OSSL_OP__HIGHEST; operation++) {
-    int no_cache = 0;
-    const OSSL_ALGORITHM *algorithms =
-        OSSL_PROVIDER_query_operation(awslc(), operation, &no_cache);
-
-    for (const OSSL_ALGORITHM *algorithm = algorithms;
-         algorithm != nullptr && algorithm->algorithm_names != nullptr;
-         algorithm++) {
-      advertised.push_back(
-          ReachabilityKey(operation, algorithm->algorithm_names));
+    for (const std::string &names : RegisteredNames(awslc(), operation)) {
+      advertised.push_back(ReachabilityKey(operation, names));
     }
-
-    OSSL_PROVIDER_unquery_operation(awslc(), operation, algorithms);
   }
 
   std::vector<std::string> covered;
@@ -185,6 +193,28 @@ std::string OperationName(int operation) {
       return "Store";
     default:
       return "Op" + std::to_string(operation);
+  }
+}
+
+// Compares the registered tables, because the names a fetched method reports
+// come from the context's name map, which merges every provider's aliases and
+// so hides one of ours that is missing.
+TEST_F(ProviderTest, NamesMatchDefault) {
+  ProviderPtr default_provider(OSSL_PROVIDER_load(libctx(), "default"));
+  ASSERT_TRUE(default_provider);
+
+  for (const ReachabilityCell &cell : kReachabilityCells) {
+    const std::vector<std::string> ours = SplitNames(cell.names);
+    std::vector<std::string> theirs;
+    for (const std::string &names :
+         RegisteredNames(default_provider.get(), cell.operation)) {
+      if (SplitNames(names).front() == ours.front()) {
+        theirs = SplitNames(names);
+      }
+    }
+    EXPECT_EQ(std::set<std::string>(theirs.begin(), theirs.end()),
+              std::set<std::string>(ours.begin(), ours.end()))
+        << OperationName(cell.operation) << " " << ours.front();
   }
 }
 
