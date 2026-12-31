@@ -134,6 +134,7 @@ void EVP_tls_cbc_copy_mac(uint8_t *out, size_t md_size, const uint8_t *in,
 int EVP_tls_cbc_extract_mac(uint8_t *out_mac, size_t *out_data_len,
                             const uint8_t *in, size_t in_len, size_t block_size,
                             size_t mac_size) {
+  SET_DIT_AUTO_RESET;
   uint8_t mac[EVP_MAX_MD_SIZE], random_mac[EVP_MAX_MD_SIZE];
   crypto_word_t padding_ok;
   size_t data_plus_mac_len;
@@ -687,6 +688,7 @@ int EVP_tls_cbc_digest_record(
     const uint8_t header[AEAD_TLS_AES_CBC_HMAC_AD_LENGTH], const uint8_t *data,
     size_t data_size, size_t data_plus_mac_plus_padding_size,
     const uint8_t *mac_secret, unsigned mac_secret_length) {
+  SET_DIT_AUTO_RESET;
   // The hashes inside are approved services, but this HMAC is computed outside
   // the FIPS module.
   FIPS_service_indicator_lock_state();
