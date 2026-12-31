@@ -9,6 +9,9 @@
 
 #include <openssl/err.h>
 
+#include <errno.h>
+
+#include <map>
 #include <string>
 
 #include "boundary.h"
@@ -48,8 +51,8 @@ TEST_F(BackendErrorTest, TagsReasonsWithTheirAwslcLibrary) {
   EXPECT_NE(ec.reason, bn.reason);
 }
 
-// The detail is the only place the AWS-LC library or reason name reaches the
-// application, since the front side registers no reason string for an AWS-LC code.
+// The detail is the only place the AWS-LC library name reaches the application,
+// since every record is filed under the provider's own library.
 TEST_F(BackendErrorTest, CarriesAwslcLibraryAndReasonAsDetail) {
   Put(ERR_LIB_EC, kEcBufferTooSmall, "ec.c", 1);
 
@@ -105,14 +108,54 @@ TEST_F(BackendErrorTest, ShiftsOldestFirst) {
   EXPECT_FALSE(awslc_prov_error_shift(&record));
 }
 
-// A zero reason names nothing and an over-wide library cannot round-trip. Both
-// must stay visible as a failure rather than resolve to another library's reason.
-TEST_F(BackendErrorTest, SubstitutesItsOwnReasonWhenAwslcCannotBeTagged) {
+// A record AWS-LC has no lasting text for must still reach the application
+// under a code that has a string. A system error's text is strerror's.
+TEST_F(BackendErrorTest, SubstitutesItsOwnReasonWhenAwslcHasNoText) {
   Put(ERR_LIB_EC, 0, "ec.c", 1);
-  Put(AWSLC_PROV_ERROR_MAX_LIB + 1, kEcBufferTooSmall, "wide.c", 2);
+  Put(ERR_LIB_EC, 4095, "ec.c", 2);
+  Put(AWSLC_PROV_ERROR_MAX_LIB + 1, kEcBufferTooSmall, "wide.c", 3);
+  Put(ERR_LIB_SYS, ENOMEM, "file.c", 4);
 
-  EXPECT_EQ((uint32_t)AWSLC_PROV_R_BACKEND_ERROR, Shift().reason);
-  EXPECT_EQ((uint32_t)AWSLC_PROV_R_BACKEND_ERROR, Shift().reason);
+  for (int i = 0; i < 4; i++) {
+    const AWSLC_PROV_ERROR record = Shift();
+    EXPECT_EQ((uint32_t)AWSLC_PROV_R_BACKEND_ERROR, record.reason)
+        << record.detail;
+  }
+}
+
+// The provider looks up only the reason numbers AWS-LC is known to use, so one
+// that AWS-LC adds beyond them has to fail here.
+TEST_F(BackendErrorTest, NamesEveryReasonAwslcHas) {
+  std::map<uint32_t, std::string> expected;
+  const auto expect = [&expected](uint32_t code, int library, int reason) {
+    const std::string text = ERR_reason_error_string(ERR_PACK(library, reason));
+    if (text != "unknown error") {
+      expected[code] = text;
+    }
+  };
+  for (int reason = 1; reason < 100; reason++) {
+    expect(reason, ERR_LIB_EVP, reason);
+  }
+  for (int library = 1; library < 64; library++) {
+    if (library == ERR_LIB_SYS) {
+      continue;
+    }
+    for (int reason = 100; reason < 4096; reason++) {
+      expect(library * 4096 + reason, library, reason);
+    }
+  }
+
+  std::map<uint32_t, std::string> named;
+  uint32_t code = 0;
+  while (const char *text = awslc_prov_error_next_reason(&code)) {
+    named[code] = text;
+  }
+
+  EXPECT_EQ(expected.size(), named.size());
+  for (const auto &entry : expected) {
+    EXPECT_EQ(entry.second, named[entry.first])
+        << "library " << entry.first / 4096 << " reason " << entry.first % 4096;
+  }
 }
 
 // AWS-LC resolves a reason below 100 without the library field, so the bridge

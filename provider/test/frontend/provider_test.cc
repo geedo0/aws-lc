@@ -96,6 +96,30 @@ TEST_F(ProviderTest, RaisesErrorsUnderItsOwnErrorLibrary) {
   EXPECT_EQ(OSSL_PROV_PARAM_NAME, ours[0].data);
 }
 
+// Applications pass ERR_reason_error_string's result to "%s" without checking
+// it for NULL.
+TEST_F(ProviderTest, NamesAwslcReasons) {
+  const unsigned char salt[1] = {0};
+  unsigned char out[32];
+  EXPECT_FALSE(EVP_PBE_scrypt_ex("pass", 4, salt, sizeof(salt), /*N=*/1024,
+                                 /*r=*/8, /*p=*/1, /*maxmem=*/1024, out,
+                                 sizeof(out), libctx(), kRequireAwslc));
+  std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_STREQ("MEMORY_LIMIT_EXCEEDED", ours[0].reason_text());
+
+  // AWS-LC reports a cancelled key generation with a cross-library reason.
+  PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx(), "RSA", kRequireAwslc));
+  ASSERT_TRUE(ctx);
+  ASSERT_EQ(1, EVP_PKEY_keygen_init(ctx.get()));
+  EVP_PKEY_CTX_set_cb(ctx.get(), [](EVP_PKEY_CTX *) { return 0; });
+  EVP_PKEY *key = nullptr;
+  EXPECT_LE(EVP_PKEY_generate(ctx.get(), &key), 0);
+  ours = ProviderErrors(DrainErrors());
+  ASSERT_EQ(1u, ours.size());
+  EXPECT_STREQ("bignum routines", ours[0].reason_text());
+}
+
 // An application can use AWS-LC directly in the same thread and leave errors on
 // the queue the provider reads.
 TEST_F(ProviderTest, DoesNotReportErrorsAlreadyOnAwslcsQueue) {

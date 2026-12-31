@@ -76,7 +76,6 @@ static constexpr int kFipsBuild = 0;
 // cannot include the AWS-LC header that defines them.
 static constexpr int kAwslcLibRsa = 4;
 static constexpr int kAwslcLibEvp = 6;
-static constexpr int kAwslcLibHmac = 28;
 static constexpr int kAwslcLibDigest = 29;
 static constexpr int kAwslcLibCipher = 30;
 static constexpr int kAwslcLibHkdf = 31;

@@ -140,6 +140,10 @@ int awslc_prov_rand_public_bytes(unsigned char *buf, size_t len);
 // provider's own reason code namespace.
 // A remapped library-specific reason code looks like this:
 // [31:18] Used by OpenSSL, [17:12] AWS-LC library ID, [11:0] AWS-LC reason code
+//
+// Every code the provider raises has a reason string: applications pass the
+// result of ERR_reason_error_string to "%s" without checking it for NULL. An
+// AWS-LC reason that has no text is raised as AWSLC_PROV_R_BACKEND_ERROR.
 
 #define AWSLC_PROV_ERROR_LIB_SHIFT 12
 #define AWSLC_PROV_ERROR_MAX_LIB 63
@@ -177,6 +181,10 @@ typedef struct {
 void awslc_prov_error_clear(void);
 // Pop one error off of the AWS-LC error-queue and write it to |out|
 int awslc_prov_error_shift(AWSLC_PROV_ERROR *out);
+// Advance |*code| to the next reason code awslc_prov_error_shift can produce
+// from an AWS-LC reason, and return AWS-LC's text for it, or NULL after the
+// last. Start |*code| at zero. The text is AWS-LC's static data.
+const char *awslc_prov_error_next_reason(uint32_t *code);
 
 #if defined(__cplusplus)
 }  // extern "C"

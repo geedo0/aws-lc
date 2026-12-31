@@ -84,9 +84,10 @@ OSSL_FUNC_provider_get_capabilities_fn awslc_prov_get_capabilities;
 // Error reporting, implemented in errors.c. The reason namespace is in
 // boundary.h.
 
-// The reason-string table for the provider's private error library, published by
-// provider.c in the top-level dispatch table.
-OSSL_FUNC_provider_get_reason_strings_fn awslc_prov_get_reason_strings;
+// The reason strings for the provider's private error library: its own, and
+// AWS-LC's for every AWS-LC reason the provider can raise. Returns NULL on
+// failure, or a list of |*size| bytes to release with awslc_prov_clear_free.
+OSSL_ITEM *awslc_prov_reason_strings_new(size_t *size);
 
 // Raise one error from the provider layer itself. |detail| is optional
 // per-occurrence text.

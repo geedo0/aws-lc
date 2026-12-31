@@ -26,7 +26,6 @@ constexpr char kMac[] =
     "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
 
 // The reason AWS-LC raises.
-constexpr int kAwslcHmacUnsupportedDigest = 106;
 constexpr int kAwslcLibCipher = 30;
 constexpr int kAwslcInvalidOperation = 112;
 
@@ -229,12 +228,11 @@ TEST_F(HmacTest, DuplicatesMidStream) {
 TEST_F(HmacTest, RefusesDigestsAwslcHmacLacks) {
   struct {
     const char *digest;
-    unsigned long reason;
+    const char *detail;
   } const kCases[] = {
       // AWS-LC has the digest, but not for HMAC.
-      {"SHAKE-128",
-       AWSLC_PROV_ERROR_REASON(kAwslcLibHmac, kAwslcHmacUnsupportedDigest)},
-      {"BLAKE2B-512", AWSLC_PROV_R_INVALID_PARAMETER},
+      {"SHAKE-128", "AWS-LC HMAC routines"},
+      {"BLAKE2B-512", OSSL_MAC_PARAM_DIGEST},
   };
   for (const auto &test : kCases) {
     SCOPED_TRACE(test.digest);
@@ -244,7 +242,7 @@ TEST_F(HmacTest, RefusesDigestsAwslcHmacLacks) {
                               DigestParam(test.digest).params));
     const std::vector<ErrorRecord> ours = ProviderErrors(DrainErrors());
     ASSERT_EQ(1u, ours.size());
-    EXPECT_EQ(test.reason, ours[0].reason());
+    EXPECT_EQ(0u, ours[0].data.find(test.detail)) << ours[0].data;
   }
 }
 

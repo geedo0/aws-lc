@@ -9,21 +9,51 @@
 
 #include <assert.h>
 #include <stdarg.h>
+#include <string.h>
 
 #include "boundary.h"
+#include "boundary/utils.h"
 #include "frontend/provider.h"
 
-// Statically define reason strings for the provider's private reason codes.
-static const OSSL_ITEM awslc_prov_reason_strings[] = {
+// The provider's own reasons.
+static const OSSL_ITEM awslc_prov_own_reason_strings[] = {
     {AWSLC_PROV_R_BACKEND_ERROR, (void *)"AWS-LC reported a failure"},
     {AWSLC_PROV_R_INVALID_PARAMETER, (void *)"invalid parameter"},
     {AWSLC_PROV_R_UNAPPROVED_OPERATION, (void *)"unapproved operation"},
-    {AWSLC_PROV_R_OUTPUT_BUFFER_TOO_SMALL, (void *)"output buffer too small"},
-    {0, NULL}};
+    {AWSLC_PROV_R_OUTPUT_BUFFER_TOO_SMALL, (void *)"output buffer too small"}};
 
-const OSSL_ITEM *awslc_prov_get_reason_strings(void *provctx) {
-  (void)provctx;
-  return awslc_prov_reason_strings;
+OSSL_ITEM *awslc_prov_reason_strings_new(size_t *size) {
+  size_t capacity = 512;
+  size_t count = AWSLC_PROV_COUNT(awslc_prov_own_reason_strings);
+  uint32_t code = 0;
+  const char *text = NULL;
+  OSSL_ITEM *items = awslc_prov_zalloc(capacity * sizeof(*items));
+
+  if (items == NULL) {
+    return NULL;
+  }
+  memcpy(items, awslc_prov_own_reason_strings,
+         sizeof(awslc_prov_own_reason_strings));
+  while ((text = awslc_prov_error_next_reason(&code)) != NULL) {
+    // The last item stays zero, which ends the list.
+    if (count + 1 == capacity) {
+      OSSL_ITEM *grown = awslc_prov_zalloc(2 * capacity * sizeof(*items));
+      if (grown != NULL) {
+        memcpy(grown, items, count * sizeof(*items));
+      }
+      awslc_prov_clear_free(items, capacity * sizeof(*items));
+      if (grown == NULL) {
+        return NULL;
+      }
+      items = grown;
+      capacity *= 2;
+    }
+    items[count].id = code;
+    items[count].ptr = (void *)text;
+    count++;
+  }
+  *size = capacity * sizeof(*items);
+  return items;
 }
 
 // core_vset_error takes a va_list, so the variadic stack frame is built here.

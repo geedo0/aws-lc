@@ -37,6 +37,10 @@ struct awslc_prov_ctx_st {
   OPENSSL_CORE_CTX *corectx;
   AWSLC_PROV_UPCALLS upcalls;
   int is_fips;
+  // OpenSSL asks for this again, on any thread, for each child library context,
+  // so it does not change between init and teardown.
+  OSSL_ITEM *reason_strings;
+  size_t reason_strings_size;
 };
 
 const OSSL_CORE_HANDLE *awslc_prov_ctx_handle(const AWSLC_PROV_CTX *ctx) {
@@ -91,12 +95,18 @@ static int awslc_prov_get_params(void *provctx, OSSL_PARAM params[]) {
          awslc_prov_param_set_int(ctx, params, OSSL_PROV_PARAM_STATUS, 1);
 }
 
+// OpenSSL reads the list without checking for NULL.
+static const OSSL_ITEM *awslc_prov_get_reason_strings(void *provctx) {
+  return ((const AWSLC_PROV_CTX *)provctx)->reason_strings;
+}
+
 static void awslc_prov_teardown(void *provctx) {
   AWSLC_PROV_CTX *ctx = (AWSLC_PROV_CTX *)provctx;
 
   if (ctx == NULL) {
     return;
   }
+  awslc_prov_clear_free(ctx->reason_strings, ctx->reason_strings_size);
   awslc_prov_clear_free(ctx, sizeof(*ctx));
 }
 
@@ -201,6 +211,12 @@ AWSLC_PROV_ENTRY int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
   ctx->corectx = upcalls.get_libctx(handle);
   ctx->upcalls = upcalls;
   ctx->is_fips = awslc_prov_backend_is_fips() != 0;
+  ctx->reason_strings =
+      awslc_prov_reason_strings_new(&ctx->reason_strings_size);
+  if (ctx->reason_strings == NULL) {
+    awslc_prov_teardown(ctx);
+    return 0;
+  }
 
   *provctx = ctx;
   *out = awslc_prov_dispatch_table;
