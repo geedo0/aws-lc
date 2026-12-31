@@ -618,6 +618,11 @@ static int cipher_chacha20_poly1305_do_cipher(
   if (in) {
     if (out == NULL) {
       // NULL |out| signals an AAD update
+      if (cipher_ctx->len.text != 0) {
+        // The caller must have finished the AAD before providing other input.
+        OPENSSL_PUT_ERROR(CIPHER, CIPHER_R_INVALID_OPERATION);
+        return -1;
+      }
       CRYPTO_poly1305_update(poly_ctx, in, in_len);
       cipher_ctx->len.aad += in_len;
       cipher_ctx->pad_aad = 1;
