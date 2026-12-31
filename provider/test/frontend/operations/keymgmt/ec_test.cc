@@ -4,6 +4,7 @@
 #include "test/frontend/operations/ec_test.h"
 
 #include <openssl/bn.h>
+#include <openssl/core_dispatch.h>
 #include <openssl/core_names.h>
 #include <openssl/ec.h>
 #include <openssl/encoder.h>
@@ -72,6 +73,52 @@ std::set<std::string> Difference(const std::set<std::string> &a,
   std::set_difference(a.begin(), a.end(), b.begin(), b.end(),
                       std::inserter(out, out.end()));
   return out;
+}
+
+// A provider serving awslc's algorithms with the EC key manager's import
+// counted, which is the only sign of libcrypto translating a key.
+int g_imports = 0;
+OSSL_FUNC_keymgmt_import_fn *g_import = nullptr;
+
+int CountingImport(void *keydata, int selection, const OSSL_PARAM params[]) {
+  g_imports++;
+  return g_import(keydata, selection, params);
+}
+
+const OSSL_ALGORITHM *CountingQuery(void *, int operation, int *no_cache) {
+  static std::vector<OSSL_DISPATCH> functions;
+  static OSSL_ALGORITHM keymgmts[2] = {};
+  const OSSL_ALGORITHM *algorithms =
+      OSSL_PROVIDER_query_operation(SharedAwslc(), operation, no_cache);
+  if (operation != OSSL_OP_KEYMGMT || algorithms == nullptr) {
+    return algorithms;
+  }
+  while (std::string(algorithms->algorithm_names).rfind("EC:", 0) != 0) {
+    algorithms++;
+  }
+  functions.clear();
+  for (const OSSL_DISPATCH *f = algorithms->implementation; f->function_id != 0;
+       f++) {
+    functions.push_back(*f);
+    if (f->function_id == OSSL_FUNC_KEYMGMT_IMPORT) {
+      g_import = OSSL_FUNC_keymgmt_import(f);
+      functions.back().function = (void (*)(void))CountingImport;
+    }
+  }
+  functions.push_back({0, nullptr});
+  keymgmts[0] = *algorithms;
+  keymgmts[0].implementation = functions.data();
+  return keymgmts;
+}
+
+int CountingInit(const OSSL_CORE_HANDLE *, const OSSL_DISPATCH *,
+                 const OSSL_DISPATCH **out, void **provctx) {
+  static const OSSL_DISPATCH kFunctions[] = {
+      {OSSL_FUNC_PROVIDER_QUERY_OPERATION, (void (*)(void))CountingQuery},
+      {0, nullptr}};
+  *out = kFunctions;
+  *provctx = OSSL_PROVIDER_get0_provider_ctx(SharedAwslc());
+  return 1;
 }
 
 class EcKeymgmtTest : public EcTest {
@@ -323,6 +370,35 @@ TEST_F(EcKeymgmtTest, CurveOnlyKeyTakesAPeersPublicKey) {
   ours = ProviderErrors(DrainErrors());
   ASSERT_EQ(1u, ours.size());
   EXPECT_EQ(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, ours[0].data);
+}
+
+// A loaded key is translated at its first operation, and libcrypto keeps the
+// translation for the rest.
+TEST_F(EcKeymgmtTest, UnchangedKeyIsTranslatedOnce) {
+  LibCtxPtr counted(OSSL_LIB_CTX_new());
+  ASSERT_TRUE(counted);
+  ASSERT_TRUE(
+      OSSL_PROVIDER_add_builtin(counted.get(), "counting", CountingInit));
+  ProviderPtr counting(OSSL_PROVIDER_load(counted.get(), "counting"));
+  ProviderPtr fallback(OSSL_PROVIDER_load(counted.get(), "default"));
+  ASSERT_TRUE(counting);
+  ASSERT_TRUE(fallback);
+  PkeyPtr key(EVP_PKEY_Q_keygen(counted.get(), kRequireDefault, "EC", "P-256"));
+  ASSERT_TRUE(key);
+  PkeyPtr other(EVP_PKEY_dup(key.get()));
+  ASSERT_TRUE(other);
+
+  g_imports = 0;
+  for (EVP_PKEY *pkey : {key.get(), key.get(), key.get(), other.get()}) {
+    MdCtxPtr ctx(EVP_MD_CTX_new());
+    EVP_PKEY_CTX *signer = nullptr;
+    ASSERT_TRUE(ctx);
+    ASSERT_TRUE(EVP_DigestSignInit_ex(ctx.get(), &signer, "SHA2-256",
+                                      counted.get(), kRequireAwslc, pkey,
+                                      nullptr));
+    ASSERT_EQ("counting", ProviderOf(signer));
+    EXPECT_EQ(pkey == key.get() ? 1 : 2, g_imports);
+  }
 }
 
 // A key generated from another key, or from a bare curve, is on its curve.

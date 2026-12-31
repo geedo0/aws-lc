@@ -1275,9 +1275,9 @@ TEST(RsaProviderConfigTest, GeneratesSignsAndInteroperates) {
       OSSL_LIB_CTX_load_config(libctx.get(), AWSLC_PROVIDER_CONFIG_FILE));
 
   // This keygen must stay the first RSA operation on this library context. A
-  // preceding operation default serves over a default-origin key, such as an
-  // RSA encryption, caches a default keymgmt against the same empty property
-  // query, and this NULL-propquery keygen would then be served by default.
+  // preceding operation default serves over a default-origin key, such as
+  // RSASVE, caches a default keymgmt against the same empty property query, and
+  // this NULL-propquery keygen would then be served by default.
   PkeyCtxPtr ctx(EVP_PKEY_CTX_new_from_name(libctx.get(), "RSA", nullptr));
   ASSERT_TRUE(ctx);
   ASSERT_GT(EVP_PKEY_keygen_init(ctx.get()), 0);
@@ -1321,6 +1321,40 @@ TEST(RsaProviderConfigTest, GeneratesSignsAndInteroperates) {
   EXPECT_EQ(1, EVP_DigestVerify(verify.get(), sig.data(), sig.size(), message,
                                 sizeof(kMessage) - 1));
   ERR_clear_error();
+}
+
+// The configured preference yields to a key manager libcrypto has already
+// cached for the same query. A caller that needs awslc names it.
+TEST(RsaProviderConfigTest, UnqualifiedKeygenFollowsAnEarlierDefaultOperation) {
+  LibCtxPtr libctx(OSSL_LIB_CTX_new());
+  ASSERT_TRUE(libctx);
+  ASSERT_TRUE(OSSL_PROVIDER_set_default_search_path(libctx.get(),
+                                                    AWSLC_PROVIDER_MODULE_DIR));
+  ASSERT_TRUE(
+      OSSL_LIB_CTX_load_config(libctx.get(), AWSLC_PROVIDER_CONFIG_FILE));
+  BioPtr pem(BIO_new_mem_buf(kRsa2048Pem, -1));
+  ASSERT_TRUE(pem);
+  PkeyPtr loaded(PEM_read_bio_PrivateKey_ex(pem.get(), nullptr, nullptr,
+                                            nullptr, libctx.get(), nullptr));
+  ASSERT_TRUE(loaded);
+
+  PkeyCtxPtr rsasve(
+      EVP_PKEY_CTX_new_from_pkey(libctx.get(), loaded.get(), nullptr));
+  ASSERT_TRUE(rsasve);
+  ASSERT_GT(EVP_PKEY_encapsulate_init(rsasve.get(), nullptr), 0);
+  ASSERT_EQ("default", ProviderOf(rsasve.get()))
+      << "this test needs an RSA operation awslc does not serve";
+
+  PkeyCtxPtr unqualified(
+      EVP_PKEY_CTX_new_from_name(libctx.get(), "RSA", nullptr));
+  PkeyCtxPtr named(
+      EVP_PKEY_CTX_new_from_name(libctx.get(), "RSA", kRequireAwslc));
+  ASSERT_TRUE(unqualified);
+  ASSERT_TRUE(named);
+  ASSERT_GT(EVP_PKEY_keygen_init(unqualified.get()), 0);
+  ASSERT_GT(EVP_PKEY_keygen_init(named.get()), 0);
+  EXPECT_EQ("default", ProviderOf(unqualified.get()));
+  EXPECT_EQ(kProviderName, ProviderOf(named.get()));
 }
 
 }  // namespace
