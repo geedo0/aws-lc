@@ -57,6 +57,7 @@ add_library(awslc_provider_front OBJECT
   frontend/operations/kdfs/hkdf.c
   frontend/operations/kdfs/kdfs.c
   frontend/operations/kdfs/pbkdf2.c
+  frontend/operations/kdfs/scrypt.c
   frontend/operations/kdfs/tls1_prf.c
   frontend/operations/kem/mlkem.c
   frontend/operations/keyexch/x25519.c
@@ -98,6 +99,7 @@ add_library(awslc_provider_back OBJECT
   backend/operations/digests/sha3.c
   backend/operations/kdfs/hkdf.c
   backend/operations/kdfs/pbkdf2.c
+  backend/operations/kdfs/scrypt.c
   backend/operations/kdfs/tls1_prf.c
   backend/operations/kem/mlkem.c
   backend/operations/keyexch/x25519.c
@@ -190,6 +192,7 @@ if(BUILD_TESTING AND NOT ANDROID)
     test/frontend/operations/digests/sha2_test.cc
     test/frontend/operations/kdfs/hkdf_test.cc
     test/frontend/operations/kdfs/pbkdf2_test.cc
+    test/frontend/operations/kdfs/scrypt_test.cc
     test/frontend/operations/kdfs/tls1_prf_test.cc
     test/frontend/operations/kem/mlkem_test.cc
     test/frontend/operations/keyexch/x25519_test.cc

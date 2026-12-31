@@ -136,7 +136,9 @@ static const OSSL_ALGORITHM awslc_prov_macs[] = {
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_TLS1_PRF, fips_property_definition,          \
                  tls1_prf, "AWS-LC TLS1-PRF implementation")                   \
   AWSLC_PROV_ALG(AWSLC_PROV_NAMES_PBKDF2, fips_property_definition,            \
-                 pbkdf2, "AWS-LC PBKDF2 implementation")
+                 pbkdf2, "AWS-LC PBKDF2 implementation")                       \
+  AWSLC_PROV_ALG(AWSLC_PROV_NAMES_SCRYPT, AWSLC_PROV_PROPERTIES,               \
+                 scrypt, "AWS-LC SCRYPT implementation")
 
 static const OSSL_ALGORITHM awslc_prov_kdfs_fips[] = {
     AWSLC_PROV_KDFS(AWSLC_PROV_FIPS_PROPERTIES)
