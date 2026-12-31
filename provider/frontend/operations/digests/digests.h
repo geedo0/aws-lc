@@ -10,7 +10,6 @@
 // AWSLC_PROV_MD row.
 
 #include <stddef.h>
-#include <stdint.h>
 
 #include <openssl/core_dispatch.h>
 
@@ -18,23 +17,18 @@
 extern "C" {
 #endif
 
-// Reported through OSSL_DIGEST_PARAM_XOF and OSSL_DIGEST_PARAM_ALGID_ABSENT.
-#define AWSLC_PROV_DIGEST_FLAG_XOF 0x0001
-#define AWSLC_PROV_DIGEST_FLAG_ALGID_ABSENT 0x0002
-
 OSSL_FUNC_digest_gettable_params_fn awslc_prov_digest_gettable_params;
 OSSL_FUNC_digest_gettable_ctx_params_fn
     awslc_prov_digest_gettable_ctx_params;
 
+// |algid_absent| changes the DER OpenSSL emits for the digest inside PKI
+// structures, so it must match the default provider's.
 int awslc_prov_digest_get_params(OSSL_PARAM params[], size_t block_size,
-                                 size_t digest_size, uint32_t flags);
+                                 size_t digest_size, int algid_absent);
 
 // Declare one fixed-length digest's slots at the exact types OpenSSL calls.
 #define AWSLC_PROV_DECLARE_FIXED_DIGEST_SLOTS(algorithm)                       \
   static OSSL_FUNC_digest_newctx_fn awslc_prov_##algorithm##_newctx;           \
-  static OSSL_FUNC_digest_freectx_fn awslc_prov_##algorithm##_freectx;         \
-  static OSSL_FUNC_digest_dupctx_fn awslc_prov_##algorithm##_dupctx;           \
-  static OSSL_FUNC_digest_copyctx_fn awslc_prov_##algorithm##_copyctx;         \
   static OSSL_FUNC_digest_init_fn awslc_prov_##algorithm##_init_op;            \
   static OSSL_FUNC_digest_update_fn awslc_prov_##algorithm##_update_op;        \
   static OSSL_FUNC_digest_final_fn awslc_prov_##algorithm##_final_op;          \
@@ -52,11 +46,10 @@ int awslc_prov_digest_get_params(OSSL_PARAM params[], size_t block_size,
       {OSSL_FUNC_DIGEST_FINAL,                                                 \
        (void (*)(void))awslc_prov_##algorithm##_final_op},                     \
       {OSSL_FUNC_DIGEST_FREECTX,                                               \
-       (void (*)(void))awslc_prov_##algorithm##_freectx},                      \
-      {OSSL_FUNC_DIGEST_DUPCTX,                                                \
-       (void (*)(void))awslc_prov_##algorithm##_dupctx},                       \
+       (void (*)(void))awslc_prov_##family##_freectx},                         \
+      {OSSL_FUNC_DIGEST_DUPCTX, (void (*)(void))awslc_prov_##family##_dupctx}, \
       {OSSL_FUNC_DIGEST_COPYCTX,                                               \
-       (void (*)(void))awslc_prov_##algorithm##_copyctx},                      \
+       (void (*)(void))awslc_prov_##family##_copyctx},                         \
       {OSSL_FUNC_DIGEST_GET_PARAMS,                                            \
        (void (*)(void))awslc_prov_##algorithm##_get_params},                   \
       {OSSL_FUNC_DIGEST_GETTABLE_PARAMS,                                       \
@@ -74,9 +67,8 @@ typedef struct {
   const char *name;
   // The family's AWSLC_PROV_DECLARE_MD_BACKEND getter.
   const void *(*evp_md)(void);
-  // AWSLC_PROV_DIGEST_FLAG_*. ALGID_ABSENT changes the DER OpenSSL emits for
-  // this digest inside PKI structures, so it must match the default provider's.
-  uint32_t flags;
+  // As awslc_prov_digest_get_params takes it.
+  int algid_absent;
 } AWSLC_PROV_MD;
 
 void *awslc_prov_md_newctx(void *provctx, const AWSLC_PROV_MD *md);

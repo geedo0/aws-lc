@@ -9,7 +9,7 @@
 static const AWSLC_PROV_MD awslc_prov_md5 = {
     .name = "MD5",
     .evp_md = awslc_prov_be_md5_evp_md,
-    .flags = 0,
+    .algid_absent = 0,
 };
 
 AWSLC_PROV_DECLARE_MD_SLOTS(md5);

@@ -9,7 +9,7 @@
 static const AWSLC_PROV_MD awslc_prov_sha1 = {
     .name = "SHA1",
     .evp_md = awslc_prov_be_sha1_evp_md,
-    .flags = AWSLC_PROV_DIGEST_FLAG_ALGID_ABSENT,
+    .algid_absent = 1,
 };
 
 AWSLC_PROV_DECLARE_MD_SLOTS(sha1);

@@ -37,14 +37,6 @@ int awslc_prov_sha224_final(void *ctx, unsigned char *out, size_t out_size) {
   return SHA224_Final(out, (SHA256_CTX *)ctx);
 }
 
-int awslc_prov_sha224_copy(void *dst, const void *src) {
-  if (dst == NULL || src == NULL) {
-    return 0;
-  }
-  *(SHA256_CTX *)dst = *(const SHA256_CTX *)src;
-  return 1;
-}
-
 // SHA-256
 
 size_t awslc_prov_sha256_ctx_size(void) { return sizeof(SHA256_CTX); }
@@ -72,14 +64,6 @@ int awslc_prov_sha256_final(void *ctx, unsigned char *out, size_t out_size) {
     return 0;
   }
   return SHA256_Final(out, (SHA256_CTX *)ctx);
-}
-
-int awslc_prov_sha256_copy(void *dst, const void *src) {
-  if (dst == NULL || src == NULL) {
-    return 0;
-  }
-  *(SHA256_CTX *)dst = *(const SHA256_CTX *)src;
-  return 1;
 }
 
 // SHA-384
@@ -111,14 +95,6 @@ int awslc_prov_sha384_final(void *ctx, unsigned char *out, size_t out_size) {
   return SHA384_Final(out, (SHA512_CTX *)ctx);
 }
 
-int awslc_prov_sha384_copy(void *dst, const void *src) {
-  if (dst == NULL || src == NULL) {
-    return 0;
-  }
-  *(SHA512_CTX *)dst = *(const SHA512_CTX *)src;
-  return 1;
-}
-
 // SHA-512
 
 size_t awslc_prov_sha512_ctx_size(void) { return sizeof(SHA512_CTX); }
@@ -146,14 +122,6 @@ int awslc_prov_sha512_final(void *ctx, unsigned char *out, size_t out_size) {
     return 0;
   }
   return SHA512_Final(out, (SHA512_CTX *)ctx);
-}
-
-int awslc_prov_sha512_copy(void *dst, const void *src) {
-  if (dst == NULL || src == NULL) {
-    return 0;
-  }
-  *(SHA512_CTX *)dst = *(const SHA512_CTX *)src;
-  return 1;
 }
 
 // SHA-512/224
@@ -188,14 +156,6 @@ int awslc_prov_sha512_224_final(void *ctx, unsigned char *out,
   return SHA512_224_Final(out, (SHA512_CTX *)ctx);
 }
 
-int awslc_prov_sha512_224_copy(void *dst, const void *src) {
-  if (dst == NULL || src == NULL) {
-    return 0;
-  }
-  *(SHA512_CTX *)dst = *(const SHA512_CTX *)src;
-  return 1;
-}
-
 // SHA-512/256
 
 size_t awslc_prov_sha512_256_ctx_size(void) { return sizeof(SHA512_CTX); }
@@ -226,12 +186,4 @@ int awslc_prov_sha512_256_final(void *ctx, unsigned char *out,
     return 0;
   }
   return SHA512_256_Final(out, (SHA512_CTX *)ctx);
-}
-
-int awslc_prov_sha512_256_copy(void *dst, const void *src) {
-  if (dst == NULL || src == NULL) {
-    return 0;
-  }
-  *(SHA512_CTX *)dst = *(const SHA512_CTX *)src;
-  return 1;
 }

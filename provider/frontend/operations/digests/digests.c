@@ -45,17 +45,15 @@ const OSSL_PARAM *awslc_prov_digest_gettable_ctx_params(void *dctx,
 }
 
 int awslc_prov_digest_get_params(OSSL_PARAM params[], size_t block_size,
-                                 size_t digest_size, uint32_t flags) {
+                                 size_t digest_size, int algid_absent) {
   // OSSL_FUNC_digest_get_params carries no provctx to raise through.
   return awslc_prov_param_set_size_t(NULL, params, OSSL_DIGEST_PARAM_BLOCK_SIZE,
                                      block_size) &&
          awslc_prov_param_set_size_t(NULL, params, OSSL_DIGEST_PARAM_SIZE,
                                      digest_size) &&
-         awslc_prov_param_set_int(NULL, params, OSSL_DIGEST_PARAM_XOF,
-                                  (flags & AWSLC_PROV_DIGEST_FLAG_XOF) != 0) &&
-         awslc_prov_param_set_int(
-             NULL, params, OSSL_DIGEST_PARAM_ALGID_ABSENT,
-             (flags & AWSLC_PROV_DIGEST_FLAG_ALGID_ABSENT) != 0);
+         awslc_prov_param_set_int(NULL, params, OSSL_DIGEST_PARAM_XOF, 0) &&
+         awslc_prov_param_set_int(NULL, params, OSSL_DIGEST_PARAM_ALGID_ABSENT,
+                                  algid_absent);
 }
 
 void *awslc_prov_md_newctx(void *provctx, const AWSLC_PROV_MD *md) {
@@ -216,5 +214,5 @@ int awslc_prov_md_get_params(OSSL_PARAM params[], const AWSLC_PROV_MD *md) {
 
   return awslc_prov_digest_get_params(
       params, awslc_prov_be_md_block_size(evp_md),
-      awslc_prov_be_md_digest_size(evp_md), md->flags);
+      awslc_prov_be_md_digest_size(evp_md), md->algid_absent);
 }

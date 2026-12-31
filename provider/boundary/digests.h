@@ -19,13 +19,14 @@
 //
 // The per-algorithm set is what lets the front side's slots be thin:
 //
-//   ctx_size()               bytes the caller must allocate for the context
+//   ctx_size()               bytes the caller must allocate for the context,
+//                            which holds no pointers: copying the bytes
+//                            duplicates it
 //   digest_size()            the digest length
 //   block_size()             the input block length
 //   init(ctx)                initialize a caller-allocated context
 //   update(ctx, data, len)   absorb input
 //   final(ctx, out, size)    write the digest, rejecting an undersized |out|
-//   copy(dst, src)           duplicate context state
 //
 // Returning 1 on success and 0 on failure, per ../boundary.h.
 
@@ -37,16 +38,15 @@ extern "C" {
 
 // Declarations only. Backend implementations remain ordinary C so their AWS-LC
 // types, constants, and function bindings stay visible to review.
-#define AWSLC_PROV_DECLARE_DIGEST_BACKEND(algorithm)               \
-  size_t awslc_prov_##algorithm##_ctx_size(void);                  \
-  size_t awslc_prov_##algorithm##_digest_size(void);               \
-  size_t awslc_prov_##algorithm##_block_size(void);                \
-  int awslc_prov_##algorithm##_init(void *ctx);                    \
-  int awslc_prov_##algorithm##_update(void *ctx, const void *data, \
-                                      size_t len);                 \
+#define AWSLC_PROV_DECLARE_DIGEST_BACKEND(algorithm)                \
+  size_t awslc_prov_##algorithm##_ctx_size(void);                   \
+  size_t awslc_prov_##algorithm##_digest_size(void);                \
+  size_t awslc_prov_##algorithm##_block_size(void);                 \
+  int awslc_prov_##algorithm##_init(void *ctx);                     \
+  int awslc_prov_##algorithm##_update(void *ctx, const void *data,  \
+                                      size_t len);                  \
   int awslc_prov_##algorithm##_final(void *ctx, unsigned char *out, \
-                                     size_t out_size);             \
-  int awslc_prov_##algorithm##_copy(void *dst, const void *src)
+                                     size_t out_size)
 
 // |md| is an AWS-LC const EVP_MD *, and a context is an AWS-LC EVP_MD_CTX.
 #define AWSLC_PROV_DECLARE_MD_BACKEND(algorithm) \

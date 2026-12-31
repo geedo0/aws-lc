@@ -11,7 +11,7 @@
 static const AWSLC_PROV_MD awslc_prov_sha3_224 = {
     .name = "SHA3-224",
     .evp_md = awslc_prov_be_sha3_224_evp_md,
-    .flags = AWSLC_PROV_DIGEST_FLAG_ALGID_ABSENT,
+    .algid_absent = 1,
 };
 
 AWSLC_PROV_DECLARE_MD_SLOTS(sha3_224);
@@ -31,7 +31,7 @@ AWSLC_PROV_MD_DISPATCH_TABLE(sha3_224);
 static const AWSLC_PROV_MD awslc_prov_sha3_256 = {
     .name = "SHA3-256",
     .evp_md = awslc_prov_be_sha3_256_evp_md,
-    .flags = AWSLC_PROV_DIGEST_FLAG_ALGID_ABSENT,
+    .algid_absent = 1,
 };
 
 AWSLC_PROV_DECLARE_MD_SLOTS(sha3_256);
@@ -51,7 +51,7 @@ AWSLC_PROV_MD_DISPATCH_TABLE(sha3_256);
 static const AWSLC_PROV_MD awslc_prov_sha3_384 = {
     .name = "SHA3-384",
     .evp_md = awslc_prov_be_sha3_384_evp_md,
-    .flags = AWSLC_PROV_DIGEST_FLAG_ALGID_ABSENT,
+    .algid_absent = 1,
 };
 
 AWSLC_PROV_DECLARE_MD_SLOTS(sha3_384);
@@ -71,7 +71,7 @@ AWSLC_PROV_MD_DISPATCH_TABLE(sha3_384);
 static const AWSLC_PROV_MD awslc_prov_sha3_512 = {
     .name = "SHA3-512",
     .evp_md = awslc_prov_be_sha3_512_evp_md,
-    .flags = AWSLC_PROV_DIGEST_FLAG_ALGID_ABSENT,
+    .algid_absent = 1,
 };
 
 AWSLC_PROV_DECLARE_MD_SLOTS(sha3_512);
