@@ -106,6 +106,41 @@ static bool g_print_json = false;
 static bool g_dit = false;
 #endif
 
+#if defined(OPENSSL_3_0_BENCHMARK)
+// g_provider, if not empty, is the provider every printed result ran in.
+static std::string g_provider;
+
+// g_prefetch is true if algorithms are fetched before they are timed, rather
+// than by each operation.
+static bool g_prefetch = false;
+
+// g_served is true if the function last timed is known to run in |g_provider|.
+static bool g_served = false;
+
+static void ServedBy(const OSSL_PROVIDER *provider) {
+  g_served =
+      provider != nullptr && g_provider == OSSL_PROVIDER_get0_name(provider);
+}
+
+// SERVED_BY records which provider ran the function just timed. Without it,
+// |-provider| drops the result.
+#define SERVED_BY(provider) ServedBy(provider)
+#else
+#define SERVED_BY(provider) (void)0
+#endif
+
+// ShouldPrint returns false for a result |-provider| cannot vouch for.
+static bool ShouldPrint(const std::string &description) {
+#if defined(OPENSSL_3_0_BENCHMARK)
+  if (!g_provider.empty() && !g_served) {
+    fprintf(stderr, "Dropped %s: not known to run in the %s provider.\n",
+            description.c_str(), g_provider.c_str());
+    return false;
+  }
+#endif
+  return true;
+}
+
 static std::string ChunkLenSuffix(size_t chunk_len) {
   char buf[32];
   snprintf(buf, sizeof(buf), " (%zu byte%s)", chunk_len,
@@ -128,6 +163,9 @@ struct TimeResults {
   uint64_t us;
 
   void Print(const std::string &description) const {
+    if (!ShouldPrint(description)) {
+      return;
+    }
     if (g_print_json) {
       PrintJSON(description);
     } else {
@@ -140,6 +178,9 @@ struct TimeResults {
 
   void PrintWithBytes(const std::string &description,
                       size_t bytes_per_call) const {
+    if (!ShouldPrint(description)) {
+      return;
+    }
     if (g_print_json) {
       PrintJSON(description, bytes_per_call);
     } else {
@@ -155,6 +196,9 @@ struct TimeResults {
 
   void PrintWithPrimes(const std::string &description,
                       size_t prime_size) const {
+    if (!ShouldPrint(description)) {
+      return;
+    }
     if (g_print_json) {
       PrintJSON(description, "primeSizePerCall", prime_size);
     } else {
@@ -245,6 +289,9 @@ static std::vector<size_t> g_prime_bit_lengths = {2048, 3072};
 static std::vector<std::string> g_filters = {""};
 
 static bool TimeFunction(TimeResults *results, std::function<bool()> func) {
+#if defined(OPENSSL_3_0_BENCHMARK)
+  g_served = false;
+#endif
   // The first time |func| is called an expensive self check might run that
   // will skew the iterations between checks calculation
   if (!func()) {
@@ -547,6 +594,7 @@ static bool SpeedEvpGenericChunk(const EVP_CIPHER *cipher, std::string name,
       return false;
     }
 
+    SERVED_BY(EVP_CIPHER_get0_provider(EVP_CIPHER_CTX_get0_cipher(ctx.get())));
     encryptResults.PrintWithBytes(encryptName, chunk_byte_len);
   }
   else {
@@ -591,6 +639,7 @@ static bool SpeedEvpGenericChunk(const EVP_CIPHER *cipher, std::string name,
       ERR_print_errors_fp(stderr);
       return false;
     }
+    SERVED_BY(EVP_CIPHER_get0_provider(EVP_CIPHER_CTX_get0_cipher(ctx.get())));
     decryptResults.PrintWithBytes(decryptName, chunk_byte_len);
   }
 
@@ -602,6 +651,19 @@ static bool SpeedEvpCipherGeneric(const EVP_CIPHER *cipher,
   if (!selected.empty() && name.find(selected) == std::string::npos) {
     return true;
   }
+
+#if defined(OPENSSL_3_0_BENCHMARK)
+  BM_NAMESPACE::UniquePtr<EVP_CIPHER> fetched;
+  if (g_prefetch) {
+    fetched.reset(
+        EVP_CIPHER_fetch(nullptr, EVP_CIPHER_get0_name(cipher), nullptr));
+    if (!fetched) {
+      ERR_print_errors_fp(stderr);
+      return false;
+    }
+    cipher = fetched.get();
+  }
+#endif
 
   TimeResults results;
   BM_NAMESPACE::UniquePtr<EVP_CIPHER_CTX> ctx(EVP_CIPHER_CTX_new());
@@ -615,6 +677,7 @@ static bool SpeedEvpCipherGeneric(const EVP_CIPHER *cipher,
     ERR_print_errors_fp(stderr);
     return false;
   }
+  SERVED_BY(EVP_CIPHER_get0_provider(EVP_CIPHER_CTX_get0_cipher(ctx.get())));
   results.Print(name +  " encrypt init");
 
   for (size_t chunk_byte_len : g_chunk_lengths) {
@@ -630,6 +693,7 @@ static bool SpeedEvpCipherGeneric(const EVP_CIPHER *cipher,
     ERR_print_errors_fp(stderr);
     return false;
   }
+  SERVED_BY(EVP_CIPHER_get0_provider(EVP_CIPHER_CTX_get0_cipher(ctx.get())));
   results.Print(name +  " decrypt init");
   for (size_t chunk_byte_len : g_chunk_lengths) {
     if (!SpeedEvpGenericChunk(cipher, name, chunk_byte_len, ad_len, false)) {
@@ -1130,6 +1194,13 @@ static bool SpeedHashChunk(const EVP_MD *md, std::string name,
     return false;
   }
 
+#if defined(OPENSSL_3_0_BENCHMARK)
+  // The context reports |md| even when it fetched another implementation, so
+  // repeat its fetch.
+  BM_NAMESPACE::UniquePtr<EVP_MD> fetched(
+      EVP_MD_fetch(nullptr, EVP_MD_get0_name(md), nullptr));
+  SERVED_BY(EVP_MD_get0_provider(g_prefetch ? md : fetched.get()));
+#endif
   results.PrintWithBytes(name, chunk_len);
   return true;
 }
@@ -1139,6 +1210,18 @@ static bool SpeedHash(const EVP_MD *md, const std::string &name,
   if (!selected.empty() && name.find(selected) == std::string::npos) {
     return true;
   }
+
+#if defined(OPENSSL_3_0_BENCHMARK)
+  BM_NAMESPACE::UniquePtr<EVP_MD> fetched;
+  if (g_prefetch) {
+    fetched.reset(EVP_MD_fetch(nullptr, EVP_MD_get0_name(md), nullptr));
+    if (!fetched) {
+      ERR_print_errors_fp(stderr);
+      return false;
+    }
+    md = fetched.get();
+  }
+#endif
 
   for (size_t chunk_len : g_chunk_lengths) {
     if (!SpeedHashChunk(md, name, chunk_len)) {
@@ -1299,12 +1382,34 @@ static bool SpeedHmacChunkOneShot(const EVP_MD *md, std::string name,
   BM_memset(key.get(), 0, key_len);
 
 
-  TimeResults results;
-  if (!TimeFunction(&results, [&key, key_len, md, chunk_len, &input]() -> bool {
+#if defined(OPENSSL_3_0_BENCHMARK)
+  // HMAC() makes this same fetch.
+  BM_NAMESPACE::UniquePtr<EVP_MAC> mac(EVP_MAC_fetch(nullptr, "HMAC", nullptr));
+  BM_NAMESPACE::UniquePtr<EVP_MAC_CTX> ctx(
+      mac == nullptr ? nullptr : EVP_MAC_CTX_new(mac.get()));
+  const OSSL_PARAM params[] = {
+      OSSL_PARAM_construct_utf8_string(
+          OSSL_MAC_PARAM_DIGEST, const_cast<char *>(EVP_MD_get0_name(md)), 0),
+      OSSL_PARAM_construct_end()};
+  if (!ctx || !EVP_MAC_CTX_set_params(ctx.get(), params)) {
+    ERR_print_errors_fp(stderr);
+    return false;
+  }
+#endif
 
+  TimeResults results;
+  if (!TimeFunction(&results, [&]() -> bool {
         uint8_t digest[EVP_MAX_MD_SIZE] = {0};
         unsigned int md_len = EVP_MAX_MD_SIZE;
 
+#if defined(OPENSSL_3_0_BENCHMARK)
+        if (g_prefetch) {
+          size_t len;
+          return EVP_MAC_init(ctx.get(), key.get(), key_len, nullptr) &&
+                 EVP_MAC_update(ctx.get(), input.get(), chunk_len) &&
+                 EVP_MAC_final(ctx.get(), digest, &len, sizeof(digest));
+        }
+#endif
         return HMAC(md, key.get(), key_len, input.get(), chunk_len, digest, &md_len) != nullptr;
       })) {
     fprintf(stderr, "HMAC_Final failed.\n");
@@ -1312,6 +1417,7 @@ static bool SpeedHmacChunkOneShot(const EVP_MD *md, std::string name,
     return false;
   }
 
+  SERVED_BY(EVP_MAC_get0_provider(mac.get()));
   results.PrintWithBytes(name, chunk_len);
   return true;
 }
@@ -1754,6 +1860,10 @@ static bool SpeedEvpEcdhCurve(const std::string &name, int nid,
     if (!EVP_PKEY_derive(derive_ctx.get(), shared_secret.get(), &shared_secret_size)) {
       return false;
     }
+    // Only X25519 stays in one provider. The other curves also use |EC_KEY|.
+    if (nid == NID_X25519) {
+      SERVED_BY(EVP_PKEY_CTX_get0_provider(derive_ctx.get()));
+    }
 
     return true;
     })) {
@@ -2044,6 +2154,141 @@ static bool SpeedSPAKE2(const std::string &selected) {
 
   results.Print("SPAKE2 over Ed25519");
 
+  return true;
+}
+#endif
+
+#if defined(OPENSSL_IS_AWSLC) || defined(OPENSSL_3_0_BENCHMARK)
+// SpeedDigestSignKey times signing with the private key |der| encodes. OpenSSL
+// 3.x translates a key at its first use by a provider that did not load it, and
+// again once it changes, so both are timed apart from other uses.
+static bool SpeedDigestSignKey(const std::string &key_name, const uint8_t *der,
+                               size_t der_len, const std::string &selected) {
+  static const uint8_t kMessage[32] = {0};
+  const std::string name = "DigestSign " + key_name;
+  BM_NAMESPACE::UniquePtr<EVP_PKEY> key;
+  BM_NAMESPACE::UniquePtr<EVP_MD_CTX> ctx;
+  EVP_PKEY_CTX *pctx = nullptr;
+  std::vector<uint8_t> sig;
+  size_t sig_len = 0;
+  TimeResults results;
+
+  auto run = [&](const std::string &description,
+                 std::function<bool()> func) -> bool {
+    if (!selected.empty() && description.find(selected) == std::string::npos) {
+      return true;
+    }
+    if (!TimeFunction(&results, func)) {
+      fprintf(stderr, "%s failed.\n", description.c_str());
+      ERR_print_errors_fp(stderr);
+      return false;
+    }
+    SERVED_BY(EVP_PKEY_CTX_get0_provider(pctx));
+    results.Print(description);
+    return true;
+  };
+  auto load = [&]() -> bool {
+    const uint8_t *in = der;
+    key.reset(d2i_AutoPrivateKey(nullptr, &in, der_len));
+    return key != nullptr;
+  };
+  auto sign_init = [&]() -> bool {
+    ctx.reset(EVP_MD_CTX_new());
+    return ctx && EVP_DigestSignInit(ctx.get(), &pctx, EVP_sha256(), nullptr,
+                                     key.get());
+  };
+  auto sign = [&]() -> bool {
+    sig_len = sig.size();
+    return sign_init() && EVP_DigestSign(ctx.get(), sig.data(), &sig_len,
+                                         kMessage, sizeof(kMessage));
+  };
+  auto verify = [&]() -> bool {
+    ctx.reset(EVP_MD_CTX_new());
+    return ctx &&
+           EVP_DigestVerifyInit(ctx.get(), &pctx, EVP_sha256(), nullptr,
+                                key.get()) &&
+           EVP_DigestVerify(ctx.get(), sig.data(), sig_len, kMessage,
+                            sizeof(kMessage)) == 1;
+  };
+
+  if (!load()) {
+    return false;
+  }
+  sig.resize(EVP_PKEY_size(key.get()));
+  if (!sign() ||
+      !run(name + " load and sign init",
+           [&]() -> bool { return load() && sign_init(); }) ||
+      !run(name + " sign init", sign_init) || !run(name + " signing", sign) ||
+      !run(name + " verify", verify)) {
+    return false;
+  }
+#if defined(OPENSSL_3_0_BENCHMARK)
+  // Setting any parameter, even none, marks the key as changed.
+  OSSL_PARAM none[] = {OSSL_PARAM_construct_end()};
+  if (!run("Key change and " + key_name + " sign init", [&]() -> bool {
+        return EVP_PKEY_set_params(key.get(), none) && sign_init();
+      })) {
+    return false;
+  }
+#endif
+  return true;
+}
+
+static bool SpeedDigestSignKeys(const std::string &selected) {
+  BM_NAMESPACE::UniquePtr<EVP_PKEY> ec(evp_generate_key(NID_X9_62_prime256v1));
+  uint8_t *der = nullptr;
+  const int der_len = ec == nullptr ? 0 : i2d_PrivateKey(ec.get(), &der);
+  if (der_len <= 0) {
+    return false;
+  }
+  const bool ok = SpeedDigestSignKey("RSA 2048", kDERRSAPrivate2048,
+                                     kDERRSAPrivate2048Len, selected) &&
+                  SpeedDigestSignKey("ECDSA P-256", der, der_len, selected);
+  OPENSSL_free(der);
+  return ok;
+}
+
+static bool SpeedHKDF(const std::string &selected) {
+  const std::string name = "HKDF-SHA256";
+  if (!selected.empty() && name.find(selected) == std::string::npos) {
+    return true;
+  }
+  uint8_t secret[32] = {0}, salt[32] = {0}, info[16] = {0}, out[32];
+
+#if defined(OPENSSL_3_0_BENCHMARK)
+  BM_NAMESPACE::UniquePtr<EVP_KDF> kdf(EVP_KDF_fetch(nullptr, "HKDF", nullptr));
+  const OSSL_PARAM params[] = {
+      OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST,
+                                       const_cast<char *>("SHA2-256"), 0),
+      OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, secret,
+                                        sizeof(secret)),
+      OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt,
+                                        sizeof(salt)),
+      OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, info,
+                                        sizeof(info)),
+      OSSL_PARAM_construct_end()};
+  auto derive = [&]() -> bool {
+    if (!g_prefetch) {
+      kdf.reset(EVP_KDF_fetch(nullptr, "HKDF", nullptr));
+    }
+    BM_NAMESPACE::UniquePtr<EVP_KDF_CTX> ctx(EVP_KDF_CTX_new(kdf.get()));
+    return ctx && EVP_KDF_derive(ctx.get(), out, sizeof(out), params) == 1;
+  };
+#else
+  auto derive = [&]() -> bool {
+    return HKDF(out, sizeof(out), EVP_sha256(), secret, sizeof(secret), salt,
+                sizeof(salt), info, sizeof(info));
+  };
+#endif
+
+  TimeResults results;
+  if (!TimeFunction(&results, derive)) {
+    fprintf(stderr, "HKDF failed.\n");
+    ERR_print_errors_fp(stderr);
+    return false;
+  }
+  SERVED_BY(EVP_KDF_get0_provider(kdf.get()));
+  results.Print(name);
   return true;
 }
 #endif
@@ -2747,6 +2992,21 @@ static const argument_t kArguments[] = {
         "there is no information about the bytes per call for an  operation, "
         "the JSON field for bytesPerCall will be omitted.",
     },
+#if defined(OPENSSL_3_0_BENCHMARK)
+    {
+        "-provider",
+        kOptionalArgument,
+        "The name of a provider, found through OPENSSL_MODULES, to prefer over "
+        "OpenSSL's default provider. Only results it is known to have served "
+        "are printed.",
+    },
+    {
+        "-prefetch",
+        kBooleanArgument,
+        "If this flag is set, digests, ciphers, MACs, and KDFs are fetched "
+        "once before they are timed.",
+    },
+#endif
 #if defined(DIT_OPTION)
     {
         "-dit",
@@ -2841,6 +3101,22 @@ bool Speed(const std::vector<std::string> &args) {
   if (args_map.count("-json") != 0) {
     g_print_json = true;
   }
+
+#if defined(OPENSSL_3_0_BENCHMARK)
+  g_prefetch = args_map.count("-prefetch") != 0;
+  if (args_map.count("-provider") != 0) {
+    g_provider = args_map["-provider"];
+    // Loading any provider stops OpenSSL from loading its default by itself.
+    if (!OSSL_PROVIDER_load(nullptr, g_provider.c_str()) ||
+        !OSSL_PROVIDER_load(nullptr, "default") ||
+        !EVP_set_default_properties(nullptr,
+                                    ("?provider=" + g_provider).c_str())) {
+      fprintf(stderr, "Failed to load the %s provider.\n", g_provider.c_str());
+      ERR_print_errors_fp(stderr);
+      return false;
+    }
+  }
+#endif
 
   if (args_map.count("-timeout") != 0 && args_map.count("-timeout_ms") != 0) {
     puts("'-timeout' and '-timeout_ms' are mutually exclusive");
@@ -3022,6 +3298,10 @@ bool Speed(const std::vector<std::string> &args) {
        !SpeedECPOINT(selected) ||
        // OpenSSL 1.0 doesn't support Scrypt
        !SpeedScrypt(selected) ||
+#endif
+#if defined(OPENSSL_IS_AWSLC) || defined(OPENSSL_3_0_BENCHMARK)
+       !SpeedDigestSignKeys(selected) ||
+       !SpeedHKDF(selected) ||
 #endif
 #if (!defined(OPENSSL_1_0_BENCHMARK) && !defined(BORINGSSL_BENCHMARK) && !defined(OPENSSL_IS_AWSLC)) || AWSLC_API_VERSION >= 24
         // BoringSSL doesn't support ChaCha through the EVP_CIPHER API,

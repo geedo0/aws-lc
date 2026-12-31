@@ -92,6 +92,30 @@ does not support ML-KEM.
 ~/aws-lc-benchmark/aws-lc-main-src/tool/openssl-3-3 -filter P-256
 ```
 
+### Comparing the OpenSSL provider
+[aws-lc-provider](../provider/README.md) runs AWS-LC's algorithms behind OpenSSL
+3.x's APIs. `util/compare_provider_speed.sh` times the same operations in AWS-LC
+directly, in OpenSSL's default provider, and in OpenSSL with the awslc provider
+preferred, and prints the last two relative to the first. It needs Go.
+
+```bash
+cmake -GNinja -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+  -DBUILD_AWSLC_PROVIDER=ON -DOPENSSL_ROOT_DIR="${OPENSSL_ROOT}" \
+  -DBENCHMARK_LIBS="ossl_bm:${OPENSSL_ROOT}"
+ninja -C build bssl ossl_bm awslc_provider
+util/compare_provider_speed.sh build -prefetch -filter SHA-256 -chunks 16,16384
+```
+
+On Linux, also build with the symbol versioning options in the provider's README.
+
+The script uses two arguments that a benchmark built against OpenSSL 3.x adds:
+* `-provider` names a provider to prefer, which OpenSSL finds through
+  `OPENSSL_MODULES`. A result that did not come from that provider, or that the
+  tool cannot attribute, is dropped with a note on stderr.
+* `-prefetch` fetches digests, ciphers, MACs, and KDFs once before timing them.
+  Without it, each operation includes the lookup that `EVP_sha256()` and similar
+  functions cost.
+
 ### Expected Directory Structure
 Additionally, the benchmarking tools expects specific directory structures for the provided install locations for each
 library. Each library has its own instructions for building and installing their libcrypto, and once installed to that 

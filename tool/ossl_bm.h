@@ -15,6 +15,11 @@
 #include <openssl/rand.h>
 #include <openssl/rsa.h>
 #include <openssl/x509.h>
+#if defined(OPENSSL_3_0_BENCHMARK)
+#include <openssl/core_names.h>
+#include <openssl/kdf.h>
+#include <openssl/provider.h>
+#endif
 
 #define BM_NAMESPACE ossl
 
@@ -65,6 +70,14 @@ OSSL_MAKE_DELETER(EVP_CIPHER_CTX, EVP_CIPHER_CTX_free)
 OSSL_MAKE_DELETER(EVP_PKEY_CTX, EVP_PKEY_CTX_free)
 OSSL_MAKE_DELETER(EVP_PKEY, EVP_PKEY_free)
 OSSL_MAKE_DELETER(CMAC_CTX, CMAC_CTX_free)
+#if defined(OPENSSL_3_0_BENCHMARK)
+OSSL_MAKE_DELETER(EVP_CIPHER, EVP_CIPHER_free)
+OSSL_MAKE_DELETER(EVP_KDF, EVP_KDF_free)
+OSSL_MAKE_DELETER(EVP_KDF_CTX, EVP_KDF_CTX_free)
+OSSL_MAKE_DELETER(EVP_MAC, EVP_MAC_free)
+OSSL_MAKE_DELETER(EVP_MAC_CTX, EVP_MAC_CTX_free)
+OSSL_MAKE_DELETER(EVP_MD, EVP_MD_free)
+#endif
 
 // OpenSSL 1.0.x has different APIs for EVP_MD_CTX and HMAC
 // We need to add more custom logic to HMAC to let it properly delete the

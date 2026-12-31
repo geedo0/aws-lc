@@ -17,6 +17,7 @@
 #include <openssl/ecdsa.h>
 #include <openssl/ec_key.h>
 #include <openssl/evp.h>
+#include <openssl/hkdf.h>
 #include <openssl/hmac.h>
 #if !defined(BORINGSSL_BENCHMARK)
 #include <openssl/hrss.h>
