@@ -18,15 +18,10 @@
 #define AWSLC_PROV_PBKDF2_NAME "PBKDF2"
 
 typedef struct {
-  const AWSLC_PROV_CTX *provctx;
-  // Canonical name.
-  const char *digest;
+  AWSLC_PROV_KDF_CTX base;
   uint32_t iterations;
   // OSSL_KDF_PARAM_PKCS5. Zero asks that a derivation short of SP 800-132 fail.
   int pkcs5;
-  AWSLC_PROV_KDF_INPUT pass;
-  AWSLC_PROV_KDF_INPUT salt;
-  int fips_approved;
 } AWSLC_PROV_PBKDF2_CTX;
 
 // OSSL_KDF_PARAM_PROPERTIES is accepted and ignored: the digests are AWS-LC's
@@ -41,6 +36,7 @@ static const OSSL_PARAM awslc_prov_pbkdf2_settable[] = {
     OSSL_PARAM_END};
 
 AWSLC_PROV_DECLARE_KDF_SLOTS(pbkdf2);
+static OSSL_FUNC_kdf_reset_fn awslc_prov_pbkdf2_reset;
 
 static void awslc_prov_pbkdf2_reset(void *vctx) {
   AWSLC_PROV_PBKDF2_CTX *ctx = (AWSLC_PROV_PBKDF2_CTX *)vctx;
@@ -48,54 +44,19 @@ static void awslc_prov_pbkdf2_reset(void *vctx) {
   if (ctx == NULL) {
     return;
   }
-  awslc_prov_kdf_input_clear(&ctx->pass);
-  awslc_prov_kdf_input_clear(&ctx->salt);
+  awslc_prov_kdf_reset(ctx);
   // OpenSSL's defaults.
-  ctx->digest = awslc_prov_digest_canonical_name("SHA1");
+  ctx->base.digest = awslc_prov_digest_canonical_name("SHA1");
   ctx->iterations = 2048;
   ctx->pkcs5 = 1;
-  ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
 }
 
 static void *awslc_prov_pbkdf2_newctx(void *provctx) {
-  AWSLC_PROV_PBKDF2_CTX *ctx =
-      awslc_prov_kdf_zalloc(provctx, sizeof(*ctx), AWSLC_PROV_PBKDF2_NAME);
+  void *ctx = awslc_prov_kdf_newctx(provctx, AWSLC_PROV_PBKDF2_NAME,
+                                    sizeof(AWSLC_PROV_PBKDF2_CTX));
 
-  if (ctx != NULL) {
-    ctx->provctx = (const AWSLC_PROV_CTX *)provctx;
-    awslc_prov_pbkdf2_reset(ctx);
-  }
+  awslc_prov_pbkdf2_reset(ctx);
   return ctx;
-}
-
-static void awslc_prov_pbkdf2_freectx(void *vctx) {
-  awslc_prov_pbkdf2_reset(vctx);
-  awslc_prov_clear_free(vctx, sizeof(AWSLC_PROV_PBKDF2_CTX));
-}
-
-static void *awslc_prov_pbkdf2_dupctx(void *vctx) {
-  const AWSLC_PROV_PBKDF2_CTX *ctx = (const AWSLC_PROV_PBKDF2_CTX *)vctx;
-  AWSLC_PROV_PBKDF2_CTX *copy = NULL;
-
-  if (ctx == NULL) {
-    return NULL;
-  }
-  copy = awslc_prov_kdf_zalloc(ctx->provctx, sizeof(*copy),
-                               AWSLC_PROV_PBKDF2_NAME);
-  if (copy == NULL) {
-    return NULL;
-  }
-  copy->provctx = ctx->provctx;
-  copy->digest = ctx->digest;
-  copy->iterations = ctx->iterations;
-  copy->pkcs5 = ctx->pkcs5;
-  copy->fips_approved = ctx->fips_approved;
-  if (!awslc_prov_kdf_input_dup(ctx->provctx, &copy->pass, &ctx->pass) ||
-      !awslc_prov_kdf_input_dup(ctx->provctx, &copy->salt, &ctx->salt)) {
-    awslc_prov_pbkdf2_freectx(copy);
-    return NULL;
-  }
-  return copy;
 }
 
 static int awslc_prov_pbkdf2_set_ctx_params(void *vctx,
@@ -110,24 +71,25 @@ static int awslc_prov_pbkdf2_set_ctx_params(void *vctx,
   // that does not fit instead of deriving with fewer.
   p = OSSL_PARAM_locate_const(params, OSSL_KDF_PARAM_ITER);
   if (p != NULL && !OSSL_PARAM_get_uint32(p, &ctx->iterations)) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            OSSL_KDF_PARAM_ITER);
     return 0;
   }
   p = OSSL_PARAM_locate_const(params, OSSL_KDF_PARAM_PKCS5);
   if (p != NULL && !OSSL_PARAM_get_int(p, &ctx->pkcs5)) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            OSSL_KDF_PARAM_PKCS5);
     return 0;
   }
   return awslc_prov_param_get_digest(
-             ctx->provctx,
+             ctx->base.provctx,
              OSSL_PARAM_locate_const(params, OSSL_KDF_PARAM_DIGEST),
-             &ctx->digest) &&
+             &ctx->base.digest) &&
+         awslc_prov_kdf_input_set_or_empty(ctx->base.provctx, params,
+                                           OSSL_KDF_PARAM_PASSWORD,
+                                           &ctx->base.key) &&
          awslc_prov_kdf_input_set_or_empty(
-             ctx->provctx, params, OSSL_KDF_PARAM_PASSWORD, &ctx->pass) &&
-         awslc_prov_kdf_input_set_or_empty(ctx->provctx, params,
-                                           OSSL_KDF_PARAM_SALT, &ctx->salt);
+             ctx->base.provctx, params, OSSL_KDF_PARAM_SALT, &ctx->base.salt);
 }
 
 static const OSSL_PARAM *awslc_prov_pbkdf2_settable_ctx_params(void *vctx,
@@ -135,20 +97,6 @@ static const OSSL_PARAM *awslc_prov_pbkdf2_settable_ctx_params(void *vctx,
   (void)vctx;
   (void)provctx;
   return awslc_prov_pbkdf2_settable;
-}
-
-static int awslc_prov_pbkdf2_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
-  const AWSLC_PROV_PBKDF2_CTX *ctx = (const AWSLC_PROV_PBKDF2_CTX *)vctx;
-
-  return ctx != NULL && awslc_prov_kdf_get_unbounded_params(
-                            ctx->provctx, params, ctx->fips_approved);
-}
-
-static const OSSL_PARAM *awslc_prov_pbkdf2_gettable_ctx_params(void *vctx,
-                                                               void *provctx) {
-  (void)vctx;
-  (void)provctx;
-  return awslc_prov_kdf_unbounded_gettable;
 }
 
 static int awslc_prov_pbkdf2_derive(void *vctx, unsigned char *out,
@@ -160,25 +108,25 @@ static int awslc_prov_pbkdf2_derive(void *vctx, unsigned char *out,
   if (!awslc_prov_pbkdf2_set_ctx_params(ctx, params)) {
     return 0;
   }
-  if (ctx->pass.data == NULL || ctx->salt.data == NULL) {
-    AWSLC_PROV_ERROR_RAISE(
-        ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-        ctx->pass.data == NULL ? OSSL_KDF_PARAM_PASSWORD : OSSL_KDF_PARAM_SALT);
+  if (ctx->base.key.data == NULL || ctx->base.salt.data == NULL) {
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+                           ctx->base.key.data == NULL ? OSSL_KDF_PARAM_PASSWORD
+                                                      : OSSL_KDF_PARAM_SALT);
     return 0;
   }
 
-  ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
-  awslc_prov_call_begin(&call, ctx->provctx);
-  ok = awslc_prov_be_pbkdf2(ctx->digest, ctx->pass.data, ctx->pass.len,
-                            ctx->salt.data, ctx->salt.len, ctx->iterations, out,
-                            outlen);
+  ctx->base.fips_approved = awslc_prov_ctx_is_fips(ctx->base.provctx);
+  awslc_prov_call_begin(&call, ctx->base.provctx);
+  ok = awslc_prov_be_pbkdf2(ctx->base.digest, ctx->base.key.data,
+                            ctx->base.key.len, ctx->base.salt.data,
+                            ctx->base.salt.len, ctx->iterations, out, outlen);
   ok = AWSLC_PROV_CALL_END_CHECK_APPROVED(
       &call, ok, AWSLC_PROV_PBKDF2_NAME,
-      AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION, &ctx->fips_approved);
+      AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION, &ctx->base.fips_approved);
   // AWS-LC reports its SP 800-132 checks only through its approval, so without
   // FIPS nothing passes them. It does not check the output length.
-  if (ok && ctx->pkcs5 == 0 && !ctx->fips_approved) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_UNAPPROVED_OPERATION,
+  if (ok && ctx->pkcs5 == 0 && !ctx->base.fips_approved) {
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_UNAPPROVED_OPERATION,
                            OSSL_KDF_PARAM_PKCS5);
     ok = 0;
   }
@@ -188,4 +136,4 @@ static int awslc_prov_pbkdf2_derive(void *vctx, unsigned char *out,
   return ok;
 }
 
-AWSLC_PROV_KDF_DISPATCH_TABLE(pbkdf2);
+AWSLC_PROV_KDF_DISPATCH_TABLE(pbkdf2, pbkdf2, kdf);

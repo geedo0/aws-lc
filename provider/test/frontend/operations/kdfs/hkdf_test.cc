@@ -112,6 +112,27 @@ TEST_F(HkdfTest, HoldsInputsUntilReset) {
   EXPECT_EQ(expected, Derive(copy.get(), nullptr, expected.size()));
 }
 
+// A reset context wants its digest again and is back in the default mode.
+TEST_F(HkdfTest, ResetForgetsDigestAndMode) {
+  const Bytes expected = Derive(kHkdf, kRequireDefault, Inputs(), 42);
+  ASSERT_FALSE(expected.empty());
+
+  KdfCtxPtr ctx = NewCtx(kHkdf, kRequireAwslc);
+  ASSERT_TRUE(ctx);
+  ASSERT_TRUE(EVP_KDF_CTX_set_params(
+      ctx.get(), KdfParams()
+                     .Utf8(OSSL_KDF_PARAM_DIGEST, "SHA2-256")
+                     .Utf8(OSSL_KDF_PARAM_MODE, "EXPAND_ONLY")
+                     .get()));
+  EVP_KDF_CTX_reset(ctx.get());
+
+  EXPECT_TRUE(Derive(ctx.get(),
+                     KdfParams().Octets(OSSL_KDF_PARAM_KEY, kKey).get(),
+                     expected.size())
+                  .empty());
+  EXPECT_EQ(expected, Derive(ctx.get(), Inputs().get(), expected.size()));
+}
+
 // Default's EVP_PKEY_HKDF drives whichever HKDF its library context prefers.
 // EVP_PKEY_CTX_add1_hkdf_info reads the info back to extend it.
 TEST_F(HkdfTest, ServesEvpPkeyDerive) {

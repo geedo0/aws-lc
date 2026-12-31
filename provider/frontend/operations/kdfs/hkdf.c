@@ -22,19 +22,9 @@
 #define AWSLC_PROV_TLS13_KDF_NAME "TLS13-KDF"
 
 typedef struct {
-  const AWSLC_PROV_CTX *provctx;
-  // Canonical name, or NULL until set.
-  const char *digest;
+  AWSLC_PROV_KDF_CTX base;
   // EVP_KDF_HKDF_MODE_*. Zero, the initial value, is EXTRACT_AND_EXPAND.
   int mode;
-  AWSLC_PROV_KDF_INPUT key;
-  AWSLC_PROV_KDF_INPUT salt;
-  AWSLC_PROV_KDF_INPUT info;
-  // TLS13-KDF only.
-  AWSLC_PROV_KDF_INPUT prefix;
-  AWSLC_PROV_KDF_INPUT label;
-  AWSLC_PROV_KDF_INPUT data;
-  int fips_approved;
 } AWSLC_PROV_HKDF_CTX;
 
 static const struct {
@@ -65,66 +55,12 @@ static const OSSL_PARAM awslc_prov_hkdf_gettable[] = {
     OSSL_PARAM_END};
 
 AWSLC_PROV_DECLARE_KDF_SLOTS(hkdf);
+static OSSL_FUNC_kdf_get_ctx_params_fn awslc_prov_hkdf_get_ctx_params;
+static OSSL_FUNC_kdf_gettable_ctx_params_fn awslc_prov_hkdf_gettable_ctx_params;
 
 static void *awslc_prov_hkdf_newctx(void *provctx) {
-  AWSLC_PROV_HKDF_CTX *ctx =
-      awslc_prov_kdf_zalloc(provctx, sizeof(*ctx), AWSLC_PROV_HKDF_NAME);
-
-  if (ctx != NULL) {
-    ctx->provctx = (const AWSLC_PROV_CTX *)provctx;
-    ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
-  }
-  return ctx;
-}
-
-static void awslc_prov_hkdf_reset(void *vctx) {
-  AWSLC_PROV_HKDF_CTX *ctx = (AWSLC_PROV_HKDF_CTX *)vctx;
-
-  if (ctx == NULL) {
-    return;
-  }
-  awslc_prov_kdf_input_clear(&ctx->key);
-  awslc_prov_kdf_input_clear(&ctx->salt);
-  awslc_prov_kdf_input_clear(&ctx->info);
-  awslc_prov_kdf_input_clear(&ctx->prefix);
-  awslc_prov_kdf_input_clear(&ctx->label);
-  awslc_prov_kdf_input_clear(&ctx->data);
-  ctx->digest = NULL;
-  ctx->mode = EVP_KDF_HKDF_MODE_EXTRACT_AND_EXPAND;
-  ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
-}
-
-static void awslc_prov_hkdf_freectx(void *vctx) {
-  awslc_prov_hkdf_reset(vctx);
-  awslc_prov_clear_free(vctx, sizeof(AWSLC_PROV_HKDF_CTX));
-}
-
-static void *awslc_prov_hkdf_dupctx(void *vctx) {
-  const AWSLC_PROV_HKDF_CTX *ctx = (const AWSLC_PROV_HKDF_CTX *)vctx;
-  AWSLC_PROV_HKDF_CTX *copy = NULL;
-
-  if (ctx == NULL) {
-    return NULL;
-  }
-  copy =
-      awslc_prov_kdf_zalloc(ctx->provctx, sizeof(*copy), AWSLC_PROV_HKDF_NAME);
-  if (copy == NULL) {
-    return NULL;
-  }
-  copy->provctx = ctx->provctx;
-  copy->digest = ctx->digest;
-  copy->mode = ctx->mode;
-  copy->fips_approved = ctx->fips_approved;
-  if (!awslc_prov_kdf_input_dup(ctx->provctx, &copy->key, &ctx->key) ||
-      !awslc_prov_kdf_input_dup(ctx->provctx, &copy->salt, &ctx->salt) ||
-      !awslc_prov_kdf_input_dup(ctx->provctx, &copy->info, &ctx->info) ||
-      !awslc_prov_kdf_input_dup(ctx->provctx, &copy->prefix, &ctx->prefix) ||
-      !awslc_prov_kdf_input_dup(ctx->provctx, &copy->label, &ctx->label) ||
-      !awslc_prov_kdf_input_dup(ctx->provctx, &copy->data, &ctx->data)) {
-    awslc_prov_hkdf_freectx(copy);
-    return NULL;
-  }
-  return copy;
+  return awslc_prov_kdf_newctx(provctx, AWSLC_PROV_HKDF_NAME,
+                               sizeof(AWSLC_PROV_HKDF_CTX));
 }
 
 static int awslc_prov_hkdf_get_mode(const OSSL_PARAM *p, int *mode) {
@@ -152,18 +88,18 @@ static int awslc_prov_hkdf_set_common_params(AWSLC_PROV_HKDF_CTX *ctx,
   const OSSL_PARAM *p = OSSL_PARAM_locate_const(params, OSSL_KDF_PARAM_MODE);
 
   if (p != NULL && !awslc_prov_hkdf_get_mode(p, &ctx->mode)) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            OSSL_KDF_PARAM_MODE);
     return 0;
   }
   return awslc_prov_param_get_digest(
-             ctx->provctx,
+             ctx->base.provctx,
              OSSL_PARAM_locate_const(params, OSSL_KDF_PARAM_DIGEST),
-             &ctx->digest) &&
-         awslc_prov_kdf_input_set(ctx->provctx, params, OSSL_KDF_PARAM_KEY,
-                                  &ctx->key) &&
-         awslc_prov_kdf_input_set(ctx->provctx, params, OSSL_KDF_PARAM_SALT,
-                                  &ctx->salt);
+             &ctx->base.digest) &&
+         awslc_prov_kdf_input_set(ctx->base.provctx, params, OSSL_KDF_PARAM_KEY,
+                                  &ctx->base.key) &&
+         awslc_prov_kdf_input_set(ctx->base.provctx, params,
+                                  OSSL_KDF_PARAM_SALT, &ctx->base.salt);
 }
 
 static int awslc_prov_hkdf_set_ctx_params(void *vctx,
@@ -176,10 +112,10 @@ static int awslc_prov_hkdf_set_ctx_params(void *vctx,
   // The info params in one call concatenate, and replace those of earlier
   // calls.
   if (OSSL_PARAM_locate_const(params, OSSL_KDF_PARAM_INFO) != NULL) {
-    awslc_prov_kdf_input_clear(&ctx->info);
+    awslc_prov_kdf_input_clear(&ctx->base.info);
   }
-  return awslc_prov_kdf_input_append(ctx->provctx, params, OSSL_KDF_PARAM_INFO,
-                                     &ctx->info);
+  return awslc_prov_kdf_input_append(ctx->base.provctx, params,
+                                     OSSL_KDF_PARAM_INFO, &ctx->base.info);
 }
 
 static const OSSL_PARAM *awslc_prov_hkdf_settable_ctx_params(void *vctx,
@@ -198,23 +134,24 @@ static int awslc_prov_hkdf_get_ctx_params(void *vctx, OSSL_PARAM params[]) {
   }
   if (ctx->mode == EVP_KDF_HKDF_MODE_EXTRACT_ONLY &&
       OSSL_PARAM_locate_const(params, OSSL_KDF_PARAM_SIZE) != NULL) {
-    size = awslc_prov_digest_size(ctx->digest);
+    size = awslc_prov_digest_size(ctx->base.digest);
     if (size == 0) {
-      AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+      AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                              OSSL_KDF_PARAM_DIGEST);
       return 0;
     }
   }
   // OpenSSL's string setter refuses NULL even for an empty value.
-  return awslc_prov_param_set_size_t(ctx->provctx, params, OSSL_KDF_PARAM_SIZE,
-                                     size) &&
+  return awslc_prov_param_set_size_t(ctx->base.provctx, params,
+                                     OSSL_KDF_PARAM_SIZE, size) &&
          awslc_prov_param_set_octet_string(
-             ctx->provctx, params, OSSL_KDF_PARAM_INFO,
-             ctx->info.data == NULL ? (const void *)"" : ctx->info.data,
-             ctx->info.len) &&
-         awslc_prov_param_set_int(ctx->provctx, params,
+             ctx->base.provctx, params, OSSL_KDF_PARAM_INFO,
+             ctx->base.info.data == NULL ? (const void *)""
+                                         : ctx->base.info.data,
+             ctx->base.info.len) &&
+         awslc_prov_param_set_int(ctx->base.provctx, params,
                                   OSSL_KDF_PARAM_FIPS_APPROVED_INDICATOR,
-                                  ctx->fips_approved);
+                                  ctx->base.fips_approved);
 }
 
 static const OSSL_PARAM *awslc_prov_hkdf_gettable_ctx_params(void *vctx,
@@ -228,12 +165,12 @@ static const OSSL_PARAM *awslc_prov_hkdf_gettable_ctx_params(void *vctx,
 // length, so the caller's buffer must be exactly that long.
 static int awslc_prov_hkdf_check_extract_size(const AWSLC_PROV_HKDF_CTX *ctx,
                                               size_t outlen) {
-  const size_t size = awslc_prov_digest_size(ctx->digest);
+  const size_t size = awslc_prov_digest_size(ctx->base.digest);
 
   if (outlen == size) {
     return 1;
   }
-  AWSLC_PROV_ERROR_RAISE(ctx->provctx,
+  AWSLC_PROV_ERROR_RAISE(ctx->base.provctx,
                          outlen < size ? AWSLC_PROV_R_OUTPUT_BUFFER_TOO_SMALL
                                        : AWSLC_PROV_R_INVALID_PARAMETER,
                          OSSL_KDF_PARAM_SIZE);
@@ -249,10 +186,10 @@ static int awslc_prov_hkdf_derive(void *vctx, unsigned char *out, size_t outlen,
   if (!awslc_prov_hkdf_set_ctx_params(ctx, params)) {
     return 0;
   }
-  if (ctx->digest == NULL || ctx->key.data == NULL) {
+  if (ctx->base.digest == NULL || ctx->base.key.data == NULL) {
     AWSLC_PROV_ERROR_RAISE(
-        ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
-        ctx->digest == NULL ? OSSL_KDF_PARAM_DIGEST : OSSL_KDF_PARAM_KEY);
+        ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+        ctx->base.digest == NULL ? OSSL_KDF_PARAM_DIGEST : OSSL_KDF_PARAM_KEY);
     return 0;
   }
   if (ctx->mode == EVP_KDF_HKDF_MODE_EXTRACT_ONLY &&
@@ -260,27 +197,29 @@ static int awslc_prov_hkdf_derive(void *vctx, unsigned char *out, size_t outlen,
     return 0;
   }
 
-  ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
-  awslc_prov_call_begin(&call, ctx->provctx);
+  ctx->base.fips_approved = awslc_prov_ctx_is_fips(ctx->base.provctx);
+  awslc_prov_call_begin(&call, ctx->base.provctx);
   if (ctx->mode == EVP_KDF_HKDF_MODE_EXTRACT_ONLY) {
     // AWS-LC never reports an extraction on its own approved.
     ok = AWSLC_PROV_CALL_END_UNAPPROVED(
         &call,
-        awslc_prov_be_hkdf_extract(ctx->digest, ctx->key.data, ctx->key.len,
-                                   ctx->salt.data, ctx->salt.len, out, outlen),
+        awslc_prov_be_hkdf_extract(ctx->base.digest, ctx->base.key.data,
+                                   ctx->base.key.len, ctx->base.salt.data,
+                                   ctx->base.salt.len, out, outlen),
         AWSLC_PROV_HKDF_NAME, AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION,
-        &ctx->fips_approved);
+        &ctx->base.fips_approved);
   } else {
     ok = ctx->mode == EVP_KDF_HKDF_MODE_EXPAND_ONLY
-             ? awslc_prov_be_hkdf_expand(ctx->digest, ctx->key.data,
-                                         ctx->key.len, ctx->info.data,
-                                         ctx->info.len, out, outlen)
-             : awslc_prov_be_hkdf(ctx->digest, ctx->key.data, ctx->key.len,
-                                  ctx->salt.data, ctx->salt.len, ctx->info.data,
-                                  ctx->info.len, out, outlen);
+             ? awslc_prov_be_hkdf_expand(ctx->base.digest, ctx->base.key.data,
+                                         ctx->base.key.len, ctx->base.info.data,
+                                         ctx->base.info.len, out, outlen)
+             : awslc_prov_be_hkdf(ctx->base.digest, ctx->base.key.data,
+                                  ctx->base.key.len, ctx->base.salt.data,
+                                  ctx->base.salt.len, ctx->base.info.data,
+                                  ctx->base.info.len, out, outlen);
     ok = AWSLC_PROV_CALL_END_CHECK_APPROVED(
         &call, ok, AWSLC_PROV_HKDF_NAME,
-        AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION, &ctx->fips_approved);
+        AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION, &ctx->base.fips_approved);
   }
   if (!ok) {
     awslc_prov_cleanse(out, outlen);
@@ -288,7 +227,7 @@ static int awslc_prov_hkdf_derive(void *vctx, unsigned char *out, size_t outlen,
   return ok;
 }
 
-AWSLC_PROV_KDF_DISPATCH_TABLE(hkdf);
+AWSLC_PROV_KDF_DISPATCH_TABLE(hkdf, kdf, hkdf);
 
 static const OSSL_PARAM awslc_prov_tls13_kdf_settable[] = {
     OSSL_PARAM_utf8_string(OSSL_KDF_PARAM_MODE, NULL, 0),
@@ -302,10 +241,12 @@ static const OSSL_PARAM awslc_prov_tls13_kdf_settable[] = {
     OSSL_PARAM_octet_string(OSSL_KDF_PARAM_DATA, NULL, 0),
     OSSL_PARAM_END};
 
-static OSSL_FUNC_kdf_derive_fn awslc_prov_tls13_kdf_derive;
-static OSSL_FUNC_kdf_set_ctx_params_fn awslc_prov_tls13_kdf_set_ctx_params;
-static OSSL_FUNC_kdf_settable_ctx_params_fn
-    awslc_prov_tls13_kdf_settable_ctx_params;
+AWSLC_PROV_DECLARE_KDF_SLOTS(tls13_kdf);
+
+static void *awslc_prov_tls13_kdf_newctx(void *provctx) {
+  return awslc_prov_kdf_newctx(provctx, AWSLC_PROV_TLS13_KDF_NAME,
+                               sizeof(AWSLC_PROV_HKDF_CTX));
+}
 
 static int awslc_prov_tls13_kdf_set_ctx_params(void *vctx,
                                                const OSSL_PARAM params[]) {
@@ -318,14 +259,14 @@ static int awslc_prov_tls13_kdf_set_ctx_params(void *vctx,
     return 1;
   }
   // OpenSSL holds |data| for one call: setting anything without it clears it.
-  awslc_prov_kdf_input_clear(&ctx->data);
+  awslc_prov_kdf_input_clear(&ctx->base.data);
   return awslc_prov_hkdf_set_common_params(ctx, params) &&
-         awslc_prov_kdf_input_set(ctx->provctx, params, OSSL_KDF_PARAM_PREFIX,
-                                  &ctx->prefix) &&
-         awslc_prov_kdf_input_set(ctx->provctx, params, OSSL_KDF_PARAM_LABEL,
-                                  &ctx->label) &&
-         awslc_prov_kdf_input_set(ctx->provctx, params, OSSL_KDF_PARAM_DATA,
-                                  &ctx->data);
+         awslc_prov_kdf_input_set(ctx->base.provctx, params,
+                                  OSSL_KDF_PARAM_PREFIX, &ctx->base.prefix) &&
+         awslc_prov_kdf_input_set(ctx->base.provctx, params,
+                                  OSSL_KDF_PARAM_LABEL, &ctx->base.label) &&
+         awslc_prov_kdf_input_set(ctx->base.provctx, params,
+                                  OSSL_KDF_PARAM_DATA, &ctx->base.data);
 }
 
 static const OSSL_PARAM *awslc_prov_tls13_kdf_settable_ctx_params(
@@ -346,15 +287,15 @@ static const char *awslc_prov_tls13_kdf_bad_param(
   if (ctx->mode == EVP_KDF_HKDF_MODE_EXTRACT_AND_EXPAND) {
     return OSSL_KDF_PARAM_MODE;
   }
-  if (ctx->digest == NULL) {
+  if (ctx->base.digest == NULL) {
     return OSSL_KDF_PARAM_DIGEST;
   }
-  if (expand && ctx->key.data == NULL) {
+  if (expand && ctx->base.key.data == NULL) {
     return OSSL_KDF_PARAM_KEY;
   }
-  if ((expand || ctx->salt.data != NULL) &&
-      (ctx->prefix.len != prefix_len ||
-       memcmp(ctx->prefix.data, kPrefix, prefix_len) != 0)) {
+  if ((expand || ctx->base.salt.data != NULL) &&
+      (ctx->base.prefix.len != prefix_len ||
+       memcmp(ctx->base.prefix.data, kPrefix, prefix_len) != 0)) {
     return OSSL_KDF_PARAM_PREFIX;
   }
   return NULL;
@@ -373,7 +314,7 @@ static int awslc_prov_tls13_kdf_derive(void *vctx, unsigned char *out,
   }
   bad_param = awslc_prov_tls13_kdf_bad_param(ctx);
   if (bad_param != NULL) {
-    AWSLC_PROV_ERROR_RAISE(ctx->provctx, AWSLC_PROV_R_INVALID_PARAMETER,
+    AWSLC_PROV_ERROR_RAISE(ctx->base.provctx, AWSLC_PROV_R_INVALID_PARAMETER,
                            bad_param);
     return 0;
   }
@@ -382,26 +323,28 @@ static int awslc_prov_tls13_kdf_derive(void *vctx, unsigned char *out,
     return 0;
   }
 
-  ctx->fips_approved = awslc_prov_ctx_is_fips(ctx->provctx);
-  awslc_prov_call_begin(&call, ctx->provctx);
+  ctx->base.fips_approved = awslc_prov_ctx_is_fips(ctx->base.provctx);
+  awslc_prov_call_begin(&call, ctx->base.provctx);
   if (ctx->mode == EVP_KDF_HKDF_MODE_EXTRACT_ONLY) {
     // AWS-LC approves the expansion that makes the salt, but never the
     // extraction.
     ok = AWSLC_PROV_CALL_END_UNAPPROVED(
         &call,
         awslc_prov_be_tls13_kdf_extract(
-            ctx->digest, ctx->key.data, ctx->key.len, ctx->salt.data,
-            ctx->salt.len, ctx->label.data, ctx->label.len, out, outlen),
+            ctx->base.digest, ctx->base.key.data, ctx->base.key.len,
+            ctx->base.salt.data, ctx->base.salt.len, ctx->base.label.data,
+            ctx->base.label.len, out, outlen),
         AWSLC_PROV_TLS13_KDF_NAME, AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION,
-        &ctx->fips_approved);
+        &ctx->base.fips_approved);
   } else {
     ok = AWSLC_PROV_CALL_END_CHECK_APPROVED(
         &call,
-        awslc_prov_be_tls13_kdf_expand(
-            ctx->digest, ctx->key.data, ctx->key.len, ctx->label.data,
-            ctx->label.len, ctx->data.data, ctx->data.len, out, outlen),
+        awslc_prov_be_tls13_kdf_expand(ctx->base.digest, ctx->base.key.data,
+                                       ctx->base.key.len, ctx->base.label.data,
+                                       ctx->base.label.len, ctx->base.data.data,
+                                       ctx->base.data.len, out, outlen),
         AWSLC_PROV_TLS13_KDF_NAME, AWSLC_PROV_DERIVE_OPERATION_DESCRIPTION,
-        &ctx->fips_approved);
+        &ctx->base.fips_approved);
   }
   if (!ok) {
     awslc_prov_cleanse(out, outlen);
@@ -409,18 +352,4 @@ static int awslc_prov_tls13_kdf_derive(void *vctx, unsigned char *out,
   return ok;
 }
 
-const OSSL_DISPATCH awslc_prov_tls13_kdf_functions[] = {
-    {OSSL_FUNC_KDF_NEWCTX, (void (*)(void))awslc_prov_hkdf_newctx},
-    {OSSL_FUNC_KDF_DUPCTX, (void (*)(void))awslc_prov_hkdf_dupctx},
-    {OSSL_FUNC_KDF_FREECTX, (void (*)(void))awslc_prov_hkdf_freectx},
-    {OSSL_FUNC_KDF_RESET, (void (*)(void))awslc_prov_hkdf_reset},
-    {OSSL_FUNC_KDF_DERIVE, (void (*)(void))awslc_prov_tls13_kdf_derive},
-    {OSSL_FUNC_KDF_GET_CTX_PARAMS,
-     (void (*)(void))awslc_prov_hkdf_get_ctx_params},
-    {OSSL_FUNC_KDF_GETTABLE_CTX_PARAMS,
-     (void (*)(void))awslc_prov_hkdf_gettable_ctx_params},
-    {OSSL_FUNC_KDF_SET_CTX_PARAMS,
-     (void (*)(void))awslc_prov_tls13_kdf_set_ctx_params},
-    {OSSL_FUNC_KDF_SETTABLE_CTX_PARAMS,
-     (void (*)(void))awslc_prov_tls13_kdf_settable_ctx_params},
-    OSSL_DISPATCH_END};
+AWSLC_PROV_KDF_DISPATCH_TABLE(tls13_kdf, kdf, hkdf);
